@@ -1,11 +1,11 @@
 {
-  "version": "0.2.3",
-  "tag": "v0.2.3",
+  "version": "0.2.4",
+  "tag": "v0.2.4",
   "publishedAt": "2026-12-20",
-  "notes": "新增 CurseForge 免 Key 接入、内容页热门推荐与公告已读修正。\n- 下载中心搜索框可直接粘贴 CurseForge 项目链接 / slug / 数字 ID，解析详情并安装（无需申请 API Key）\n- 整合包支持 CurseForge manifest 格式（自动识别游戏版本与加载器）\n- 打开\"模组 / 光影 / 整合包\"标签页自动展示下载量最高的热门内容，无需先搜索\n- 公告弹窗点过\"我知道了\"后不再重复弹出，有新公告时才会再次提醒\n- 修复 CurseForge 项目下载量显示为 0 的问题\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.3",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.3/itsl3-0.2.3-win64.zip",
-  "sha256": "a411947cf49a610b76f8b5a4e19683f930dc72d2a8d92e5f03a357eb0826799c",
-  "size": 43840942,
+  "notes": "新增版本绑定启动账户、Java 文件选择与 PCL2 式导出整合包。\n- 每个实例可单独指定启动账户，下次启动该版本自动使用，不再手动切换\n- 设置页与实例设置新增\"浏览\"按钮，直接选择 java.exe\n- 实例\"更多\"菜单新增\"导出整合包\"：勾选 Mod / 配置 / 资源包 / 光影 / 地图等内容，按 MCBBS 整合包标准打包，PCL2 / HMCL 可直接导入\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.4",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.4/itsl3-0.2.4-win64.zip",
+  "sha256": "14d9ce03f3fb42123adc9d5d31c388000585933292e7190f1ea04f8c9a3f815d",
+  "size": 43875012,
   "mandatory": false
 }

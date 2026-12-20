@@ -22,6 +22,17 @@ Item {
         }
     }
 
+    FileDialog {
+        id: javaFileDialog
+        title: "选择 Java 可执行文件"
+        nameFilters: ["Java 可执行文件 (*.exe *.bat *.cmd)", "所有文件 (*)"]
+        onAccepted: {
+            let path = selectedFile.toString()
+            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
+            backend.selectJava(path)
+        }
+    }
+
     ScrollView {
         id: scroll
         anchors.fill: parent
@@ -438,6 +449,12 @@ Item {
                             text: backend.javaScanning ? "扫描中…" : "重新扫描"
                             enabled: !backend.javaScanning
                             onClicked: backend.rescanJava()
+                        }
+                        AppButton {
+                            palette: root.theme
+                            iconName: "hardDrive"
+                            text: "浏览…"
+                            onClicked: javaFileDialog.open()
                         }
                     }
 

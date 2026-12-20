@@ -20,6 +20,11 @@ public:
     static bool extractEntry(const std::string& zipPath, const std::string& entryName,
                              const std::string& destDir, std::string* error = nullptr);
 
+    /// 把目录下所有文件压缩进 zip；以 sourceDir 为根，文件按相对路径（'/' 分隔）作为条目名。
+    /// sourceDir 本身不会成为条目前缀，空子目录不写入。任一文件添加失败即返回 false。
+    static bool compressDirectory(const std::string& zipPath, const std::string& sourceDir,
+                                  std::string* error = nullptr);
+
     /// 条目名是否安全（相对路径、不含盘符、不以 '/' 或 '\\' 开头、无 ".." 段）。
     static bool isSafeEntryName(const std::string& name);
 };

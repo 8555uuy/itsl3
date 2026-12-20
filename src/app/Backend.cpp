@@ -32,6 +32,8 @@
 #include <QSharedPointer>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryDir>
+#include <QThreadPool>
 #include <QStringList>
 #include <QSysInfo>
 #include <QTextDocument>
@@ -473,12 +475,13 @@ QVariantMap Backend::instanceConfig(const QString& id) const {
         {"javaPath", settings.value("launch/javaPath").toString()},
         {"memoryMb", settings.value("launch/memoryMb", 0).toInt()},
         {"width", settings.value("launch/width", 0).toInt()},
-        {"height", settings.value("launch/height", 0).toInt()}
+        {"height", settings.value("launch/height", 0).toInt()},
+        {"accountId", settings.value("launch/accountId").toString()}
     };
 }
 
 bool Backend::saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
-                                 int memoryMb, int width, int height) {
+                                 int memoryMb, int width, int height, const QString& accountId) {
     if (!instanceExists(id)) {
         emit notice("实例不存在或尚未安装完成：" + id, true);
         return false;
@@ -497,6 +500,7 @@ bool Backend::saveInstanceConfig(const QString& id, const QString& name, const Q
     putOrRemove("launch/memoryMb", memoryMb, memoryMb > 0);
     putOrRemove("launch/width", width, width > 0);
     putOrRemove("launch/height", height, height > 0);
+    putOrRemove("launch/accountId", accountId.trimmed(), !accountId.trimmed().isEmpty());
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         emit notice("无法写入实例设置：" + AppPaths::instanceConfigPath(id), true);
@@ -988,6 +992,240 @@ bool Backend::saveInstanceGameOptions(const QString& id, const QVariantMap& opti
     if (!lines.isEmpty()) file.write("\n");
     file.close();
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// 导出整合包（MCBBS 整合包标准，PCL2 / HMCL 可导入）
+// ---------------------------------------------------------------------------
+
+QVariantList Backend::exportPackItems(const QString& id) const {
+    QVariantList list;
+    if (!instanceExists(id)) return list;
+    const QString root = AppPaths::instanceDir(id);
+    auto makeItem = [](const QString& key, const QString& label, qint64 size, int count) {
+        return QVariantMap{
+            {"key", key}, {"label", label}, {"size", size}, {"count", count},
+            {"available", count > 0 || size > 0}
+        };
+    };
+    auto dirStats = [](const QString& dir) -> QPair<qint64, int> {
+        QDirIterator it(dir, QDir::Files, QDirIterator::Subdirectories);
+        qint64 size = 0;
+        int count = 0;
+        while (it.hasNext()) { it.next(); size += it.fileInfo().size(); ++count; }
+        return {size, count};
+    };
+    // 游戏本体设置（options.txt）
+    {
+        const QFileInfo info(root + "/options.txt");
+        list.push_back(makeItem("options", "游戏本体设置（画质 / 按键等）", info.exists() ? info.size() : 0, info.exists() ? 1 : 0));
+    }
+    // Mod（启用的）
+    {
+        QDirIterator it(root + "/mods", {"*.jar"}, QDir::Files);
+        qint64 size = 0; int count = 0;
+        while (it.hasNext()) { it.next(); size += it.fileInfo().size(); ++count; }
+        list.push_back(makeItem("mods", "Mod（启用的）", size, count));
+    }
+    // 已禁用的 Mod
+    {
+        QDirIterator it(root + "/mods", {"*.jar.disabled"}, QDir::Files);
+        qint64 size = 0; int count = 0;
+        while (it.hasNext()) { it.next(); size += it.fileInfo().size(); ++count; }
+        list.push_back(makeItem("modsDisabled", "已禁用的 Mod", size, count));
+    }
+    // 配置
+    {
+        const auto stats = dirStats(root + "/config");
+        list.push_back(makeItem("config", "配置（config）", stats.first, stats.second));
+    }
+    // 地图
+    {
+        const auto stats = dirStats(root + "/saves");
+        list.push_back(makeItem("saves", "地图（saves）", stats.first, stats.second));
+    }
+    // 资源包
+    {
+        const auto stats = dirStats(root + "/resourcepacks");
+        list.push_back(makeItem("resourcepacks", "资源包", stats.first, stats.second));
+    }
+    // 光影包
+    {
+        const auto stats = dirStats(root + "/shaderpacks");
+        list.push_back(makeItem("shaderpacks", "光影包", stats.first, stats.second));
+    }
+    // 服务器信息
+    {
+        qint64 size = 0; int count = 0;
+        for (const char* name : {"servers.dat", "servers.dat_old"}) {
+            const QFileInfo info(root + "/" + name);
+            if (info.exists()) { size += info.size(); ++count; }
+        }
+        list.push_back(makeItem("servers", "多人联机服务器信息", size, count));
+    }
+    return list;
+}
+
+bool Backend::exportModpack(const QString& id, const QString& outputDir, const QString& packName,
+                            const QString& packVersion, const QVariantMap& options) {
+    if (m_exportRunning) {
+        emit notice("已有导出任务进行中，请等待完成", true);
+        return false;
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    const QString name = packName.trimmed();
+    if (name.isEmpty()) {
+        emit notice("请填写整合包名称", true);
+        return false;
+    }
+    if (!QFileInfo(outputDir).isDir()) {
+        if (!QDir().mkpath(outputDir)) {
+            emit notice("导出位置不可用：" + outputDir, true);
+            return false;
+        }
+    }
+    const QString instanceRoot = AppPaths::instanceDir(id);
+    const QString version = packVersion.trimmed();
+    const bool wantOptions = options.value("options", false).toBool();
+    const bool wantMods = options.value("mods", true).toBool();
+    const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
+    const bool wantConfig = options.value("config", true).toBool();
+    const bool wantSaves = options.value("saves", false).toBool();
+    const bool wantResourcepacks = options.value("resourcepacks", true).toBool();
+    const bool wantShaderpacks = options.value("shaderpacks", true).toBool();
+    const bool wantServers = options.value("servers", true).toBool();
+
+    // 一次性收集任务数据，压缩在后台线程执行，避免 UI 卡顿
+    struct CopyDir { QString from; QString to; QStringList filters; };
+    QVector<CopyDir> dirs;
+    QVector<QPair<QString, QString>> files;   // {源文件, 目标文件}
+    if (wantOptions && QFile::exists(instanceRoot + "/options.txt"))
+        files << qMakePair(instanceRoot + "/options.txt", QString("overrides/options.txt"));
+    if (wantMods) dirs << CopyDir{instanceRoot + "/mods", "overrides/mods", {"*.jar"}};
+    if (wantModsDisabled) dirs << CopyDir{instanceRoot + "/mods", "overrides/mods", {"*.jar.disabled"}};
+    if (wantConfig) dirs << CopyDir{instanceRoot + "/config", "overrides/config", {}};
+    if (wantSaves) dirs << CopyDir{instanceRoot + "/saves", "overrides/saves", {}};
+    if (wantResourcepacks) dirs << CopyDir{instanceRoot + "/resourcepacks", "overrides/resourcepacks", {}};
+    if (wantShaderpacks) dirs << CopyDir{instanceRoot + "/shaderpacks", "overrides/shaderpacks", {}};
+    if (wantServers) {
+        for (const char* fileName : {"servers.dat", "servers.dat_old"}) {
+            if (QFile::exists(instanceRoot + "/" + fileName))
+                files << qMakePair(instanceRoot + "/" + fileName, "overrides/" + QString(fileName));
+        }
+    }
+
+    const auto info = instanceInfo(id);
+    QJsonArray addons;
+    addons << QJsonObject{{"id", "minecraft"}, {"version", info.gameVersion}};
+    if (info.loader != "vanilla" && !info.loader.isEmpty()) {
+        const QString loaderVersion = loaderVersionFor(id, info.loader);
+        addons << QJsonObject{{"id", info.loader}, {"version", loaderVersion}};
+    }
+    const QByteArray packmeta = QJsonDocument(QJsonObject{
+        {"formatVersion", 1},
+        {"launch", QJsonObject{{"launchInfo", ""}}},
+        {"addons", addons},
+        {"files", QJsonArray{}}
+    }).toJson(QJsonDocument::Indented);
+
+    // 导出文件名：整合包名称[-版本].zip，重名时追加时间戳
+    QString zipName = sanitizeFileName(name);
+    if (!version.isEmpty()) zipName += "-" + sanitizeFileName(version);
+    QString zipPath = outputDir + "/" + zipName + ".zip";
+    if (QFileInfo::exists(zipPath)) {
+        zipPath = outputDir + "/" + zipName + "-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".zip";
+    }
+
+    m_exportRunning = true;
+    emit exportChanged();
+    const QString message = "正在导出整合包：" + name;
+    setStatus(message);
+
+    QThreadPool::globalInstance()->start([this, dirs, files, packmeta, zipPath]() {
+        QString error;
+        std::string zipError;
+        do {
+            QTemporaryDir staging;
+            if (!staging.isValid()) { error = "无法创建临时目录"; break; }
+            const QString stageRoot = staging.path();
+            const QString packmetaPath = stageRoot + "/mcbbs.packmeta";
+            {
+                QFile metaFile(packmetaPath);
+                if (!metaFile.open(QIODevice::WriteOnly)) { error = "无法写入 mcbbs.packmeta"; break; }
+                metaFile.write(packmeta);
+            }
+            bool ok = true;
+            for (const auto& item : files) {
+                QDir().mkpath(QFileInfo(stageRoot + "/" + item.second).absolutePath());
+                if (!QFile::copy(item.first, stageRoot + "/" + item.second)) {
+                    error = "复制文件失败：" + item.first;
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) break;
+            for (const auto& dir : dirs) {
+                if (!QFileInfo(dir.from).isDir()) continue;
+                QDirIterator it(dir.from, dir.filters.isEmpty() ? QStringList{"*"} : dir.filters,
+                                QDir::Files, QDirIterator::Subdirectories);
+                while (it.hasNext()) {
+                    it.next();
+                    const QString relative = QDir(dir.from).relativeFilePath(it.filePath());
+                    const QString target = stageRoot + "/" + dir.to + "/" + relative;
+                    QDir().mkpath(QFileInfo(target).absolutePath());
+                    if (!QFile::copy(it.filePath(), target)) {
+                        error = "复制文件失败：" + it.filePath();
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) break;
+            }
+            if (!ok) break;
+            if (!itsl3::ZipArchive::compressDirectory(zipPath.toStdString(), stageRoot.toStdString(), &zipError)) {
+                error = "压缩失败：" + QString::fromStdString(zipError);
+                break;
+            }
+        } while (false);
+        const bool success = error.isEmpty();
+        const QString resultMessage = success
+            ? "整合包已导出：" + zipPath + "（PCL2 / HMCL 可直接导入）"
+            : "导出整合包失败：" + error;
+        m_exportRunning = false;
+        emit exportChanged();
+        emit notice(resultMessage, !success);
+        setStatus(success ? "itsl3 已就绪" : "导出整合包失败");
+    });
+    return true;
+}
+
+QString Backend::loaderVersionFor(const QString& instanceId, const QString& loader) const {
+    const QString path = AppPaths::versionsDir() + "/" + instanceId + "/" + instanceId + ".json";
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        for (const auto& library : json.value("libraries").toArray()) {
+            const QString name = library.toObject().value("name").toString();
+            if (loader == "fabric" && name.startsWith("net.fabricmc:fabric-loader:")) {
+                return name.section(':', 2, 2);
+            }
+            if (loader == "quilt" && name.startsWith("org.quiltmc:quilt-loader:")) {
+                return name.section(':', 2, 2);
+            }
+        }
+    }
+    // Forge 系版本号通常写在版本 ID 中（如 1.20.1-forge-47.2.0）
+    const QStringList parts = instanceId.split('-');
+    for (int i = 0; i < parts.size(); ++i) {
+        const QString lower = parts[i].toLower();
+        if ((lower == loader || (loader == "neoforge" && lower == "neoforge")) && i + 1 < parts.size()) {
+            return parts.mid(i + 1).join('-');
+        }
+    }
+    return {};
 }
 
 Backend::InstanceInfo Backend::instanceInfo(const QString& instanceId) const {
@@ -1487,7 +1725,13 @@ void Backend::msStepProfile(const QString& mcToken, const QString& msRefresh, qi
 }
 
 void Backend::launch(const QString& versionId) {
-    const auto account = m_accounts.current();
+    // 实例绑定的启动账户优先；未绑定或账户已删除时回退到主界面当前账户
+    const QString boundId = instanceConfig(versionId).value("accountId").toString().trimmed();
+    auto account = m_accounts.current();
+    if (!boundId.isEmpty() && boundId != m_accounts.currentId()) {
+        const auto bound = m_accounts.byId(boundId);
+        if (!bound.isEmpty()) account = bound;
+    }
     if (account.value("type").toString() != "microsoft") {
         launchWithAccount(versionId, account);
         return;

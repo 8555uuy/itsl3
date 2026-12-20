@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import "../components"
 
 Item {
@@ -11,6 +12,17 @@ Item {
     signal versionSelected(string id)
     signal navigateRequested(int index)
 
+    FileDialog {
+        id: instanceJavaDialog
+        title: "选择 Java 可执行文件"
+        nameFilters: ["Java 可执行文件 (*.exe *.bat *.cmd)", "所有文件 (*)"]
+        onAccepted: {
+            let path = selectedFile.toString()
+            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
+            javaField.text = path
+        }
+    }
+
     function openInstanceSettings(id) {
         const cfg = backend.instanceConfig(id)
         settingsDialog.instanceId = id
@@ -19,6 +31,13 @@ Item {
         memoryField.text = cfg.memoryMb > 0 ? String(cfg.memoryMb) : ""
         widthField.text = cfg.width > 0 ? String(cfg.width) : ""
         heightField.text = cfg.height > 0 ? String(cfg.height) : ""
+        settingsDialog.accountIndex = 0
+        for (let i = 0; i < settingsDialog.accountModel.length; ++i) {
+            if (settingsDialog.accountModel[i].id === (cfg.accountId || "")) {
+                settingsDialog.accountIndex = i
+                break
+            }
+        }
         settingsDialog.open()
     }
 
@@ -26,8 +45,10 @@ Item {
         const mem = parseInt(memoryField.text, 10)
         const w = parseInt(widthField.text, 10)
         const h = parseInt(heightField.text, 10)
+        const account = settingsDialog.accountModel[settingsDialog.accountIndex] || {id: ""}
         if (backend.saveInstanceConfig(settingsDialog.instanceId, nameField.text, javaField.text,
-                                       isNaN(mem) ? 0 : mem, isNaN(w) ? 0 : w, isNaN(h) ? 0 : h)) {
+                                       isNaN(mem) ? 0 : mem, isNaN(w) ? 0 : w, isNaN(h) ? 0 : h,
+                                       account.id)) {
             settingsDialog.close()
         }
     }
@@ -71,6 +92,21 @@ Item {
         toolsDialog.open()
     }
 
+    function openExportDialog(id) {
+        exportDialog.instanceId = id
+        exportDialog.refresh()
+        exportDialog.open()
+    }
+
+    function startExport() {
+        const opts = {}
+        for (const key in exportDialog.checks) opts[key] = exportDialog.checks[key]
+        if (backend.exportModpack(exportDialog.instanceId, exportDialog.outputDir,
+                                  exportNameField.text, exportVersionField.text, opts)) {
+            exportDialog.close()
+        }
+    }
+
     function confirmDelete() {
         const id = deleteDialog.instanceId
         if (!backend.deleteInstance(id)) return
@@ -83,6 +119,7 @@ Item {
         else if (action === "rename") root.openRenameDialog(id)
         else if (action === "copy") backend.copyInstance(id)
         else if (action === "mods") root.openModsDialog(id)
+        else if (action === "export") root.openExportDialog(id)
         else if (action === "tools") root.openToolsDialog(id)
         else if (action === "repair") backend.repairInstance(id)
         else if (action === "delete") root.openDeleteDialog(id)
@@ -377,6 +414,7 @@ Item {
                                     { action: "rename", icon: "pencil", label: "重命名", danger: false },
                                     { action: "copy", icon: "copy", label: "复制实例", danger: false },
                                     { action: "mods", icon: "package", label: "管理 Mod", danger: false },
+                                    { action: "export", icon: "package", label: "导出整合包", danger: false },
                                     { action: "tools", icon: "hardDrive", label: "存档 / 截图 / 配置", danger: false },
                                     { action: "repair", icon: "wrench", label: "校验并修复文件", danger: false },
                                     { action: "delete", icon: "trash", label: "删除实例", danger: true }
@@ -467,6 +505,8 @@ Item {
     Dialog {
         id: settingsDialog
         property string instanceId: ""
+        readonly property var accountModel: [{id: "", name: "跟随主界面账户（默认）"}].concat(backend.accounts)
+        property int accountIndex: 0
         modal: true
         anchors.centerIn: parent
         width: 540
@@ -531,6 +571,27 @@ Item {
                     palette: root.theme
                     Layout.fillWidth: true
                     placeholderText: "留空自动选择最合适的 Java；也可填写 javaw.exe 路径"
+                }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    text: "浏览…"
+                    onClicked: instanceJavaDialog.open()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "启动账户"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                ComboBox {
+                    id: accountCombo
+                    palette: root.theme
+                    model: settingsDialog.accountModel
+                    textRole: "name"
+                    currentIndex: settingsDialog.accountIndex
+                    onActivated: settingsDialog.accountIndex = currentIndex
+                    Layout.fillWidth: true
                 }
             }
 
@@ -1389,6 +1450,194 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // 导出整合包（MCBBS 整合包标准）
+    Dialog {
+        id: exportDialog
+        property string instanceId: ""
+        property var packItems: []
+        property var checks: ({})
+        property string outputDir: ""
+        function refresh() {
+            exportDialog.packItems = backend.exportPackItems(exportDialog.instanceId)
+            const c = {}
+            for (const item of exportDialog.packItems) {
+                // Mod / 配置 / 资源包 / 光影包 / 服务器默认勾选；地图与已禁用 Mod 默认不勾选
+                c[item.key] = !(item.key === "saves" || item.key === "modsDisabled" || item.key === "screenshots")
+            }
+            exportDialog.checks = c
+            exportDialog.outputDir = backend.dataRoot + "/导出"
+            exportNameField.text = root.instanceLabel(exportDialog.instanceId).split("（")[0]
+            exportVersionField.text = "1.0.0"
+        }
+
+        function fmtSize(bytes) {
+            const v = Number(bytes) || 0
+            if (v >= 1073741824) return (v / 1073741824).toFixed(2) + " GB"
+            if (v >= 1048576) return (v / 1048576).toFixed(1) + " MB"
+            if (v >= 1024) return (v / 1024).toFixed(0) + " KB"
+            return v + " B"
+        }
+        modal: true
+        anchors.centerIn: parent
+        width: 560
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            Layout.maximumWidth: 100000
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Layout.bottomMargin: 2
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    Layout.preferredWidth: 36
+                    Layout.preferredHeight: 36
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "package"; size: 17; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "导出整合包"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: root.instanceLabel(exportDialog.instanceId) + " · 按 MCBBS 整合包标准打包，PCL2 / HMCL 可直接导入"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "整合包名称"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                Field {
+                    id: exportNameField
+                    palette: root.theme
+                    Layout.fillWidth: true
+                    placeholderText: "整合包名称"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "整合包版本"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                Field {
+                    id: exportVersionField
+                    palette: root.theme
+                    Layout.fillWidth: true
+                    placeholderText: "1.0.0"
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.maximumWidth: 100000
+                spacing: 4
+                Text { text: "引用内容列表"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Repeater {
+                    model: exportDialog.packItems
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        spacing: 8
+                        CheckBox {
+                            id: exportCheck
+                            checked: exportDialog.checks[modelData.key] === true
+                            onToggled: {
+                                const c = Object.assign({}, exportDialog.checks)
+                                c[modelData.key] = checked
+                                exportDialog.checks = c
+                            }
+                        }
+                        Text {
+                            text: modelData.label + (modelData.available
+                                ? "（" + modelData.count + " 个文件 · " + exportDialog.fmtSize(modelData.size) + "）"
+                                : "（无内容，导出时将自动跳过）")
+                            color: modelData.available ? root.theme.text : root.theme.mutedText
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "导出位置"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                Text {
+                    text: exportDialog.outputDir
+                    color: root.theme.mutedText
+                    font.pixelSize: 12
+                    elide: Text.ElideMiddle
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 100000
+                }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    text: "选择…"
+                    onClicked: exportFolderDialog.open()
+                }
+            }
+
+            Callout {
+                Layout.fillWidth: true
+                palette: root.theme
+                text: "导出内容按勾选打包；游戏本体文件、库与存档体积大时可先取消勾选地图，导出速度更快。"
+            }
+        }
+
+        footer: Item {
+            implicitHeight: 38
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    text: "取消"
+                    onClicked: exportDialog.close()
+                }
+                AppButton {
+                    palette: root.theme
+                    variant: "primary"
+                    iconName: "download"
+                    text: backend.exportRunning ? "导出中…" : "开始导出"
+                    enabled: !backend.exportRunning && exportNameField.text.trim().length > 0
+                    onClicked: root.startExport()
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: exportFolderDialog
+        title: "选择导出位置"
+        onAccepted: {
+            let path = selectedFolder.toString()
+            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
+            exportDialog.outputDir = path
         }
     }
 }

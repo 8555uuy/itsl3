@@ -142,3 +142,10 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 公告已读：清空 settings.ini 的 `announcement/seen` → 启动弹出公告弹窗 → Esc 关闭后 seen 写入全部公告 ID → 再次启动不再弹窗；首页公告条仍正常展示。新公告 ID 下发后将重新弹窗（对老版本同样生效）。
 - API Key 通道删除后全链路回归：Modrinth 搜索 / 详情 / 安装入队、下载队列、设置页构建无残留引用，启动 QML 无错误。
 - 更新提示死循环修复（用户实测反馈）：应用版本在 main.cpp 硬编码为 0.2.2 且未随版本更新，v0.2.3 包自报 0.2.2，与 feed 的 0.2.3 比较永远"有更新"；安装重启后仍是 beta 包又继续下载。修复：①版本号改由 CMake `ITSL3_VERSION` 宏注入（`project(VERSION 0.2.3)`），消除硬编码；②更新检查改用 `AppVersion::isNewerIgnoringPre`（忽略 -beta 等预发布后缀，只比较数字主版本段），同主版本号的 beta 不再被 feed 提示。单测新增 5 条 compareCore / isNewerIgnoringPre 回归；Linux 与 MinGW 重建后实测：左下角显示 v0.2.3-beta、启动不弹更新、不自动下载（Linux 与 Wine 双验证）。v0.2.3 Release 资产与 update.json 的 SHA-256/size 已同步更新为 a411947c…/43840942。
+
+## 版本绑定账户 / Java 文件选择 / 导出整合包（2026-12-20，v0.2.4-beta）
+
+- 构建与测试：Linux Release 编译通过，`ctest` 2/2 通过（新增 `ZipArchive::compressDirectory` 压缩目录→解压往返回归，含 `mcbbs.packmeta` 与嵌套 `overrides/mods/demo.jar` 校验）。
+- 版本绑定账户（Xvfb 实测）：实例设置弹窗新增"启动账户"下拉（跟随主界面账户 / Alice / Bob），Java 路径行新增"浏览…"按钮；下拉选择 Bob 后保存，`instances/1.20.1/instance.ini` 写入 `launch/accountId=acct-b`；`launch()` 优先取绑定账户，账户被删除时回退当前账户。
+- 导出整合包（独立 Qt 测试程序端到端）：构造 demo-test 实例（mods、禁用 mod、config、saves、资源包、光影包、options.txt）→ `exportPackItems` 返回 8 项，各项 count/available 正确 → `saveInstanceConfig` 写入 accountId 回读一致 → `exportModpack` 生成 `DemoPack-1.0.0.zip`：`mcbbs.packmeta` 内容 `formatVersion 1`、`addons=[minecraft 1.20.1, fabric 0.16.9]`（加载器版本从 `net.fabricmc:fabric-loader:0.16.9` 库名正确提取）、`overrides/` 含全部勾选内容与 `.disabled` 后缀保留；重名导出自动追加时间戳。Xvfb 界面实测：实例页"…"菜单出现"导出整合包"入口。
+- 未在沙箱验证：PCL2 / HMCL 实际导入导出包；Forge / NeoForge / Quilt 实例导出（逻辑覆盖，未逐一实测）；Windows 原生文件 / 文件夹对话框。

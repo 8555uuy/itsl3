@@ -83,6 +83,13 @@
     - 公告已读修正验证：弹窗关闭（含 Esc）时 `markAnnouncementsSeen` 写入 settings.ini，启动与公告刷新仅在有未读新公告 ID 时弹窗（`hasUnreadAnnouncements`）。端到端实测：清空已读 → 启动弹窗 → 关闭后 settings.ini 写入全部公告 ID → 再次启动不再弹窗（首页公告条仍展示）。修复 `m_cfThrottle` 随官方 API 通道一并移除。
     - 未覆盖：cfwidget 免 Key 无前置依赖关系（官方 API 才提供 relations），CurseForge Mod 安装不自动装前置；Windows 实机验收与 CurseForge 整合包完整安装实测未做。
 
+26. 版本绑定启动账户、Java 文件选择与导出整合包（2026-12-20，v0.2.4-beta）：
+    - 版本绑定启动账户：实例设置新增"启动账户"下拉（跟随主界面账户 / 各账号），保存到 `instances/<id>/instance.ini` 的 `launch/accountId`；`launch()` 启动时优先使用绑定账户（账户被删除时回退主界面当前账户），同一版本下次启动不再切换账号，微软账号的令牌续期同样按绑定账户执行。
+    - 设置页 Java 文件选择：Java 运行时卡片新增"浏览…"按钮，弹出系统文件对话框选择 java.exe / javaw.exe（含 `*.exe *.bat *.cmd` 过滤与"所有文件"兜底），选中后写入全局 Java 路径；实例设置弹窗的 Java 路径行同步加了"浏览…"按钮。
+    - 导出整合包（PCL2 式）：实例页"更多"菜单新增"导出整合包"对话框——整合包名称 / 版本号 / 引用内容列表（游戏本体设置、启用的 Mod、已禁用 Mod、配置、地图、资源包、光影包、服务器信息，各项显示文件数与体积，地图与已禁用 Mod 默认不勾选）/ 导出位置（系统文件夹对话框，默认数据目录下"导出"文件夹）。按 MCBBS 整合包标准打包：`mcbbs.packmeta`（`formatVersion 1` + `addons` 写入 MC 版本与 Fabric / Quilt / Forge / NeoForge 加载器版本，加载器版本从版本 JSON 的库列表或版本 ID 解析）+ `overrides/`（勾选内容原样复制，禁用 Mod 保留 `.disabled` 后缀），导出产物 PCL2 / HMCL 可直接导入。压缩基于 miniz 新增 `ZipArchive::compressDirectory`（相对路径条目、失败清理半成品），复制与压缩在 `QThreadPool` 后台线程执行避免 UI 卡顿，完成后通知导出路径；重名导出自动追加时间戳。
+    - 实测：ctest 全绿（新增 `compressDirectory` 往返回归）；独立 Qt 测试程序端到端验证——`exportPackItems` 各项计数正确、`saveInstanceConfig` 写入 `accountId=acct-b`、导出的 `DemoPack-1.0.0.zip` 含 `mcbbs.packmeta`（addons：minecraft 1.20.1 + fabric 0.16.9，从 `net.fabricmc:fabric-loader:0.16.9` 正确提取）与全部勾选的 overrides 内容；Xvfb 界面实测实例设置弹窗显示账户下拉并可保存选择 Bob（ini 落盘验证），"…"菜单出现"导出整合包"入口。
+    - 未覆盖：导出整合包在 PCL2 / HMCL 的实际导入验证；Forge / NeoForge / Quilt 实例的导出实测（加载器版本解析逻辑覆盖，未逐一实测）；Windows 实机的原生文件 / 文件夹对话框行为；导出对话框的 FolderDialog 在 Windows 的表现。
+
 
 ## 下一迭代优先级
 

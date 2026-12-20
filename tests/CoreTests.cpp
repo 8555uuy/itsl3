@@ -206,6 +206,26 @@ int main() {
     }
     expect(ZipArchive::extractEntry(zipPath.string(), "a.txt", (tempRoot / "single").string()), "single entry extract");
     expect(!ZipArchive::extractEntry(zipPath.string(), "missing.txt", (tempRoot / "single").string()), "missing entry reports failure");
+    // 压缩目录（导出整合包使用）：相对路径条目 + 往返解压一致
+    {
+        const auto srcDir = tempRoot / "packsrc";
+        std::filesystem::create_directories(srcDir / "overrides/mods");
+        {
+            std::ofstream meta(srcDir / "mcbbs.packmeta", std::ios::binary);
+            meta << "{\"formatVersion\":1}";
+            std::ofstream mod(srcDir / "overrides/mods/demo.jar", std::ios::binary);
+            mod << "jar-bytes";
+        }
+        const auto packed = tempRoot / "pack.zip";
+        std::string compressError;
+        expect(ZipArchive::compressDirectory(packed.string(), srcDir.string(), &compressError), "compress directory");
+        const auto packedEntries = ZipArchive::entries(packed.string());
+        expect(packedEntries.size() == 2, "compressed entries listed");
+        const auto roundtrip = (tempRoot / "packout").string();
+        expect(ZipArchive::extractAll(packed.string(), roundtrip) == 2, "roundtrip extract");
+        expect(std::filesystem::exists(std::filesystem::path(roundtrip) / "mcbbs.packmeta"), "packmeta present");
+        expect(std::filesystem::exists(std::filesystem::path(roundtrip) / "overrides/mods/demo.jar"), "nested file present");
+    }
     std::filesystem::remove_all(tempRoot);
 
     std::cout << "All itsl3 core tests passed.\n";

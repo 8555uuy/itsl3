@@ -47,6 +47,7 @@ class Backend : public QObject {
     Q_PROPERTY(int repairProgress READ repairProgress NOTIFY repairChanged)
     Q_PROPERTY(QString repairStatus READ repairStatus NOTIFY repairChanged)
     Q_PROPERTY(QVariantMap repairReport READ repairReport NOTIFY repairChanged)
+    Q_PROPERTY(bool exportRunning READ exportRunning NOTIFY exportChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QVariantMap updateInfo READ updateInfo NOTIFY updateChanged)
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
@@ -88,6 +89,7 @@ public:
     int repairProgress() const { return m_repair.progress(); }
     QString repairStatus() const { return m_repair.status(); }
     QVariantMap repairReport() const { return m_repair.report(); }
+    bool exportRunning() const { return m_exportRunning; }
     QString appVersion() const;
     QVariantMap updateInfo() const { return m_updateInfo; }
     bool updateBusy() const { return m_updateBusy; }
@@ -145,10 +147,14 @@ public:
     Q_INVOKABLE QString readTextFile(const QString& path) const;
     Q_INVOKABLE QString readLatestLog() const;
 
-    // 实例设置（覆盖全局 Java / 内存 / 分辨率）
+    // 实例设置（覆盖全局 Java / 内存 / 分辨率 / 启动账户）
     Q_INVOKABLE QVariantMap instanceConfig(const QString& id) const;
     Q_INVOKABLE bool saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
-                                        int memoryMb, int width, int height);
+                                        int memoryMb, int width, int height, const QString& accountId = {});
+    // 导出整合包（MCBBS 整合包标准，PCL2 / HMCL 可导入）
+    Q_INVOKABLE QVariantList exportPackItems(const QString& id) const;
+    Q_INVOKABLE bool exportModpack(const QString& id, const QString& outputDir, const QString& packName,
+                                   const QString& packVersion, const QVariantMap& options);
     // 版本管理（重命名 / 复制 / 删除 / 收藏）与文件修复
     Q_INVOKABLE QString renameInstance(const QString& id, const QString& newId);
     Q_INVOKABLE QString copyInstance(const QString& id);
@@ -215,6 +221,7 @@ signals:
     void updateDialogRequested();
     void announcementDialogRequested();
     void notice(const QString& message, bool error);
+    void exportChanged();
 
 private:
     struct ContentTarget {
@@ -334,12 +341,14 @@ private:
                       std::function<void(bool, const QByteArray&, const QString&)> done);
     QStringList settingIdList(const QString& key) const;
     void saveSettingIdList(const QString& key, const QStringList& ids);
+    QString loaderVersionFor(const QString& instanceId, const QString& loader) const;
 
     AccountStore m_accounts;
     VersionRepository m_repository;
     GameLauncher m_launcher;
     JavaManager m_java;
     GameRepair m_repair;
+    bool m_exportRunning = false;
     QNetworkAccessManager m_network;
     QString m_status = "itsl3 已就绪";
     QVariantList m_modResults;

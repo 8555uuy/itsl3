@@ -43,6 +43,42 @@ bool extractOne(mz_zip_archive* archive, mz_uint index, const std::string& destD
 
 } // namespace
 
+bool ZipArchive::compressDirectory(const std::string& zipPath, const std::string& sourceDir,
+                                   std::string* error) {
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::canonical(sourceDir, ec);
+    if (ec) {
+        setError(error, "源目录不存在：" + sourceDir);
+        return false;
+    }
+    mz_zip_archive archive{};
+    if (!mz_zip_writer_init_file(&archive, zipPath.c_str(), 0)) {
+        setError(error, "无法创建压缩包：" + zipPath);
+        return false;
+    }
+    bool ok = true;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::filesystem::path relative = std::filesystem::relative(it->path(), root, ec);
+        if (ec || relative.empty()) continue;
+        if (!mz_zip_writer_add_file(&archive, relative.generic_string().c_str(), it->path().string().c_str(),
+                                    nullptr, 0, MZ_DEFAULT_LEVEL)) {
+            setError(error, "添加文件失败：" + it->path().string());
+            ok = false;
+            break;
+        }
+    }
+    if (ec) {
+        setError(error, "遍历目录失败：" + sourceDir);
+        ok = false;
+    }
+    if (!mz_zip_writer_finalize_archive(&archive)) ok = false;
+    mz_zip_writer_end(&archive);
+    if (!ok) std::filesystem::remove(zipPath, ec);
+    return ok;
+}
+
 bool ZipArchive::isSafeEntryName(const std::string& rawName) {
     const std::string name = normalizeName(rawName);
     if (name.empty() || name.front() == '/') return false;
