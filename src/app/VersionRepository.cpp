@@ -1,5 +1,6 @@
 #include "VersionRepository.h"
 #include "AppPaths.h"
+#include "DownloadDiagnosis.h"
 #include "LaunchRules.h"
 #include "VersionJson.h"
 #include "itsl3/DownloadScheduler.h"
@@ -1226,7 +1227,19 @@ void VersionRepository::startSharded(int index, int generation) {
             const QByteArray chunk = reply->readAll();
             auto& state = ctx->states[i];
             ctx->file->seek(state.start + state.written);
-            ctx->file->write(chunk);
+            if (ctx->file->write(chunk) != chunk.size()) {
+                // 磁盘写入失败（空间不足/权限/占用）：中断所有分片，按写入错误处理
+                ctx->writeFailed = true;
+                ctx->allOk = false;
+                if (!ctx->aborted) {
+                    ctx->aborted = true;
+                    for (auto* other : ctx->replies) {
+                        if (other && other != reply) other->abort();
+                    }
+                }
+                reply->abort();
+                return;
+            }
             state.written += chunk.size();
             addTraffic(chunk.size());
         });
@@ -1259,21 +1272,24 @@ void VersionRepository::startSharded(int index, int generation) {
             ctx->file = nullptr;
             if (ctx->fileIndex < 0 || ctx->fileIndex >= m_queue.size()) return;
 
+            if (ctx->writeFailed) {
+                QFile::remove(ctx->partPath);
+                failInstall(DownloadDiagnosis::describeWrite(m_queue[ctx->fileIndex].path));
+                return;
+            }
             if (!ctx->allOk || !verifyFile(ctx->partPath, m_queue[ctx->fileIndex].sha1)) {
                 QFile::remove(ctx->partPath);
                 auto& failedItem = m_queue[ctx->fileIndex];
+                if (!ctx->allOk) {
+                    failedItem.lastError = "网络错误（分片下载中断）";
+                } else {
+                    failedItem.lastError = DownloadDiagnosis::describeChecksum(failedItem.path);
+                }
                 ++failedItem.attempts; // 首次多线程失败 -> 关闭多线程，降级单线程重试
                 startSingle(ctx->fileIndex, generation);
                 return;
             }
-            const QString finalPath = m_queue[ctx->fileIndex].path;
-            QFile::remove(finalPath);
-            if (!QFile::rename(ctx->partPath, finalPath)) {
-                QFile::remove(ctx->partPath);
-                failInstall(writeError("无法写入", finalPath, "重命名临时文件失败"));
-                return;
-            }
-            completeFile(ctx->fileIndex);
+            commitPart(ctx->fileIndex, ctx->partPath, generation);
         });
     }
     setStatus(QString("多线程下载 %1（%2 个分片）")
@@ -1292,7 +1308,9 @@ void VersionRepository::startSingle(int index, int generation) {
             item.nextUrl = 0;
             item.resumeFromPart = false;
             const int delay = itsl3::DownloadScheduler::retryDelayMs(item.attempts);
-            setStatus(QString("下载失败，%1 秒后重试：%2")
+            const QString reason = item.lastError.isEmpty() ? QStringLiteral("网络错误") : item.lastError;
+            setStatus(QString("下载失败（%1），%2 秒后重试：%3")
+                          .arg(reason)
                           .arg(delay / 1000.0, 0, 'f', 1)
                           .arg(QFileInfo(item.path).fileName()));
             QTimer::singleShot(delay, this, [this, index, generation]() {
@@ -1300,7 +1318,8 @@ void VersionRepository::startSingle(int index, int generation) {
             });
             return;
         }
-        failInstall("文件下载失败，所有下载源均已尝试：" + QFileInfo(item.path).fileName());
+        const QString reason = item.lastError.isEmpty() ? QStringLiteral("所有下载源均不可用") : item.lastError;
+        failInstall("文件下载失败：" + QFileInfo(item.path).fileName() + "。" + reason);
         return;
     }
 
@@ -1350,7 +1369,8 @@ void VersionRepository::startSingle(int index, int generation) {
 
     QNetworkReply* reply = m_network.get(request);
     auto resumed = QSharedPointer<bool>::create(offset > 0);
-    connect(reply, &QNetworkReply::readyRead, this, [this, reply, output, resumed, generation]() {
+    auto writeFailed = QSharedPointer<bool>::create(false);
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, output, resumed, writeFailed, generation]() {
         if (generation != m_generation || !output) return;
         if (*resumed) {
             const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -1362,10 +1382,15 @@ void VersionRepository::startSingle(int index, int generation) {
             }
         }
         const QByteArray chunk = reply->readAll();
-        output->write(chunk);
+        if (output->write(chunk) != chunk.size()) {
+            // 磁盘写入失败：中断下载，按写入错误分类处理
+            *writeFailed = true;
+            reply->abort();
+            return;
+        }
         addTraffic(chunk.size());
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, output, index, generation, partPath]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, output, index, generation, partPath, writeFailed]() {
         release(reply);
         if (generation != m_generation) {
             output->close();
@@ -1373,13 +1398,23 @@ void VersionRepository::startSingle(int index, int generation) {
             return;
         }
         const bool networkOk = reply->error() == QNetworkReply::NoError;
-        if (networkOk) output->write(reply->readAll());
+        if (networkOk) {
+            // finished 时 reply 缓冲区可能还有尾包，先写完再关闭
+            const QByteArray tail = reply->readAll();
+            if (!tail.isEmpty() && output->write(tail) != tail.size()) *writeFailed = true;
+        }
         output->close();
         output->deleteLater();
         if (index < 0 || index >= m_queue.size()) return;
 
+        if (*writeFailed) {
+            QFile::remove(partPath);
+            failInstall(DownloadDiagnosis::describeWrite(m_queue[index].path));
+            return;
+        }
         if (!networkOk) {
             qWarning("itsl3 file download failed: %s", qPrintable(reply->errorString()));
+            m_queue[index].lastError = DownloadDiagnosis::describeNetwork(reply->error(), reply->errorString());
             // 保留 .part 供下一次续传，换下一个下载源
             startSingle(index, generation);
             return;
@@ -1387,17 +1422,11 @@ void VersionRepository::startSingle(int index, int generation) {
         if (!verifyFile(partPath, m_queue[index].sha1)) {
             QFile::remove(partPath);
             qWarning("itsl3 checksum mismatch: %s", qPrintable(m_queue[index].path));
+            m_queue[index].lastError = DownloadDiagnosis::describeChecksum(m_queue[index].path);
             startSingle(index, generation);
             return;
         }
-        const QString finalPath = m_queue[index].path;
-        QFile::remove(finalPath);
-        if (!QFile::rename(partPath, finalPath)) {
-            QFile::remove(partPath);
-            failInstall(writeError("无法写入", finalPath, "重命名临时文件失败"));
-            return;
-        }
-        completeFile(index);
+        commitPart(index, partPath, generation);
     });
     // connect 之后再登记并更新状态：即使暂停/取消在状态回调中同步触发，回复也能被正确回收
     track(reply);
@@ -1405,6 +1434,57 @@ void VersionRepository::startSingle(int index, int generation) {
                   .arg(QFileInfo(item.path).fileName())
                   .arg(m_completedFiles + 1)
                   .arg(m_totalFiles));
+}
+
+// 把已通过 SHA-1 校验的 .part 安全落盘：目标文件被占用（Windows 下常见于杀毒软件
+// 扫描、资源管理器预览或游戏进程锁定）时不丢弃下载内容，延迟重试替换。
+void VersionRepository::commitPart(int index, const QString& partPath, int generation) {
+    if (generation != m_generation) {
+        QFile::remove(partPath);
+        return;
+    }
+    if (index < 0 || index >= m_queue.size()) return;
+    auto& item = m_queue[index];
+    const QString finalPath = item.path;
+
+    if (QFileInfo(finalPath).exists()) {
+        if (!QFile::remove(finalPath)) {
+            if (++item.renameRetries <= 3) {
+                const int delay = 2000 * item.renameRetries;
+                setStatus(QString("目标文件被占用，%1 秒后自动重试：%2")
+                              .arg(delay / 1000)
+                              .arg(QFileInfo(finalPath).fileName()));
+                QTimer::singleShot(delay, this, [this, index, partPath, generation]() {
+                    if (m_generation == generation && m_busy && !m_paused && !m_cancelling) {
+                        commitPart(index, partPath, generation);
+                    }
+                });
+                return;
+            }
+            failInstall(DownloadDiagnosis::describeWrite(finalPath) + "。已保留下载内容（.itsl3-part），重试时无需重新下载");
+            return;
+        }
+    }
+    if (!QFile::rename(partPath, finalPath)) {
+        const auto kind = DownloadDiagnosis::classifyOsWriteError();
+        if (kind == DownloadDiagnosis::Kind::FileLocked && ++item.renameRetries <= 3) {
+            const int delay = 2000 * item.renameRetries;
+            setStatus(QString("目标文件被占用，%1 秒后自动重试：%2")
+                          .arg(delay / 1000)
+                          .arg(QFileInfo(finalPath).fileName()));
+            QTimer::singleShot(delay, this, [this, index, partPath, generation]() {
+                if (m_generation == generation && m_busy && !m_paused && !m_cancelling) {
+                    commitPart(index, partPath, generation);
+                }
+            });
+            return;
+        }
+        QFile::remove(partPath);
+        failInstall(DownloadDiagnosis::describeWrite(finalPath));
+        return;
+    }
+    item.renameRetries = 0;
+    completeFile(index);
 }
 
 void VersionRepository::completeFile(int index) {

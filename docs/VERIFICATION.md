@@ -149,3 +149,13 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 版本绑定账户（Xvfb 实测）：实例设置弹窗新增"启动账户"下拉（跟随主界面账户 / Alice / Bob），Java 路径行新增"浏览…"按钮；下拉选择 Bob 后保存，`instances/1.20.1/instance.ini` 写入 `launch/accountId=acct-b`；`launch()` 优先取绑定账户，账户被删除时回退当前账户。
 - 导出整合包（独立 Qt 测试程序端到端）：构造 demo-test 实例（mods、禁用 mod、config、saves、资源包、光影包、options.txt）→ `exportPackItems` 返回 8 项，各项 count/available 正确 → `saveInstanceConfig` 写入 accountId 回读一致 → `exportModpack` 生成 `DemoPack-1.0.0.zip`：`mcbbs.packmeta` 内容 `formatVersion 1`、`addons=[minecraft 1.20.1, fabric 0.16.9]`（加载器版本从 `net.fabricmc:fabric-loader:0.16.9` 库名正确提取）、`overrides/` 含全部勾选内容与 `.disabled` 后缀保留；重名导出自动追加时间戳。Xvfb 界面实测：实例页"…"菜单出现"导出整合包"入口。
 - 未在沙箱验证：PCL2 / HMCL 实际导入导出包；Forge / NeoForge / Quilt 实例导出（逻辑覆盖，未逐一实测）；Windows 原生文件 / 文件夹对话框。
+
+## 下载失败诊断 / 实例备份 / 导入已有游戏 / 更新签名（2026-12-20，v0.2.5-beta）
+
+- 构建与测试：Linux Release 编译通过，`ctest` 2/2 通过（新增 Ed25519 验签三组回归：有效签名通过、篡改内容拒绝、篡改签名拒绝；测试向量来自 RFC 8032 固定私钥，与 python cryptography 签名互通）。
+- 下载诊断与占用重试：新增 `DownloadDiagnosis.h` 分类（网络 / 磁盘写入 / 文件被占用 / 校验失败）；单线程与分片下载的写入结果全部检查（`write()` 返回值 + finished 尾包先写后关）；`commitPart` / `commitRepaired` 对被占用目标（errno EACCES/EPERM/EBUSY/EEXIST）保留已校验 `.itsl3-part` 并按 2/4/6 秒重试 3 次。编译与 ctest 通过；占用路径的 Windows 实机触发未在沙箱复现（Linux 下无法模拟共享冲突）。
+- 启动前完整性检查（上轮遗留验证补完）：真实安装 1.21（3913 个资源对象全部 SHA-1 通过）后删除 7 个全景图资源文件，`launch()` 触发修复"共检查 3947 个文件，修复 7 个，文件现已完整"并继续启动流程（此前因无账号停止于账号检查，检查与修复链路本身已完整走通）。
+- 备份与恢复（独立 Qt 测试程序 15/15）：备份 zip 生成；误删存档 + 新增 Mod 后恢复——存档还原且内容一致、mods 目录被替换、恢复前自动安全备份生成；修复了 backup.json 未 close 即压缩导致元数据为空的 bug。
+- 导入已有游戏（同上测试）：扫描 fake-mc 目录发现 2 个版本；demo-ext 从库名识别为 fabric；导入后版本文件、inheritsFrom 父版本 1.20.1、共享 saves / mods 全部落位，实例页正常显示。UI 冒烟：应用启动无 QML 错误，导入的实例出现在首页与实例页。
+- 更新签名：`update.json` 增加 `signature`（Ed25519 base64 detached，覆盖更新包字节）；客户端 SHA-256 通过后验签，失败拒绝安装；签名字段缺失时向后兼容。发布私钥存于构建环境（不入仓库），公钥内置客户端，已验证私钥派生公钥与内置常量一致。
+- 未在沙箱验证：Windows 实机的文件占用触发、备份/导入的 FolderDialog 原生行为、迁移到另一台电脑的实机恢复。

@@ -6,6 +6,7 @@
 #include "itsl3/JavaRuntime.h"
 #include "itsl3/LaunchPlan.h"
 #include "itsl3/OfflineProfile.h"
+#include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
 #include <cstdint>
 #include <filesystem>
@@ -227,6 +228,28 @@ int main() {
         expect(std::filesystem::exists(std::filesystem::path(roundtrip) / "overrides/mods/demo.jar"), "nested file present");
     }
     std::filesystem::remove_all(tempRoot);
+
+    // Ed25519 更新包签名验证（TweetNaCl）：有效签名通过，篡改内容拒绝
+    {
+        const std::string message = "itsl3 update package test vector 2026";
+        const auto unhex = [](const std::string& hex) {
+            std::vector<std::uint8_t> out;
+            for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+                out.push_back(static_cast<std::uint8_t>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+            }
+            return out;
+        };
+        const auto pub = unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        const auto sig = unhex("efbfbd8492d4a07e81d8dde8d1a4f4a5325dfdbd62a5fcb49fc4a94f02336fe440f2194683520ad3304b8e99cae4428df91cbc3e3fe81a1a61157c1f9ee5510b");
+        std::vector<std::uint8_t> msg(message.begin(), message.end());
+        expect(verifyEd25519(msg.data(), msg.size(), sig.data(), pub.data()), "ed25519 valid signature");
+        msg[0] ^= 0x01;
+        expect(!verifyEd25519(msg.data(), msg.size(), sig.data(), pub.data()), "ed25519 rejects tampered content");
+        msg[0] ^= 0x01;
+        auto badSig = sig;
+        badSig[10] ^= 0x01;
+        expect(!verifyEd25519(msg.data(), msg.size(), badSig.data(), pub.data()), "ed25519 rejects tampered signature");
+    }
 
     std::cout << "All itsl3 core tests passed.\n";
     return 0;

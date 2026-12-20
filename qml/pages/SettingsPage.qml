@@ -603,6 +603,26 @@ Item {
                             Layout.maximumWidth: 100000
                             spacing: 2
                             Layout.fillWidth: true
+                            Text { text: "启动前检查文件完整性"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "启动前逐文件校验游戏文件，缺失或损坏的自动补下（推荐开启，首次启动旧安装会稍慢）"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.maximumWidth: 100000 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("launch/autoCheckFiles", true)
+                            onToggled: backend.setSetting("launch/autoCheckFiles", checked)
+                        }
+                    }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
                             Text { text: "最大内存"; color: root.theme.text; font.pixelSize: 14 }
                             Text { text: "分配给 JVM 的最大堆内存（MB），每档 512"; color: root.theme.mutedText; font.pixelSize: 12 }
                         }

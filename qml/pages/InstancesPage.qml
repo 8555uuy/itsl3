@@ -98,6 +98,17 @@ Item {
         exportDialog.open()
     }
 
+    function openBackupDialog(id) {
+        backupDialog.instanceId = id
+        backupDialog.refresh()
+        backupDialog.open()
+    }
+
+    function openImportDialog() {
+        importDialog.refresh()
+        importDialog.open()
+    }
+
     function startExport() {
         const opts = {}
         for (const key in exportDialog.checks) opts[key] = exportDialog.checks[key]
@@ -120,6 +131,7 @@ Item {
         else if (action === "copy") backend.copyInstance(id)
         else if (action === "mods") root.openModsDialog(id)
         else if (action === "export") root.openExportDialog(id)
+        else if (action === "backup") root.openBackupDialog(id)
         else if (action === "tools") root.openToolsDialog(id)
         else if (action === "repair") backend.repairInstance(id)
         else if (action === "delete") root.openDeleteDialog(id)
@@ -164,6 +176,14 @@ Item {
                 font.pixelSize: 13
             }
             Item { Layout.fillWidth: true }
+            AppButton {
+                palette: root.theme
+                compact: true
+                variant: "ghost"
+                iconName: "download"
+                text: "导入已有游戏"
+                onClicked: root.openImportDialog()
+            }
             AppButton {
                 palette: root.theme
                 compact: true
@@ -415,6 +435,7 @@ Item {
                                     { action: "copy", icon: "copy", label: "复制实例", danger: false },
                                     { action: "mods", icon: "package", label: "管理 Mod", danger: false },
                                     { action: "export", icon: "package", label: "导出整合包", danger: false },
+                                    { action: "backup", icon: "hardDrive", label: "备份与恢复", danger: false },
                                     { action: "tools", icon: "hardDrive", label: "存档 / 截图 / 配置", danger: false },
                                     { action: "repair", icon: "wrench", label: "校验并修复文件", danger: false },
                                     { action: "delete", icon: "trash", label: "删除实例", danger: true }
@@ -1638,6 +1659,304 @@ Item {
             let path = selectedFolder.toString()
             if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
             exportDialog.outputDir = path
+        }
+    }
+
+    // 备份与恢复（存档 / 配置 / Mod）
+    Dialog {
+        id: backupDialog
+        property string instanceId: ""
+        property var list: []
+        function refresh() {
+            backupDialog.list = backend.instanceBackups(backupDialog.instanceId)
+        }
+        modal: true
+        anchors.centerIn: parent
+        width: 600
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "hardDrive"; size: 17; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "备份与恢复"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: root.instanceLabel(backupDialog.instanceId) + " · 备份存档、配置与 Mod；备份 zip 可拷到其他电脑，在 itsl3 中恢复即可迁移"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            RowLayout {
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    variant: "primary"
+                    iconName: "hardDrive"
+                    text: backend.backupRunning ? "备份中…" : "创建备份"
+                    enabled: !backend.backupRunning
+                    onClicked: {
+                        if (backend.createInstanceBackup(backupDialog.instanceId)) backupDialog.close()
+                    }
+                }
+                Text { text: "包含 saves / config / mods / options.txt / servers.dat"; color: root.theme.mutedText; font.pixelSize: 12; Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: root.theme.border
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: backupDialog.list.length > 0
+                Text { text: "历史备份"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Repeater {
+                    model: backupDialog.list
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: modelData.name
+                                color: root.theme.text
+                                font.pixelSize: 13
+                                elide: Text.ElideMiddle
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: modelData.created + " · " + (modelData.size / 1048576).toFixed(1) + " MB"
+                                color: root.theme.mutedText
+                                font.pixelSize: 12
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            text: "恢复"
+                            enabled: !backend.backupRunning
+                            onClicked: {
+                                if (backend.restoreInstanceBackup(backupDialog.instanceId, modelData.path)) backupDialog.close()
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "ghost"
+                            text: "删除"
+                            enabled: !backend.backupRunning
+                            onClicked: {
+                                if (backend.deleteInstanceBackup(backupDialog.instanceId, modelData.name)) backupDialog.refresh()
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: backupDialog.list.length === 0
+                text: "还没有备份。创建备份后，这里会显示历史记录；恢复时会自动先生成一份恢复前备份，防止误覆盖。"
+                color: root.theme.mutedText
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+    }
+
+    // 导入已有游戏实例（官方启动器 / PCL / HMCL 等的 .minecraft 目录）
+    Dialog {
+        id: importDialog
+        property string gameRoot: ""
+        property var games: []
+        property string selectedDir: ""
+        function refresh() {
+            importDialog.gameRoot = ""
+            importDialog.games = []
+            importDialog.selectedDir = ""
+        }
+        function scan() {
+            importDialog.games = backend.scanExternalGames(importDialog.gameRoot)
+            importDialog.selectedDir = importDialog.games.length > 0 ? importDialog.games[0].dir : ""
+        }
+        modal: true
+        anchors.centerIn: parent
+        width: 640
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "download"; size: 17; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "导入已有游戏"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: "选择官方启动器或 PCL / HMCL 等启动器的 .minecraft 游戏目录，itsl3 会列出其中的版本并连同存档、Mod、配置一起导入"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    text: importDialog.gameRoot === "" ? "未选择游戏目录" : importDialog.gameRoot
+                    color: importDialog.gameRoot === "" ? root.theme.mutedText : root.theme.text
+                    font.pixelSize: 12
+                    elide: Text.ElideMiddle
+                    Layout.fillWidth: true
+                }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    text: "选择游戏目录…"
+                    onClicked: importFolderDialog.open()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                visible: importDialog.games.length > 0
+                Text { text: "发现 " + importDialog.games.length + " 个版本"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Repeater {
+                    model: importDialog.games
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool selected: importDialog.selectedDir === modelData.dir
+                        Layout.fillWidth: true
+                        implicitHeight: importRow.implicitHeight + 12
+                        radius: 8
+                        color: selected ? root.theme.accentSoft : root.theme.card
+                        border.width: 1
+                        border.color: selected ? root.theme.accentText : root.theme.border
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: importDialog.selectedDir = modelData.dir
+                        }
+                        RowLayout {
+                            id: importRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 8
+                            spacing: 8
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Text {
+                                    text: modelData.id + "（" + modelData.loader + " · " + modelData.gameVersion + "）"
+                                    color: root.theme.text
+                                    font.pixelSize: 13
+                                    font.weight: modelData.dir === importDialog.selectedDir ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: [modelData.saves ? "存档：" + modelData.saves : "",
+                                           modelData.mods ? "Mod：" + modelData.mods : ""].filter(Boolean).join(" · ") || "无存档 / Mod"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: importDialog.gameRoot !== "" && importDialog.games.length === 0
+                text: "该目录下没有找到 versions/ 里的版本。请确认选择的是 .minecraft 游戏根目录（包含 versions 子目录）。"
+                color: root.theme.mutedText
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+        }
+
+        footer: Item {
+            implicitHeight: 38
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    text: "取消"
+                    onClicked: importDialog.close()
+                }
+                AppButton {
+                    palette: root.theme
+                    variant: "primary"
+                    text: "导入所选版本"
+                    enabled: importDialog.selectedDir !== ""
+                    onClicked: {
+                        if (backend.importExternalGame(importDialog.selectedDir, importDialog.gameRoot)) importDialog.close()
+                    }
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: importFolderDialog
+        title: "选择 .minecraft 游戏目录"
+        onAccepted: {
+            let path = selectedFolder.toString()
+            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
+            importDialog.gameRoot = path
+            importDialog.scan()
         }
     }
 }

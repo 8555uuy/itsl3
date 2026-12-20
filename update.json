@@ -1,11 +1,12 @@
 {
-  "version": "0.2.4",
-  "tag": "v0.2.4",
+  "version": "0.2.5",
+  "tag": "v0.2.5",
   "publishedAt": "2026-12-20",
-  "notes": "新增版本绑定启动账户、Java 文件选择与 PCL2 式导出整合包。\n- 每个实例可单独指定启动账户，下次启动该版本自动使用，不再手动切换\n- 设置页与实例设置新增\"浏览\"按钮，直接选择 java.exe\n- 实例\"更多\"菜单新增\"导出整合包\"：勾选 Mod / 配置 / 资源包 / 光影 / 地图等内容，按 MCBBS 整合包标准打包，PCL2 / HMCL 可直接导入\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.4",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.4/itsl3-0.2.4-win64.zip",
-  "sha256": "14d9ce03f3fb42123adc9d5d31c388000585933292e7190f1ea04f8c9a3f815d",
-  "size": 43875012,
+  "notes": "新增下载失败诊断与恢复、实例备份与恢复、导入已有游戏实例、更新包数字签名校验。\n- 下载失败会明确区分网络错误、磁盘空间不足、文件被占用、校验失败；文件被占用时保留下载内容并自动重试，不用重新下载\n- 实例\"更多\"菜单新增\"备份与恢复\"：一键备份存档 / 配置 / Mod，可随时恢复（恢复前自动做安全备份）；备份 zip 拷到其他电脑即可迁移\n- 实例页新增\"导入已有游戏\"：选择官方启动器或 PCL / HMCL 的 .minecraft 目录，版本、存档、Mod、配置一并导入\n- 自动更新新增 Ed25519 数字签名校验（在 SHA-256 之上），确认更新确实来自项目发布者\n- 启动前自动检查游戏文件完整性（可在设置中关闭）：缺失或损坏的文件启动时自动补全\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.5",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.5/itsl3-0.2.5-win64.zip",
+  "sha256": "52c11e23b6748bad037b6b88dfad6ca9ed8f490a20283f5cd73c7ccdf7a22f0d",
+  "signature": "nVfxem3cJCflkjhdF/p/s5XezzPxEDfcZLB3OFgfNnsvIhdjIA2agOja7SIXNIRXPw452UcBtuXh6xrvOjVLDg==",
+  "size": 43938856,
   "mandatory": false
 }

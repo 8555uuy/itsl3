@@ -76,6 +76,7 @@ bool parseUpdateManifest(const QByteArray& data, bool allowInsecure, QVariantMap
     info.insert("downloadUrl", downloadUrl);
     info.insert("pageUrl", pageUrl);
     info.insert("sha256", hasChecksum ? sha256 : QString());
+    info.insert("signature", root.value("signature").toString().trimmed());
     info.insert("size", valueToInt64(root.value("size")));
     info.insert("mandatory", root.value("mandatory").toBool(false));
     info.insert("hasChecksum", hasChecksum);

@@ -5,6 +5,7 @@
 #include "itsl3/CrashDoctor.h"
 #include "itsl3/DownloadSource.h"
 #include "itsl3/JavaRecommendation.h"
+#include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
 #include <QCoreApplication>
 #include <QClipboard>
@@ -1202,6 +1203,311 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// 实例备份与恢复（存档 / 配置 / Mod；zip 可拷到其他电脑迁移）
+// ---------------------------------------------------------------------------
+
+namespace {
+QString backupsRootFor(const QString& id) {
+    return AppPaths::dataRoot() + "/backups/" + id;
+}
+
+// 把实例要备份的内容收集到 staging 目录；返回各目录文件数
+QJsonObject stageBackupContent(const QString& instanceRoot, const QString& stageRoot, QString* error) {
+    QJsonObject counts;
+    for (const QString& dirName : {"saves", "config", "mods"}) {
+        const QString from = instanceRoot + "/" + dirName;
+        if (!QFileInfo(from).isDir()) continue;
+        const QString to = stageRoot + "/" + dirName;
+        QDirIterator it(from, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+        qint64 files = 0;
+        while (it.hasNext()) {
+            it.next();
+            const QString target = to + "/" + QDir(from).relativeFilePath(it.filePath());
+            QDir().mkpath(QFileInfo(target).absolutePath());
+            if (!QFile::copy(it.filePath(), target)) {
+                *error = "复制文件失败：" + it.filePath();
+                return {};
+            }
+            ++files;
+        }
+        counts.insert(dirName, static_cast<double>(files));
+    }
+    for (const QString& fileName : {"options.txt", "servers.dat", "servers.dat_old"}) {
+        if (QFileInfo::exists(instanceRoot + "/" + fileName))
+            QFile::copy(instanceRoot + "/" + fileName, stageRoot + "/" + fileName);
+    }
+    return counts;
+}
+} // namespace
+
+QVariantList Backend::instanceBackups(const QString& id) const {
+    QVariantList out;
+    const QDir dir(backupsRootFor(id));
+    if (!dir.exists()) return out;
+    for (const QFileInfo& fi : dir.entryInfoList({"*.zip"}, QDir::Files, QDir::Time)) {
+        QVariantMap m;
+        m["name"] = fi.fileName();
+        m["path"] = fi.absoluteFilePath();
+        m["size"] = fi.size();
+        m["created"] = fi.lastModified().toString("yyyy-MM-dd HH:mm");
+        out << m;
+    }
+    return out;
+}
+
+bool Backend::createInstanceBackup(const QString& id, const QString& label) {
+    if (m_backupRunning) {
+        emit notice("已有备份任务进行中，请等待完成", true);
+        return false;
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    QDir().mkpath(backupsRootFor(id));
+    const QString instanceRoot = AppPaths::instanceDir(id);
+    const auto info = instanceInfo(id);
+    const QString base = sanitizeFileName(label.isEmpty() ? id : label);
+    const QString zipPath = backupsRootFor(id) + "/" + base + "-" +
+                            QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".zip";
+
+    m_backupRunning = true;
+    emit backupChanged();
+    setStatus("正在备份实例：" + id);
+    QThreadPool::globalInstance()->start([this, instanceRoot, zipPath, info, id]() {
+        QString error;
+        std::string zipError;
+        do {
+            QTemporaryDir staging;
+            if (!staging.isValid()) { error = "无法创建临时目录"; break; }
+            const QJsonObject staged = stageBackupContent(instanceRoot, staging.path(), &error);
+            if (!error.isEmpty()) break;
+            QJsonObject meta{
+                {"instance", id},
+                {"gameVersion", info.gameVersion},
+                {"loader", info.loader},
+                {"created", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                {"counts", staged},
+                {"format", 1}
+            };
+            {
+                QFile metaFile(staging.path() + "/backup.json");
+                if (!metaFile.open(QIODevice::WriteOnly)) { error = "无法写入 backup.json"; break; }
+                metaFile.write(QJsonDocument(meta).toJson(QJsonDocument::Indented));
+                metaFile.close();
+            }
+            if (!itsl3::ZipArchive::compressDirectory(zipPath.toStdString(), staging.path().toStdString(), &zipError)) {
+                error = QString::fromStdString(zipError);
+            }
+        } while (false);
+        m_backupRunning = false;
+        emit backupChanged();
+        emit notice(error.isEmpty() ? "备份完成：" + zipPath : "备份失败：" + error, !error.isEmpty());
+        setStatus(error.isEmpty() ? "itsl3 已就绪" : "备份实例失败");
+    });
+    return true;
+}
+
+bool Backend::restoreInstanceBackup(const QString& id, const QString& zipPath) {
+    if (m_backupRunning) {
+        emit notice("已有备份任务进行中，请等待完成", true);
+        return false;
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    if (!QFileInfo::exists(zipPath)) {
+        emit notice("备份文件不存在：" + zipPath, true);
+        return false;
+    }
+    const QString instanceRoot = AppPaths::instanceDir(id);
+    m_backupRunning = true;
+    emit backupChanged();
+    setStatus("正在恢复备份到 " + id + "…");
+    QThreadPool::globalInstance()->start([this, instanceRoot, zipPath, id]() {
+        QString error;
+        do {
+            std::string zipError;
+            QTemporaryDir extract;
+            if (!extract.isValid()) { error = "无法创建临时目录"; break; }
+            if (!itsl3::ZipArchive::extractAll(zipPath.toStdString(), extract.path().toStdString(), &zipError)) {
+                error = "备份文件无法读取：" + QString::fromStdString(zipError);
+                break;
+            }
+            QFile metaFile(extract.path() + "/backup.json");
+            if (!metaFile.open(QIODevice::ReadOnly)) {
+                error = "这不是 itsl3 的实例备份（缺少 backup.json）";
+                break;
+            }
+            const auto meta = QJsonDocument::fromJson(metaFile.readAll()).object();
+            if (meta.isEmpty()) { error = "备份元数据损坏"; break; }
+
+            // 恢复前自动做一份安全备份，防止误恢复
+            {
+                QDir().mkpath(backupsRootFor(id));
+                const QString safetyZip = backupsRootFor(id) + "/pre-restore-" +
+                                          QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".zip";
+                QTemporaryDir safetyStage;
+                QString stageError;
+                stageBackupContent(instanceRoot, safetyStage.path(), &stageError);
+                if (stageError.isEmpty()) {
+                    itsl3::ZipArchive::compressDirectory(safetyZip.toStdString(),
+                                                         safetyStage.path().toStdString(), &zipError);
+                }
+            }
+            // 替换备份中包含的内容目录
+            for (const QString& dirName : {"saves", "config", "mods"}) {
+                if (!QFileInfo::exists(extract.path() + "/" + dirName)) continue;
+                if (QFileInfo(instanceRoot + "/" + dirName).isDir()
+                    && !QDir(instanceRoot + "/" + dirName).removeRecursively()) {
+                    error = "无法清空旧内容：" + dirName + "（可能被游戏或杀毒软件占用）";
+                    break;
+                }
+                copyDirectory(extract.path() + "/" + dirName, instanceRoot + "/" + dirName);
+            }
+            if (!error.isEmpty()) break;
+            for (const QString& fileName : {"options.txt", "servers.dat", "servers.dat_old"}) {
+                if (QFileInfo::exists(extract.path() + "/" + fileName))
+                    QFile::remove(instanceRoot + "/" + fileName);
+                QFile::copy(extract.path() + "/" + fileName, instanceRoot + "/" + fileName);
+            }
+        } while (false);
+        m_backupRunning = false;
+        emit backupChanged();
+        emit notice(error.isEmpty() ? "备份已恢复到实例：" + id : "恢复备份失败：" + error, !error.isEmpty());
+        setStatus(error.isEmpty() ? "itsl3 已就绪" : "恢复备份失败");
+    });
+    return true;
+}
+
+bool Backend::deleteInstanceBackup(const QString& id, const QString& fileName) {
+    const QString path = backupsRootFor(id) + "/" + fileName;
+    if (!QFileInfo::exists(path)) {
+        emit notice("备份不存在：" + fileName, true);
+        return false;
+    }
+    if (!QFile::remove(path)) {
+        emit notice("删除备份失败：" + path, true);
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// 导入已有游戏实例（官方启动器 / PCL / HMCL 等的 .minecraft 目录）
+// ---------------------------------------------------------------------------
+
+QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
+    QVariantList out;
+    const QDir rootDir(gameRoot);
+    if (!rootDir.exists()) return out;
+    const QString versionsRoot = gameRoot + "/versions";
+    const QDir versionsDir(versionsRoot);
+    if (!versionsDir.exists()) return out;
+    for (const QFileInfo& entry : versionsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString dirName = entry.fileName();
+        const QString jsonPath = entry.absoluteFilePath() + "/" + dirName + ".json";
+        if (!QFileInfo::exists(jsonPath)) continue;
+        QFile jsonFile(jsonPath);
+        if (!jsonFile.open(QIODevice::ReadOnly)) continue;
+        const auto json = QJsonDocument::fromJson(jsonFile.readAll()).object();
+        if (json.isEmpty()) continue;
+        QVariantMap m;
+        m["dir"] = entry.absoluteFilePath();
+        m["id"] = json.value("id").toString(dirName);
+        m["gameVersion"] = json.value("inheritsFrom").toString(json.value("id").toString(dirName));
+        // 加载器识别：与实例页展示一致的启发式
+        const QString mainClass = json.value("mainClass").toString();
+        const QJsonArray libs = json.value("libraries").toArray();
+        QString loader = "vanilla";
+        for (const auto& lib : libs) {
+            const QString name = lib.toObject().value("name").toString();
+            if (name.contains("fabric-loader")) { loader = "fabric"; break; }
+            if (name.contains("forge") || name.contains("neoforge")) { loader = name.contains("neoforge") ? "neoforge" : "forge"; break; }
+            if (name.contains("quilt-loader")) { loader = "quilt"; break; }
+        }
+        if (loader == "vanilla" && (mainClass.contains("fabric", Qt::CaseInsensitive) || mainClass.contains("knot"))) loader = "fabric";
+        if (loader == "vanilla" && (mainClass.contains("forge", Qt::CaseInsensitive) || mainClass.contains("NeoForge", Qt::CaseInsensitive))) loader = "forge";
+        if (loader == "vanilla" && mainClass.contains("quilt", Qt::CaseInsensitive)) loader = "quilt";
+        m["loader"] = loader;
+        // 内容探测：优先版本隔离目录（PCL/HMCL 默认），否则共享目录
+        const bool isolatedSaves = QFileInfo(entry.absoluteFilePath() + "/saves").isDir();
+        const bool sharedSaves = QFileInfo(gameRoot + "/saves").isDir();
+        m["saves"] = isolatedSaves ? QStringLiteral("本版本目录") : (sharedSaves ? QStringLiteral("游戏根目录 saves/") : QString());
+        const bool isolatedMods = QFileInfo(entry.absoluteFilePath() + "/mods").isDir();
+        const bool sharedMods = QFileInfo(gameRoot + "/mods").isDir();
+        m["mods"] = isolatedMods ? QStringLiteral("本版本目录") : (sharedMods ? QStringLiteral("游戏根目录 mods/") : QString());
+        m["hasJar"] = QFileInfo::exists(entry.absoluteFilePath() + "/" + dirName + ".jar");
+        out << m;
+    }
+    return out;
+}
+
+bool Backend::importExternalGame(const QString& versionDir, const QString& gameRoot) {
+    if (!QFileInfo::exists(versionDir)) {
+        emit notice("版本目录不存在：" + versionDir, true);
+        return false;
+    }
+    const QString dirName = QDir(versionDir).dirName();
+    const QString jsonPath = versionDir + "/" + dirName + ".json";
+    if (!QFileInfo::exists(jsonPath)) {
+        emit notice("目录里没有版本 JSON：" + dirName, true);
+        return false;
+    }
+    QFile jsonFile(jsonPath);
+    if (!jsonFile.open(QIODevice::ReadOnly)) {
+        emit notice("无法读取版本 JSON：" + jsonPath, true);
+        return false;
+    }
+    const auto json = QJsonDocument::fromJson(jsonFile.readAll()).object();
+    if (json.isEmpty()) {
+        emit notice("版本 JSON 格式错误：" + jsonPath, true);
+        return false;
+    }
+    const QString id = json.value("id").toString(dirName);
+    if (QFileInfo::exists(AppPaths::versionsDir() + "/" + id) || instanceExists(id)) {
+        emit notice("itsl3 中已存在同名版本：" + id + "，请先重命名旧实例", true);
+        return false;
+    }
+    // 拷贝版本链（inheritsFrom 的父版本一并导入）
+    QDir().mkpath(AppPaths::versionsDir() + "/" + id);
+    copyDirectory(versionDir, AppPaths::versionsDir() + "/" + id);
+    QString parent = json.value("inheritsFrom").toString();
+    int chainGuard = 0;
+    while (!parent.isEmpty() && chainGuard++ < 10) {
+        const QString localParent = AppPaths::versionsDir() + "/" + parent;
+        const QString externalParent = gameRoot + "/versions/" + parent;
+        if (QFileInfo::exists(localParent + "/" + parent + ".json")) break; // 本地已有该父版本
+        if (!QFileInfo::exists(externalParent)) break;
+        QDir().mkpath(localParent);
+        copyDirectory(externalParent, localParent);
+        QFile parentJson(localParent + "/" + parent + ".json");
+        parent = parentJson.open(QIODevice::ReadOnly)
+            ? QJsonDocument::fromJson(parentJson.readAll()).object().value("inheritsFrom").toString()
+            : QString();
+    }
+    // 建实例目录：版本隔离内容优先，其次共享目录
+    QDir().mkpath(AppPaths::instanceDir(id));
+    const QString instanceRoot = AppPaths::instanceDir(id);
+    for (const QString& dirName2 : {"saves", "config", "mods", "resourcepacks", "shaderpacks"}) {
+        const QString isolated = versionDir + "/" + dirName2;
+        const QString shared = gameRoot + "/" + dirName2;
+        if (QFileInfo::exists(isolated)) copyDirectory(isolated, instanceRoot + "/" + dirName2);
+        else if (QFileInfo::exists(shared)) copyDirectory(shared, instanceRoot + "/" + dirName2);
+    }
+    for (const QString& fileName : {"options.txt", "servers.dat", "servers.dat_old"}) {
+        const QString src = QFileInfo::exists(versionDir + "/" + fileName)
+            ? versionDir + "/" + fileName
+            : (QFileInfo::exists(gameRoot + "/" + fileName) ? gameRoot + "/" + fileName : QString());
+        if (!src.isEmpty() && !QFileInfo::exists(instanceRoot + "/" + fileName)) QFile::copy(src, instanceRoot + "/" + fileName);
+    }
+    m_repository.refreshInstalled();
+    emit notice("已导入版本：" + id + "（Mod、存档与配置已一并导入）", false);
+    return true;
+}
+
 QString Backend::loaderVersionFor(const QString& instanceId, const QString& loader) const {
     const QString path = AppPaths::versionsDir() + "/" + instanceId + "/" + instanceId + ".json";
     QFile file(path);
@@ -1725,6 +2031,24 @@ void Backend::msStepProfile(const QString& mcToken, const QString& msRefresh, qi
 }
 
 void Backend::launch(const QString& versionId) {
+    // 启动前自动文件完整性检查（可在设置中关闭）：逐文件 SHA-1 校验，
+    // 缺失或损坏的文件自动补下（修复早期版本安装不完整的情况），完成后自动启动
+    if (m_fileCheckPending) {
+        setStatus("正在检查游戏文件完整性…");
+        return;
+    }
+    if (!m_skipFileCheck && setting("launch/autoCheckFiles", true).toBool()
+        && !m_repair.running() && !m_repository.busy() && instanceExists(versionId)) {
+        m_fileCheckPending = true;
+        m_fileCheckVersion = versionId;
+        connect(&m_repair, &GameRepair::finished, this, &Backend::onPreLaunchCheckFinished, Qt::UniqueConnection);
+        setStatus("正在检查游戏文件完整性…");
+        m_repair.start(versionId, m_repository.sourceMode());
+        emit repairChanged();
+        return;
+    }
+    m_skipFileCheck = false;
+
     // 实例绑定的启动账户优先；未绑定或账户已删除时回退到主界面当前账户
     const QString boundId = instanceConfig(versionId).value("accountId").toString().trimmed();
     auto account = m_accounts.current();
@@ -1763,6 +2087,20 @@ void Backend::launch(const QString& versionId) {
         if (updated.value("token").toString().isEmpty()) fresh = updated;
         launchWithAccount(versionId, fresh);
     });
+}
+
+void Backend::onPreLaunchCheckFinished(bool success, const QString& message) {
+    if (!m_fileCheckPending) return; // 手动"修复"的完成信号，与启动前检查无关
+    const QString version = m_fileCheckVersion;
+    m_fileCheckPending = false;
+    m_fileCheckVersion.clear();
+    m_skipFileCheck = true;
+    if (!success) {
+        emit notice("文件完整性检查未通过：" + message + "，将尝试继续启动", true);
+    } else if (message.contains("修复")) {
+        emit notice(message, false);
+    }
+    if (!version.isEmpty()) launch(version);
 }
 
 void Backend::launchWithAccount(const QString& versionId, const QJsonObject& account) {
@@ -3247,6 +3585,34 @@ QString fileSha256(const QString& path, bool* ok) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
+// 更新包发布者数字签名（Ed25519）：update.json 提供 base64 的 detached 签名，
+// 客户端内置公钥验签。签名存在但无效时拒绝安装（防篡改 / 防冒充更新源）。
+bool verifyUpdateSignature(const QString& filePath, const QString& signatureBase64, QString* error) {
+    // 内置发布者公钥（itsl3 项目 Ed25519 公钥，私钥仅项目所有者持有）
+    static const QByteArray kPublicKeyHex = QByteArrayLiteral(
+        "b0b845445b126efdb6e13e6f1736dec7422096bc8f4dab764c3de89a076e9fdf");
+    const QByteArray sig = QByteArray::fromBase64(signatureBase64.toLatin1());
+    if (sig.size() != 64) {
+        if (error) *error = "签名数据无效";
+        return false;
+    }
+    QByteArray pk = QByteArray::fromHex(kPublicKeyHex);
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error) *error = "无法读取更新包";
+        return false;
+    }
+    // TweetNaCl 验签在单块缓冲进行；更新包几十 MB 可接受
+    const QByteArray content = file.readAll();
+    file.close();
+    const bool ok = itsl3::verifyEd25519(reinterpret_cast<const std::uint8_t*>(content.constData()),
+                                         static_cast<std::size_t>(content.size()),
+                                         reinterpret_cast<const std::uint8_t*>(sig.constData()),
+                                         reinterpret_cast<const std::uint8_t*>(pk.constData()));
+    if (!ok && error) *error = "签名与本机内置的发布者公钥不匹配";
+    return ok;
+}
+
 } // namespace
 
 QString Backend::appVersion() const {
@@ -3499,6 +3865,18 @@ void Backend::downloadUpdate() {
             emit notice(m_updateStatus, true);
             emit updateChanged();
             return;
+        }
+        const QString signature = m_updateInfo.value("signature").toString().trimmed();
+        if (!signature.isEmpty()) {
+            QString sigError;
+            if (!verifyUpdateSignature(partPath, signature, &sigError)) {
+                QFile::remove(partPath);
+                m_updateProgress = 0;
+                m_updateStatus = "更新包签名校验失败，为安全起见已拒绝安装（" + sigError + "）";
+                emit notice(m_updateStatus, true);
+                emit updateChanged();
+                return;
+            }
         }
         QFile::remove(zipPath);
         if (!QFile::rename(partPath, zipPath)) {

@@ -48,6 +48,7 @@ private:
     void step();
     void startDownload(int taskIndex, int urlIndex);
     void onReplyFinished();
+    void commitRepaired(int taskIndex);
     void finalize();
     void finish(bool success, const QString& message);
     void extractNatives();
@@ -89,5 +90,6 @@ private:
     int m_activeUrl = 0;
     int m_activeGeneration = 0;
     bool m_writeFailed = false;
+    int m_commitRetries = 0; // 修复文件落盘时目标被占用的重试次数
     QString m_lastDownloadError;
 };

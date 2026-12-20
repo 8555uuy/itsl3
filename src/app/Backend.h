@@ -48,6 +48,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString repairStatus READ repairStatus NOTIFY repairChanged)
     Q_PROPERTY(QVariantMap repairReport READ repairReport NOTIFY repairChanged)
     Q_PROPERTY(bool exportRunning READ exportRunning NOTIFY exportChanged)
+    Q_PROPERTY(bool backupRunning READ backupRunning NOTIFY backupChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QVariantMap updateInfo READ updateInfo NOTIFY updateChanged)
     Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
@@ -90,6 +91,7 @@ public:
     QString repairStatus() const { return m_repair.status(); }
     QVariantMap repairReport() const { return m_repair.report(); }
     bool exportRunning() const { return m_exportRunning; }
+    bool backupRunning() const { return m_backupRunning; }
     QString appVersion() const;
     QVariantMap updateInfo() const { return m_updateInfo; }
     bool updateBusy() const { return m_updateBusy; }
@@ -155,6 +157,14 @@ public:
     Q_INVOKABLE QVariantList exportPackItems(const QString& id) const;
     Q_INVOKABLE bool exportModpack(const QString& id, const QString& outputDir, const QString& packName,
                                    const QString& packVersion, const QVariantMap& options);
+    // 实例备份与恢复（存档 / 配置 / Mod；zip 可拷到其他电脑迁移）
+    Q_INVOKABLE QVariantList instanceBackups(const QString& id) const;
+    Q_INVOKABLE bool createInstanceBackup(const QString& id, const QString& label = {});
+    Q_INVOKABLE bool restoreInstanceBackup(const QString& id, const QString& zipPath);
+    Q_INVOKABLE bool deleteInstanceBackup(const QString& id, const QString& fileName);
+    // 导入已有游戏实例（官方启动器 / 其他启动器的 .minecraft 目录）
+    Q_INVOKABLE QVariantList scanExternalGames(const QString& gameRoot) const;
+    Q_INVOKABLE bool importExternalGame(const QString& versionDir, const QString& gameRoot);
     // 版本管理（重命名 / 复制 / 删除 / 收藏）与文件修复
     Q_INVOKABLE QString renameInstance(const QString& id, const QString& newId);
     Q_INVOKABLE QString copyInstance(const QString& id);
@@ -222,6 +232,7 @@ signals:
     void announcementDialogRequested();
     void notice(const QString& message, bool error);
     void exportChanged();
+    void backupChanged();
 
 private:
     struct ContentTarget {
@@ -286,6 +297,7 @@ private:
     void msStepProfile(const QString& mcToken, const QString& msRefresh, qint64 expiresIn,
                        const QString& existingId, int generation, bool interactive, MsAuthDone done);
     void launchWithAccount(const QString& versionId, const QJsonObject& account);
+    void onPreLaunchCheckFinished(bool success, const QString& message);
     bool instanceExists(const QString& id) const;
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
@@ -349,6 +361,7 @@ private:
     JavaManager m_java;
     GameRepair m_repair;
     bool m_exportRunning = false;
+    bool m_backupRunning = false;
     QNetworkAccessManager m_network;
     QString m_status = "itsl3 已就绪";
     QVariantList m_modResults;
@@ -373,6 +386,10 @@ private:
     QTimer* m_msTimer = nullptr;
     QString m_pendingLaunchVersionId;
     QString m_waitScanVersionId;
+    // 启动前自动文件完整性检查（PCL2 式）：检查完成后自动继续启动
+    bool m_fileCheckPending = false;
+    bool m_skipFileCheck = false;
+    QString m_fileCheckVersion;
 
     // 自动更新
     QVariantMap m_updateInfo;

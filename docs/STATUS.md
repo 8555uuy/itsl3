@@ -90,6 +90,14 @@
     - 实测：ctest 全绿（新增 `compressDirectory` 往返回归）；独立 Qt 测试程序端到端验证——`exportPackItems` 各项计数正确、`saveInstanceConfig` 写入 `accountId=acct-b`、导出的 `DemoPack-1.0.0.zip` 含 `mcbbs.packmeta`（addons：minecraft 1.20.1 + fabric 0.16.9，从 `net.fabricmc:fabric-loader:0.16.9` 正确提取）与全部勾选的 overrides 内容；Xvfb 界面实测实例设置弹窗显示账户下拉并可保存选择 Bob（ini 落盘验证），"…"菜单出现"导出整合包"入口。
     - 未覆盖：导出整合包在 PCL2 / HMCL 的实际导入验证；Forge / NeoForge / Quilt 实例的导出实测（加载器版本解析逻辑覆盖，未逐一实测）；Windows 实机的原生文件 / 文件夹对话框行为；导出对话框的 FolderDialog 在 Windows 的表现。
 
+27. 下载失败诊断、实例备份、导入已有游戏与更新包签名（2026-12-20，v0.2.5-beta）：
+    - 下载失败诊断与恢复：新增 `DownloadDiagnosis.h`——把下载失败分为网络错误（按 QNetworkReply 错误码细分 DNS 解析失败 / 连接超时 / 连接被中断 / 404 / 拒绝访问 / 代理错误等）、磁盘写入错误（经 errno 细分磁盘空间不足 ENOSPC / 无写入权限 / 文件被占用）、目标文件被占用、SHA-1 校验失败四类并生成可行动的中文提示；`VersionRepository` 下载链路全面检查写入结果（单线程与分片下载的 `readyRead` 均检查 `write()` 返回值，写入失败立即中止并按类别报错，分片与单线程落盘统一走 `commitPart`），单线程 finished 时先写完 reply 缓冲尾包再关文件（修复潜在截断）；**被占用的目标文件安全重试**：`commitPart` 在 `remove` / `rename` 失败且 errno 为 EACCES / EPERM / EBUSY / EEXIST 时保留已通过校验的 `.itsl3-part`，2/4/6 秒延迟自动重试替换 3 次，仍失败则报"文件正被其他程序占用（可能是杀毒软件、资源管理器或游戏进程）"并保留下载内容（重试无需重新下载）；重试与最终失败的状态消息带上分类原因。`GameRepair` 同步接入：下载失败原因分类、`commitRepaired` 占用延迟重试、修复落盘不再整轮作废。
+    - 实例备份与恢复：实例"更多"菜单新增"备份与恢复"对话框——`createInstanceBackup` 后台线程打包 saves / config / mods / options.txt / servers.dat 到 `<dataRoot>/backups/<实例>/<名称-时间戳>.zip`（内嵌 `backup.json` 元数据：实例 / MC 版本 / 加载器 / 时间 / 各目录文件数），列表显示历史备份（时间 / 体积）支持恢复与删除；`restoreInstanceBackup` 先自动生成"恢复前安全备份"防误覆盖，再替换备份中包含的内容目录（替换前清空对应目录），zip 可拷到其他电脑在 itsl3 中恢复实现迁移。备份对话框弹出系统文件夹选择的恢复走同一线程池。
+    - 导入已有游戏实例：实例页新增"导入已有游戏"按钮——`scanExternalGames(gameRoot)` 扫描官方启动器 / PCL / HMCL 等的 `.minecraft` 目录（`versions/*/` 下含同名 JSON 的目录），解析版本 ID、继承版本（inheritsFrom）与加载器类型（从库名 / mainClass 识别 Fabric / Forge / NeoForge / Quilt / vanilla），探测存档与 Mod 位置（版本隔离目录优先，否则共享目录）；对话框列出发现的所有版本（可单选，显示存档 / Mod 来源），`importExternalGame` 拷贝版本 JSON / jar 及 inheritsFrom 父版本链（本地已有即止）、创建实例目录并导入 saves / config / mods / resourcepacks / shaderpacks / options.txt / servers.dat，同名版本冲突时提示先重命名。
+    - 更新包签名校验：引入 TweetNaCl（公有领域单文件 Ed25519），新增 `itsl3::verifyEd25519` 与发布者公钥常量（内置客户端）；`update.json` 新增 `signature` 字段（更新包的 base64 detached 签名），自动更新在 SHA-256 校验通过后再验 Ed25519 签名，签名存在但无效时拒绝安装并删除下载文件（防篡改 / 防冒充更新源）；签名字段缺失时保持向后兼容。签名私钥仅项目所有者持有，不入仓库。
+    - 实测：ctest 全绿（新增 Ed25519 有效签名 / 篡改内容拒绝 / 篡改签名拒绝三组回归，测试向量由 RFC 8032 固定私钥生成）；独立 Qt 测试程序 15/15 通过——备份 zip 创建、误删存档 + 加新 Mod 后恢复（存档还原、内容一致、恢复替换 mods 目录、恢复前安全备份生成）、扫描外部目录发现 2 个版本、demo-ext 识别为 fabric、导入成功（版本文件 / 父版本 1.20.1 / 共共享存档 / 共享 Mod 全部落位）；期间发现并修复 backup.json 未 close 即压缩导致的元数据损坏。端到端"启动前完整性检查"在真实 1.21 安装上验证：删除 7 个全景图资源后启动，自动修复 7 个文件并继续启动。
+    - 未覆盖：Windows 实机的文件占用（杀毒软件 / 游戏进程锁定）触发路径、备份大实例耗时、导入对话框在 Windows 的 FolderDialog 行为；迁移到另一台电脑的实机验证。
+
 
 ## 下一迭代优先级
 
@@ -98,7 +106,7 @@
 3. Windows 实机验收 Java 运行时自动下载与解压（zip / `CREATE_NO_WINDOW`）、ARM64 架构。
 4. Windows 实机验收实例重命名 / 复制 / 删除（目录占用提示、长路径）、文件校验修复与大实例复制体验、下载详细页布局与交互。
 5. 光影安装后的 Iris / OptiFine 前置提示与一键安装（详情页 OptiFine 选项）；CurseForge Mod 的前置依赖自动安装（需有 Key 的官方 API）。
-6. 更新包签名校验、首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移；Windows 实机验收自动更新（重启替换 exe）与公告展示。
+6. 首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移；Windows 实机验收自动更新（重启替换 exe + Ed25519 签名校验）与公告展示；实例备份在 Windows 大实例上的耗时与占用表现。
 7. 其他皮肤站或其他游戏版本的外置登录实测；authlib-injector 目前需用户自备 jar。
 
 ## 已知限制

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.2.4 LANGUAGES C CXX)
+project(itsl3 VERSION 0.2.5 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -15,6 +15,10 @@ if(MSVC)
 endif()
 set_target_properties(itsl3_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(itsl3_tweetnacl STATIC third_party/tweetnacl/tweetnacl.c)
+target_include_directories(itsl3_tweetnacl PUBLIC third_party/tweetnacl)
+set_target_properties(itsl3_tweetnacl PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(itsl3_core STATIC
     src/core/AppVersion.cpp
     src/core/ZipArchive.cpp
@@ -26,9 +30,10 @@ add_library(itsl3_core STATIC
     src/core/LaunchPlan.cpp
     src/core/CrashDoctor.cpp
     src/core/NeoForgeCatalog.cpp
+    src/core/UpdateSignature.cpp
 )
 target_include_directories(itsl3_core PUBLIC include)
-target_link_libraries(itsl3_core PRIVATE itsl3_miniz)
+target_link_libraries(itsl3_core PRIVATE itsl3_miniz itsl3_tweetnacl)
 if(MSVC)
     target_compile_options(itsl3_core PRIVATE /W4 /permissive- /utf-8)
 else()

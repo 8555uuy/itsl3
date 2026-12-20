@@ -91,6 +91,8 @@ private:
         qint64 size = 0;
         int attempts = 0; // 失败轮次，用于重试退避与多线程降级
         int nextUrl = 0;  // 下一个待尝试的下载源下标
+        int renameRetries = 0; // 目标文件被占用的替换重试次数
+        QString lastError; // 最近一次失败原因（分类后），供最终错误提示使用
     };
 
     struct ShardContext {
@@ -107,6 +109,7 @@ private:
         bool allOk = true;
         bool aborted = false;
         bool settled = false;
+        bool writeFailed = false;
         QVector<QNetworkReply*> replies;
         QVector<State> states;
     };
@@ -140,6 +143,7 @@ private:
     void pump();
     void startSharded(int index, int generation);
     void startSingle(int index, int generation);
+    void commitPart(int index, const QString& partPath, int generation);
     void completeFile(int index);
     void finalizeInstall();
     void failInstall(const QString& message);

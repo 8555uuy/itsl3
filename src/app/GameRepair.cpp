@@ -1,5 +1,6 @@
 #include "GameRepair.h"
 #include "AppPaths.h"
+#include "DownloadDiagnosis.h"
 #include "LaunchRules.h"
 #include "VersionJson.h"
 #include "itsl3/ZipArchive.h"
@@ -214,6 +215,7 @@ void GameRepair::start(const QString& versionId, itsl3::SourceMode mode) {
     m_completed = 0;
     m_repaired = 0;
     m_failed = 0;
+    m_commitRetries = 0;
     m_progress = 0;
     m_failures.clear();
     m_report.clear();
@@ -351,23 +353,50 @@ void GameRepair::onReplyFinished() {
         else verified = fileSha1(m_partPath).compare(task.sha1, Qt::CaseInsensitive) == 0;
     }
     if (!verified) {
-        m_lastDownloadError = ok ? QStringLiteral("SHA-1 校验失败") : errorText;
+        if (ok) {
+            m_lastDownloadError = QStringLiteral("SHA-1 校验失败（下载内容损坏）");
+        } else if (writeFailed || m_writeFailed) {
+            m_lastDownloadError = DownloadDiagnosis::describeWrite(task.path);
+        } else {
+            m_lastDownloadError = DownloadDiagnosis::describeNetwork(errorCode, errorText);
+        }
         QFile::remove(m_partPath);
         m_partPath.clear();
         startDownload(taskIndex, urlIndex + 1);
         return;
     }
-    QFile::remove(task.path);
-    if (!QFile::rename(m_partPath, task.path)) {
+    commitRepaired(taskIndex);
+}
+
+// 把已校验的修复内容落盘：目标被占用时保留下载内容并延迟重试，不整轮作废
+void GameRepair::commitRepaired(int taskIndex) {
+    if (!m_running) return;
+    const Task task = m_tasks.at(taskIndex);
+    if ((QFileInfo(task.path).exists() && !QFile::remove(task.path))
+        || !QFile::rename(m_partPath, task.path)) {
+        const auto kind = DownloadDiagnosis::classifyOsWriteError();
+        if (kind == DownloadDiagnosis::Kind::FileLocked && ++m_commitRetries <= 3) {
+            const int delay = 2000 * m_commitRetries;
+            setStatus(QString("目标文件被占用，%1 秒后自动重试：%2")
+                          .arg(delay / 1000)
+                          .arg(QFileInfo(task.path).fileName()));
+            const int generation = m_generation;
+            QTimer::singleShot(delay, this, [this, taskIndex, generation]() {
+                if (m_generation == generation && m_running) commitRepaired(taskIndex);
+            });
+            return;
+        }
         QFile::remove(m_partPath);
         m_partPath.clear();
-        recordFailure(QString("%1：无法保存修复后的文件 %2").arg(task.label, task.path));
+        m_commitRetries = 0;
+        recordFailure(DownloadDiagnosis::describeWrite(task.path));
         ++m_index;
         updateStatus();
         scheduleNext();
         return;
     }
     m_partPath.clear();
+    m_commitRetries = 0;
     ++m_repaired;
     ++m_completed;
     if (task.kind == Task::AssetIndex) appendAssetObjects(task.path);
