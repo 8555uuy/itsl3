@@ -597,14 +597,26 @@ ApplicationWindow {
             ScrollView {
                 id: annScroll
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(420, Math.max(annContent.implicitHeight, 96))
+                Layout.preferredHeight: Math.min(420, Math.max(annContent.implicitHeight + 36, 96))
                 clip: true
                 contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                ColumnLayout {
-                    id: annContent
+                // 外层 Item 用 anchors 留左右边距：子项不再用 Layout 边距，避免 Windows 下
+                // 滚动条占位后内容溢出出现横向滚动条
+                Item {
                     width: annScroll.availableWidth
-                    spacing: 0
+                    implicitHeight: annContent.implicitHeight + 36
+
+                    ColumnLayout {
+                        id: annContent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 18
+                        anchors.topMargin: 14
+                        spacing: 0
 
                     ColumnLayout {
                         visible: backend.announcements.length === 0
@@ -647,9 +659,7 @@ ApplicationWindow {
                             required property var modelData
                             required property int index
                             Layout.fillWidth: true
-                            Layout.leftMargin: 18
-                            Layout.rightMargin: 18
-                            Layout.topMargin: annCard.index === 0 ? 14 : 8
+                            Layout.topMargin: annCard.index === 0 ? 0 : 8
                             Layout.bottomMargin: annCard.index === announcementRepeater.count - 1 ? 14 : 0
                             implicitHeight: annCardCol.implicitHeight + 28
                             radius: 11
@@ -683,7 +693,6 @@ ApplicationWindow {
                                         wrapMode: Text.Wrap
                                     }
                                     Text {
-                                        visible: (annCard.modelData.date || "").length > 0
                                         text: annCard.modelData.date || ""
                                         color: theme.mutedText
                                         font.pixelSize: 12
@@ -715,6 +724,7 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -847,15 +857,15 @@ ApplicationWindow {
                         text: "v" + (backend.updateInfo.version || "")
                     }
                     Text {
-                        visible: (backend.updateInfo.publishedAt || "").length > 0
-                        text: "发布于 " + window.formatDate(backend.updateInfo.publishedAt)
+                        text: (backend.updateInfo.publishedAt || "").length > 0
+                              ? "发布于 " + window.formatDate(backend.updateInfo.publishedAt) : ""
                         color: theme.mutedText
                         font.pixelSize: 12
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        visible: Number(backend.updateInfo.size || 0) > 0
-                        text: "安装包 " + window.formatBytes(backend.updateInfo.size)
+                        text: Number(backend.updateInfo.size || 0) > 0
+                              ? "安装包 " + window.formatBytes(backend.updateInfo.size) : ""
                         color: theme.mutedText
                         font.pixelSize: 12
                     }
@@ -883,7 +893,8 @@ ApplicationWindow {
                     Layout.preferredHeight: Math.min(230, Math.max(56, updNotes.implicitHeight))
                     clip: true
                     contentWidth: availableWidth
-                    TextEdit {
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        TextEdit {
                         id: updNotes
                         width: updScroll.availableWidth
                         readOnly: true
