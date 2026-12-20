@@ -3103,7 +3103,9 @@ void Backend::checkForUpdates(bool manual) {
 
         const QString current = appVersion();
         const QString latest = manifest.value("version").toString();
-        const bool available = itsl3::AppVersion::isNewer(latest.toStdString(), current.toStdString());
+        // 用忽略预发布后缀的比较：应用版本是 0.2.3-beta 而 feed 是 0.2.3 时视为同版本，
+        // 否则 beta 用户会永远收到同版本号的"更新"提示并陷入重复下载
+        const bool available = itsl3::AppVersion::isNewerIgnoringPre(latest.toStdString(), current.toStdString());
         const bool skipped = setting("update/skipVersion", QString()).toString() == latest;
         manifest.insert("currentVersion", current);
         manifest.insert("available", available);

@@ -5,7 +5,7 @@
   "notes": "新增 CurseForge 免 Key 接入、内容页热门推荐与公告已读修正。\n- 下载中心搜索框可直接粘贴 CurseForge 项目链接 / slug / 数字 ID，解析详情并安装（无需申请 API Key）\n- 整合包支持 CurseForge manifest 格式（自动识别游戏版本与加载器）\n- 打开\"模组 / 光影 / 整合包\"标签页自动展示下载量最高的热门内容，无需先搜索\n- 公告弹窗点过\"我知道了\"后不再重复弹出，有新公告时才会再次提醒\n- 修复 CurseForge 项目下载量显示为 0 的问题\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
   "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.3",
   "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.3/itsl3-0.2.3-win64.zip",
-  "sha256": "c5ad237f730ded527f3f40163f374163e5e0cc4e9ab8725dc7d5680379698615",
-  "size": 43840145,
+  "sha256": "a411947cf49a610b76f8b5a4e19683f930dc72d2a8d92e5f03a357eb0826799c",
+  "size": 43840942,
   "mandatory": false
 }

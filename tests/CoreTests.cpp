@@ -165,6 +165,12 @@ int main() {
            "same or older is not newer");
     expect(AppVersion::isNewer("0.2.0", "0.2.0-beta.1"), "release newer than prerelease");
     expect(!AppVersion::isNewer("0.2.0+build9", "0.2.0"), "build metadata ignored");
+    // 忽略预发布后缀的比较：beta 用户不应收到同版本号 feed 的更新提示（v0.2.3 死循环回归）
+    expect(AppVersion::compareCore("0.2.3", "0.2.3-beta") == 0, "core compare ignores prerelease");
+    expect(!AppVersion::isNewerIgnoringPre("0.2.3", "0.2.3-beta"), "beta not prompted for same-version feed");
+    expect(!AppVersion::isNewerIgnoringPre("0.2.3", "0.2.3"), "identical versions not prompted");
+    expect(AppVersion::isNewerIgnoringPre("0.2.4", "0.2.3-beta"), "real newer version still prompted");
+    expect(AppVersion::isNewerIgnoringPre("0.3.0", "0.2.9-beta"), "minor bump prompted");
 
     // 内置 zip 解压
     expect(ZipArchive::isSafeEntryName("natives/lib.dll"), "nested path allowed");

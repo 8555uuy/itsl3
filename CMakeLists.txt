@@ -65,6 +65,8 @@ if(ITSL3_BUILD_APP)
         src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
     target_include_directories(itsl3 PRIVATE src/app)
+    # 版本号从 project() 注入，避免 main.cpp 硬编码后忘记随版本更新
+    target_compile_definitions(itsl3 PRIVATE ITSL3_VERSION="${PROJECT_VERSION}")
     target_link_libraries(itsl3 PRIVATE
         itsl3_core
         Qt6::Quick

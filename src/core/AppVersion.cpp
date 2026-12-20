@@ -119,9 +119,27 @@ int AppVersion::compare(const std::string& a, const std::string& b) {
     return 0;
 }
 
+int AppVersion::compareCore(const std::string& a, const std::string& b) {
+    const ParsedVersion left = parse(a);
+    const ParsedVersion right = parse(b);
+    if (!left.valid || !right.valid) return 0;
+    const size_t count = left.core.size() > right.core.size() ? left.core.size() : right.core.size();
+    for (size_t i = 0; i < count; ++i) {
+        const std::string& l = i < left.core.size() ? left.core[i] : std::string("0");
+        const std::string& r = i < right.core.size() ? right.core[i] : std::string("0");
+        if (const int c = compareNumeric(l, r); c != 0) return c;
+    }
+    return 0;
+}
+
 bool AppVersion::isNewer(const std::string& candidate, const std::string& current) {
     if (!parse(candidate).valid || !parse(current).valid) return false;
     return compare(candidate, current) > 0;
+}
+
+bool AppVersion::isNewerIgnoringPre(const std::string& candidate, const std::string& current) {
+    if (!parse(candidate).valid || !parse(current).valid) return false;
+    return compareCore(candidate, current) > 0;
 }
 
 } // namespace itsl3
