@@ -34,6 +34,7 @@
 #include <QStorageInfo>
 #include <QStringList>
 #include <QSysInfo>
+#include <QTextDocument>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
@@ -99,6 +100,128 @@ QJsonObject pickContentVersion(const QJsonArray& versions, const QString& game, 
     return fallback;
 }
 
+// ---------------------------------------------------------------------------
+// CurseForge 源辅助函数
+// ---------------------------------------------------------------------------
+
+QString cfLoaderTag(const QString& loader) {
+    if (loader == "fabric" || loader == "quilt") return "Fabric";
+    if (loader == "forge") return "Forge";
+    if (loader == "neoforge") return "NeoForge";
+    return {};
+}
+
+// 把官方 API 或 cfwidget 的文件对象归一化为统一结构
+QJsonObject normalizeCfFile(const QJsonObject& file) {
+    QJsonObject out;
+    const qint64 fileId = static_cast<qint64>(file.value("id").toDouble());
+    QString filename = file.value("fileName").toString();
+    if (filename.isEmpty()) filename = file.value("name").toString();
+    QString display = file.value("displayName").toString();
+    if (display.isEmpty()) display = file.value("display").toString();
+    QString date = file.value("fileDate").toString();
+    if (date.isEmpty()) date = file.value("uploaded_at").toString();
+    QString type;
+    if (file.contains("releaseType")) {
+        const int release = static_cast<int>(file.value("releaseType").toDouble());
+        type = release == 1 ? "release" : release == 2 ? "beta" : "alpha";
+    } else {
+        type = file.value("type").toString();
+    }
+    QJsonArray gameVersions;
+    QJsonArray loaders;
+    for (const auto& tag : file.value("gameVersions").toArray(file.value("versions").toArray())) {
+        const QString name = tag.toString();
+        if (name.isEmpty()) continue;
+        gameVersions.append(name);
+        if (name == "Fabric" || name == "Forge" || name == "NeoForge" || name == "Quilt") loaders.append(name);
+    }
+    QString sha1;
+    for (const auto& hash : file.value("hashes").toArray()) {
+        const auto entry = hash.toObject();
+        if (entry.value("algorithm").toInt() == 1 || entry.value("algorithm").toString() == "SHA1") {
+            sha1 = entry.value("value").toString();
+        }
+    }
+    const QString downloadUrl = file.value("downloadUrl").toString();
+    out.insert("fileId", QString::number(fileId));
+    out.insert("filename", filename);
+    out.insert("versionName", display.isEmpty() ? filename : display);
+    out.insert("type", type);
+    out.insert("gameVersions", gameVersions);
+    out.insert("loaders", loaders);
+    out.insert("date", date);
+    out.insert("downloads", file.value("downloads").toDouble(file.value("downloads").toDouble()));
+    out.insert("size", file.value("fileLength").toDouble(file.value("filesize").toDouble()));
+    out.insert("url", downloadUrl);
+    out.insert("sha1", sha1);
+    return out;
+}
+
+// 从归一化文件列表中挑选适配目标实例的文件（优先正式版 + 最新发布时间）
+QJsonObject pickCurseforgeFile(const QJsonArray& files, const QString& game, const QString& loader, bool requireLoader) {
+    QJsonObject best;
+    QDateTime bestDate;
+    for (const auto& value : files) {
+        const auto file = value.toObject();
+        bool gameOk = false;
+        for (const auto& g : file.value("gameVersions").toArray()) {
+            if (g.toString() == game) {
+                gameOk = true;
+                break;
+            }
+        }
+        if (!gameOk) continue;
+        if (requireLoader) {
+            const QString tag = cfLoaderTag(loader == "neoforge" && game == "1.20.1" ? "forge" : loader);
+            bool loaderOk = tag.isEmpty();
+            for (const auto& l : file.value("loaders").toArray()) {
+                if (l.toString() == tag) {
+                    loaderOk = true;
+                    break;
+                }
+            }
+            if (!loaderOk) continue;
+        }
+        const QDateTime date = QDateTime::fromString(file.value("date").toString(), Qt::ISODateWithMs);
+        const bool bestIsRelease = !best.isEmpty() && best.value("type").toString() == "release";
+        const bool isRelease = file.value("type").toString() == "release";
+        if (best.isEmpty()
+            || (isRelease && !bestIsRelease)
+            || (isRelease == bestIsRelease && date.isValid() && (!bestDate.isValid() || date > bestDate))) {
+            best = file;
+            bestDate = date;
+        }
+    }
+    return best;
+}
+
+QString htmlToPlainText(const QString& html) {
+    if (!Qt::mightBeRichText(html)) return html;
+    QTextDocument document;
+    document.setHtml(html);
+    return document.toPlainText().simplified();
+}
+
+// 从用户输入中提取 CurseForge 项目引用（链接中的 slug 或裸 slug / 数字 ID）
+QString extractCfProjectRef(const QString& raw) {
+    const QString input = raw.trimmed();
+    if (input.isEmpty()) return {};
+    const QRegularExpression urlPattern(
+        "curseforge\\.com/minecraft/(?:mc-mods|shaderpacks|modpacks|mc-addons|mc-textures)/([0-9A-Za-z_-]+)");
+    const auto match = urlPattern.match(input);
+    if (match.hasMatch()) return match.captured(1);
+    // 裸输入只接受 slug 风格或纯数字，避免把长句当项目名
+    if (QRegularExpression("^[0-9A-Za-z_-]{2,64}$").match(input).hasMatch()) return input;
+    return {};
+}
+
+QString cfWidgetSegment(const QString& kind) {
+    if (kind == "shader") return "shaderpacks";
+    if (kind == "modpack") return "modpacks";
+    return "mc-mods";
+}
+
 const char* kMsClientId = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
 const char* kMsScope = "XboxLive.signin offline_access";
 const char* kMsDeviceCodeUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -156,6 +279,8 @@ int copyDirectory(const QString& from, const QString& to) {
 
 Backend::Backend(QObject* parent) : QObject(parent) {
     AppPaths::ensureDirectories();
+    m_contentSource = setting("download/contentSource", QString("modrinth")).toString() == "curseforge"
+                          ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
     connect(&m_repository, &VersionRepository::statusChanged, this, [this]() { setStatus(m_repository.status()); });
     connect(&m_repository, &VersionRepository::installFinished, this, [this](bool success, const QString& message) {
         emit notice(message, !success);
@@ -1583,6 +1708,7 @@ QVariantList Backend::contentQueueForUi() const {
             {"title", item.title},
             {"instanceId", item.instanceId},
             {"projectId", item.projectId},
+            {"source", item.source},
         });
     }
     return list;
@@ -1615,7 +1741,8 @@ void Backend::dispatchContent(const QueuedContent& item) {
         return;
     }
     if (item.kind == "modpack") {
-        installModpack(item.projectId, item.title, item.slug);
+        if (item.source == "curseforge") installModpackCurseforge(item.projectId, item.title, item.slug);
+        else installModpack(item.projectId, item.title, item.slug, "modrinth");
         return;
     }
     if (!instanceExists(item.instanceId)) {
@@ -1639,7 +1766,7 @@ void Backend::dispatchContent(const QueuedContent& item) {
     } else {
         startContentTask("正在查找适配实例的 " + kindLabel + " 版本…");
     }
-    const ContentTarget target{item.kind, item.instanceId, info.gameVersion, info.loader, item.title};
+    const ContentTarget target{item.kind, item.source, item.instanceId, info.gameVersion, info.loader, item.title};
     auto seen = QSharedPointer<QSet<QString>>::create();
     installContentProject(item.projectId, item.versionId, target, seen,
                           [this, title = item.title, instanceId = item.instanceId, kind = item.kind](bool ok, const QString& error) {
@@ -1767,6 +1894,45 @@ void Backend::downloadFileUrls(const QStringList& urls, int index, const QString
     });
 }
 
+// cfwidget.com 公共项目接口（免 Key；首次查询可能需要缓存，返回 processing 时自动重试一次）
+void Backend::cfWidgetRequest(const QString& kind, const QString& projectRef,
+                              std::function<void(const QJsonDocument&, const QString&)> done) {
+    const QString segment = projectRef.toInt() > 0 ? QStringLiteral("mc-mods") : cfWidgetSegment(kind);
+    const QString ref = QString::fromLatin1(QUrl::toPercentEncoding(projectRef));
+    QNetworkRequest request{QUrl("https://api.cfwidget.com/minecraft/" + segment + "/" + ref)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setTransferTimeout(30000);
+    auto* reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, kind, projectRef, done]() {
+        const auto data = reply->readAll();
+        const auto error = reply->error();
+        reply->deleteLater();
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(data, &parseError);
+        const auto object = document.object();
+        // cfwidget 对未缓存项目会返回 queued/processing，等待几秒重试一次
+        const QString widgetMessage = object.value("message").toString().toLower();
+        if (error == QNetworkReply::NoError && parseError.error == QJsonParseError::NoError
+            && (widgetMessage.contains("process") || widgetMessage.contains("queue"))) {
+            QTimer::singleShot(5000, this, [this, kind, projectRef, done]() {
+                cfWidgetRequest(kind, projectRef, done);
+            });
+            return;
+        }
+        if (error != QNetworkReply::NoError) {
+            done({}, error == QNetworkReply::ContentNotFoundError ? "CurseForge 上没有找到该项目"
+                     : QString("cfwidget 请求失败：") + reply->errorString());
+            return;
+        }
+        if (parseError.error != QJsonParseError::NoError) {
+            done({}, "服务返回的数据无法解析");
+            return;
+        }
+        done(document, {});
+    });
+}
+
 void Backend::searchContent(const QString& kind, const QString& query) {
     searchContentInternal(kind, query);
 }
@@ -1777,6 +1943,12 @@ void Backend::searchMods(const QString& query) {
 
 void Backend::searchContentInternal(const QString& kind, const QString& query) {
     if (kind != "mod" && kind != "shader" && kind != "modpack") return;
+    // 搜索框里直接粘贴 CurseForge 项目链接 / slug / 数字 ID 时走免 Key 解析
+    const QString cfRef = extractCfProjectRef(query.trimmed());
+    if (!cfRef.isEmpty()) {
+        searchContentByCfRef(kind, cfRef);
+        return;
+    }
     QUrl url("https://api.modrinth.com/v2/search");
     QUrlQuery parameters;
     if (!query.trimmed().isEmpty()) parameters.addQueryItem("query", query.trimmed());
@@ -1801,6 +1973,7 @@ void Backend::searchContentInternal(const QString& kind, const QString& query) {
                 {"downloads", hit.value("downloads").toInt()},
                 {"icon", hit.value("icon_url").toString()},
                 {"author", hit.value("author").toString()},
+                {"source", "modrinth"},
                 {"categories", hit.value("categories").toArray().toVariantList()}
             });
         }
@@ -1814,6 +1987,42 @@ void Backend::searchContentInternal(const QString& kind, const QString& query) {
     });
 }
 
+double cfDownloadsTotal(const QJsonValue& value) {
+    if (value.isObject()) return value.toObject().value("total").toDouble();
+    return value.toDouble();
+}
+
+// 免 Key：粘贴 CurseForge 项目链接 / slug / 数字 ID 后按项目解析（cfwidget）
+void Backend::searchContentByCfRef(const QString& kind, const QString& ref) {
+    setStatus("正在解析 CurseForge 项目 " + ref + "…");
+    cfWidgetRequest(kind, ref, [this, kind, ref](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty() || !document.isObject()) {
+            emit notice("CurseForge 项目解析失败：" + (error.isEmpty() ? "返回格式异常" : error), true);
+            setStatus("CurseForge 项目解析失败");
+            return;
+        }
+        const auto project = document.object();
+        QVariantList results;
+        results.push_back(QVariantMap{
+            {"id", project.value("id").toDouble() > 0 ? QString::number(static_cast<qint64>(project.value("id").toDouble()))
+                                                      : ref},
+            {"slug", project.value("urls").toObject().value("cf").toString().section('/', -1)},
+            {"title", project.value("title").toString()},
+            {"description", project.value("summary").toString()},
+            {"downloads", static_cast<int>(cfDownloadsTotal(project.value("downloads")))},
+            {"icon", project.value("thumbnail").toString()},
+            {"author", project.value("members").toArray().isEmpty()
+                           ? QString()
+                           : project.value("members").toArray().first().toObject().value("title").toString()},
+            {"source", "curseforge"},
+            {"categories", QVariantList()}
+        });
+        m_contentResults.insert(kind, results);
+        emit contentResultsChanged();
+        setStatus("找到 1 个结果");
+    });
+}
+
 QString Backend::instanceGameVersion(const QString& id) const {
     return instanceInfo(id).gameVersion;
 }
@@ -1822,8 +2031,12 @@ QString Backend::instanceLoader(const QString& id) const {
     return instanceInfo(id).loader;
 }
 
-void Backend::openContentDetail(const QString& kind, const QString& projectId) {
+void Backend::openContentDetail(const QString& kind, const QString& projectId, const QString& source) {
     if ((kind != "mod" && kind != "shader" && kind != "modpack") || projectId.trimmed().isEmpty()) return;
+    if (source == "curseforge") {
+        openContentDetailCurseforge(kind, projectId);
+        return;
+    }
     ++m_contentDetailGeneration;
     const int generation = m_contentDetailGeneration;
     const QString id = projectId.trimmed();
@@ -1872,6 +2085,7 @@ void Backend::openContentDetail(const QString& kind, const QString& projectId) {
         detail.insert("wikiUrl", project.value("wiki_url").toString());
         detail.insert("projectType", project.value("project_type").toString());
         detail.insert("license", project.value("license").toObject().value("name").toString());
+        detail.insert("source", "modrinth");
         m_contentDetail = detail;
         finishPart();
     });
@@ -1925,18 +2139,90 @@ void Backend::closeContentDetail() {
     emit contentDetailChanged();
 }
 
+void Backend::openContentDetailCurseforge(const QString& kind, const QString& projectId) {
+    ++m_contentDetailGeneration;
+    const int generation = m_contentDetailGeneration;
+    const QString id = projectId.trimmed();
+    m_contentDetail.clear();
+    m_contentVersions.clear();
+    m_contentDetailBusy = true;
+    m_contentDetailPending = 2;
+    emit contentDetailChanged();
+
+    auto finishPart = [this, generation]() {
+        if (generation != m_contentDetailGeneration) return;
+        if (m_contentDetailPending > 0) --m_contentDetailPending;
+        if (m_contentDetailPending == 0) m_contentDetailBusy = false;
+        emit contentDetailChanged();
+    };
+    auto collectVersions = [this](const QJsonArray& raw) {
+        QVariantList versions;
+        for (const auto& value : raw) {
+            const auto entry = normalizeCfFile(value.toObject());
+            if (entry.value("filename").toString().isEmpty()) continue;
+            versions.push_back(entry);
+        }
+        return versions;
+    };
+
+    // 免 Key 通道：cfwidget 一次返回项目详情 + 文件列表
+    cfWidgetRequest(kind, id, [this, generation, finishPart, collectVersions, id]
+                            (const QJsonDocument& document, const QString& error) {
+        if (generation != m_contentDetailGeneration) return;
+        const auto project = document.object();
+        if (!error.isEmpty() || project.isEmpty()
+            || (project.contains("error") && project.value("error").toBool())) {
+            m_contentDetail = QVariantMap{{"error", error.isEmpty() ? QString("项目信息格式错误") : error}};
+            m_contentDetailPending = 0;
+            m_contentDetailBusy = false;
+            finishPart();
+            return;
+        }
+        QVariantMap detail;
+        detail.insert("id", project.value("id").toDouble() > 0
+                                ? QString::number(static_cast<qint64>(project.value("id").toDouble())) : id);
+        detail.insert("slug", project.value("urls").toObject().value("cf").toString().section('/', -1));
+        detail.insert("title", project.value("title").toString());
+        detail.insert("description", project.value("summary").toString());
+        QString body = htmlToPlainText(project.value("description").toString());
+        if (body.size() > 1200) body = body.left(1200) + "…";
+        detail.insert("body", body);
+        detail.insert("icon", project.value("thumbnail").toString());
+        detail.insert("author", project.value("members").toArray().isEmpty()
+                                    ? QString()
+                                    : project.value("members").toArray().first().toObject().value("title").toString());
+        detail.insert("downloads", cfDownloadsTotal(project.value("downloads")));
+        QVariantList categories;
+        for (const auto& c : project.value("categories").toArray()) categories.push_back(c.toObject().value("name").toString());
+        detail.insert("categories", categories);
+        detail.insert("published", project.value("created_at").toString());
+        const auto links = project.value("urls").toObject();
+        detail.insert("wikiUrl", links.value("cf").toString());
+        detail.insert("source", "curseforge");
+        m_contentDetail = detail;
+        m_contentVersions = collectVersions(project.value("files").toArray());
+        m_contentDetailPending = 0;
+        m_contentDetailBusy = false;
+        finishPart();
+    });
+}
+
 void Backend::installContentVersion(const QString& kind, const QString& projectId, const QString& versionId,
-                                    const QString& title, const QString& instanceId) {
+                                    const QString& title, const QString& instanceId, const QString& source) {
     if (kind == "modpack") {
-        enqueueContent({"modpack", projectId, QString(), title, instanceId, QString()});
+        enqueueContent({"modpack", projectId, QString(), title, instanceId, QString(), source});
         return;
     }
-    enqueueContent({kind, projectId, versionId, title, instanceId, QString()});
+    enqueueContent({kind, projectId, versionId, title, instanceId, QString(), source});
 }
 
 void Backend::installContentProject(const QString& projectId, const QString& forcedVersionId,
                                     const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
                                     std::function<void(bool, const QString&)> done) {
+    if (target.source == "curseforge") {
+        installContentProjectCurseforge(projectId, forcedVersionId, target, seen, done);
+        return;
+    }
     if (seen->contains(projectId)) {
         done(true, {});
         return;
@@ -2054,12 +2340,95 @@ void Backend::downloadContentFile(const QJsonObject& version, const ContentTarge
     });
 }
 
-void Backend::installMod(const QString& projectId, const QString& title, const QString& instanceId) {
-    enqueueContent({"mod", projectId, QString(), title, instanceId, QString()});
+// ---------------------------------------------------------------------------
+// CurseForge 源安装
+// ---------------------------------------------------------------------------
+
+void Backend::installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
+                                              const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                              std::function<void(bool, const QString&)> done) {
+    if (seen->contains(projectId)) {
+        done(true, {});
+        return;
+    }
+    seen->insert(projectId);
+    auto onFile = [this, target, done](const QJsonObject& file) {
+        const QString fileId = file.value("fileId").toString();
+        if (fileId.isEmpty()) {
+            done(false, "未找到可用的 CurseForge 文件");
+            return;
+        }
+        downloadContentFileCurseforge(file, target, done);
+    };
+    if (!forcedVersionId.isEmpty()) {
+        cfWidgetRequest(target.kind, projectId,
+                        [this, forcedVersionId, onFile, done](const QJsonDocument& document, const QString& error) {
+            if (!error.isEmpty()) {
+                done(false, "CurseForge 版本获取失败：" + error);
+                return;
+            }
+            for (const auto& value : document.object().value("files").toArray()) {
+                const auto file = value.toObject();
+                if (QString::number(static_cast<qint64>(file.value("id").toDouble())) == forcedVersionId) {
+                    onFile(normalizeCfFile(file));
+                    return;
+                }
+            }
+            done(false, "未找到 CurseForge 文件 " + forcedVersionId);
+        });
+        return;
+    }
+    auto onFileList = [this, target, onFile, done](const QJsonArray& files) {
+        const auto picked = pickCurseforgeFile(files, target.gameVersion, target.loader, target.kind == "mod");
+        if (picked.isEmpty()) {
+            done(false, QString("CurseForge 上未找到适配 Minecraft %1%2 的版本")
+                            .arg(target.gameVersion, target.kind == "mod" ? " / " + target.loader : QString()));
+            return;
+        }
+        onFile(picked);
+    };
+    cfWidgetRequest(target.kind, projectId,
+                    [this, onFileList, done](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty()) {
+            done(false, "CurseForge 版本列表获取失败：" + error);
+            return;
+        }
+        onFileList(document.object().value("files").toArray());
+    });
 }
 
-void Backend::installShader(const QString& projectId, const QString& title, const QString& instanceId) {
-    enqueueContent({"shader", projectId, QString(), title, instanceId, QString()});
+void Backend::downloadContentFileCurseforge(const QJsonObject& file, const ContentTarget& target,
+                                            std::function<void(bool, const QString&)> done) {
+    const QString filename = sanitizeFileName(file.value("filename").toString());
+    const QString fileId = file.value("fileId").toString();
+    QStringList urls;
+    const QString apiUrl = file.value("url").toString();
+    if (!apiUrl.isEmpty()) urls << apiUrl;
+    const auto constructed = itsl3::DownloadSource::curseforgeFileCandidates(
+        fileId.toInt(), filename.toStdString());
+    for (const auto& item : constructed) urls << QString::fromStdString(item);
+    if (urls.isEmpty()) {
+        done(false, "该文件没有可下载的地址");
+        return;
+    }
+    const QString sha1 = file.value("sha1").toString();
+    const QString folder = target.kind == "shader" ? "/shaderpacks" : "/mods";
+    const QString path = AppPaths::instanceDir(target.instanceId) + folder + "/" + filename;
+    setContentStatus(QString("正在下载 %1 → 实例 %2…").arg(filename, target.instanceId));
+    downloadFileUrls(urls, 0, path, sha1, [done, filename](bool ok, const QString& error) {
+        if (!ok) done(false, filename + "：" + error);
+        else done(true, {});
+    });
+}
+
+void Backend::installMod(const QString& projectId, const QString& title, const QString& instanceId,
+                         const QString& source) {
+    enqueueContent({"mod", projectId, QString(), title, instanceId, QString(), source});
+}
+
+void Backend::installShader(const QString& projectId, const QString& title, const QString& instanceId,
+                            const QString& source) {
+    enqueueContent({"shader", projectId, QString(), title, instanceId, QString(), source});
 }
 
 void Backend::resolveVersionUrl(const QString& gameVersion,
@@ -2100,7 +2469,8 @@ void Backend::resolveVersionUrl(const QString& gameVersion,
     (*step)(0);
 }
 
-void Backend::installModpack(const QString& projectId, const QString& title, const QString& slug) {
+void Backend::installModpack(const QString& projectId, const QString& title, const QString& slug,
+                             const QString& source) {
     if (m_contentBusy) {
         emit notice("已有内容安装任务正在运行，请等待完成", true);
         return;
@@ -2111,7 +2481,7 @@ void Backend::installModpack(const QString& projectId, const QString& title, con
     }
     startContentTask("正在获取整合包信息…");
     requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + projectId + "/version"), 0,
-                [this, projectId, title, slug](const QJsonDocument& document, const QString& error) {
+                [this, projectId, title, slug, source](const QJsonDocument& document, const QString& error) {
         if (!error.isEmpty() || !document.isArray()) {
             finishContentTask(false, "整合包版本获取失败：" + error);
             return;
@@ -2160,6 +2530,7 @@ void Backend::installModpack(const QString& projectId, const QString& title, con
         m_pack.slug = slug;
         m_pack.packId = packId;
         m_pack.displayName = title;
+        m_pack.packSource = source == "curseforge" ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
         m_pack.mrpackPath = AppPaths::dataRoot() + "/cache/modpacks/" + packId + ".mrpack";
         m_pack.extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
         const QString sha1 = chosenFile.value("hashes").toObject().value("sha1").toString();
@@ -2171,6 +2542,153 @@ void Backend::installModpack(const QString& projectId, const QString& title, con
             }
             setupPackFromIndex(title, projectId);
         });
+    });
+}
+
+void Backend::installModpackCurseforge(const QString& projectId, const QString& title, const QString& slug) {
+    if (m_contentBusy) {
+        emit notice("已有内容安装任务正在运行，请等待完成", true);
+        return;
+    }
+    if (m_repository.busy()) {
+        emit notice("版本安装任务正在运行，请稍后再安装整合包", true);
+        return;
+    }
+    startContentTask("正在获取 CurseForge 整合包信息…");
+    auto pickAndDownload = [this, projectId, title, slug](const QJsonArray& files) {
+        // 整合包文件不做游戏版本过滤：优先最新正式版
+        QJsonObject chosen;
+        QDateTime chosenDate;
+        for (const auto& value : files) {
+            const auto file = normalizeCfFile(value.toObject());
+            if (file.value("filename").toString().isEmpty()) continue;
+            const QDateTime date = QDateTime::fromString(file.value("date").toString(), Qt::ISODateWithMs);
+            const bool chosenIsRelease = !chosen.isEmpty() && chosen.value("type").toString() == "release";
+            const bool isRelease = file.value("type").toString() == "release";
+            if (chosen.isEmpty() || (isRelease && !chosenIsRelease)
+                || (isRelease == chosenIsRelease && date.isValid() && (!chosenDate.isValid() || date > chosenDate))) {
+                chosen = file;
+                chosenDate = date;
+            }
+        }
+        if (chosen.isEmpty()) {
+            finishPack(false, "该整合包没有可下载的文件");
+            return;
+        }
+        const QString base = sanitizeInstanceId(slug.isEmpty() ? title : slug);
+        QString packId = base;
+        for (int n = 2; n < 100; ++n) {
+            const bool existsOnDisk = QDir(AppPaths::versionsDir() + "/" + packId).exists()
+                                      || QDir(AppPaths::instanceDir(packId)).exists();
+            if (!existsOnDisk) break;
+            packId = base + "-" + QString::number(n);
+        }
+        m_pack = PackTask();
+        m_pack.active = true;
+        m_pack.projectId = projectId;
+        m_pack.title = title;
+        m_pack.slug = slug;
+        m_pack.packId = packId;
+        m_pack.displayName = title;
+        m_pack.packSource = "curseforge";
+        m_pack.mrpackPath = AppPaths::dataRoot() + "/cache/modpacks/" + packId + ".zip";
+        m_pack.extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
+        QStringList urls;
+        if (!chosen.value("url").toString().isEmpty()) urls << chosen.value("url").toString();
+        const auto constructed = itsl3::DownloadSource::curseforgeFileCandidates(
+            chosen.value("fileId").toString().toInt(), chosen.value("filename").toString().toStdString());
+        for (const auto& item : constructed) urls << QString::fromStdString(item);
+        setContentStatus("正在下载整合包：" + title + "…");
+        downloadFileUrls(urls, 0, m_pack.mrpackPath, chosen.value("sha1").toString(),
+                         [this, title, projectId](bool ok, const QString& downloadError) {
+            if (!m_pack.active) return;
+            if (!ok) {
+                finishPack(false, "整合包下载失败：" + downloadError);
+                return;
+            }
+            setupPackFromManifest(title, projectId);
+        });
+    };
+    cfWidgetRequest("modpack", projectId,
+                    [this, pickAndDownload](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty()) {
+            finishPack(false, "整合包信息获取失败：" + error);
+            return;
+        }
+        pickAndDownload(document.object().value("files").toArray());
+    });
+}
+
+void Backend::setupPackFromManifest(const QString& title, const QString& projectId) {
+    if (!m_pack.active) return;
+    QDir(m_pack.extractDir).removeRecursively();
+    QDir().mkpath(m_pack.extractDir);
+    std::string zipError;
+    if (itsl3::ZipArchive::extractAll(m_pack.mrpackPath.toStdString(), m_pack.extractDir.toStdString(), &zipError) < 0) {
+        finishPack(false, "整合包解压失败：" + QString::fromStdString(zipError));
+        return;
+    }
+    QString manifestPath = m_pack.extractDir + "/manifest.json";
+    if (!QFile::exists(manifestPath)) {
+        // 部分 CurseForge 压缩包会把内容放在单一子目录里
+        QDirIterator it(m_pack.extractDir, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString candidate = it.next();
+            if (QFileInfo(candidate).fileName() == "manifest.json") {
+                manifestPath = candidate;
+                break;
+            }
+        }
+    }
+    QFile manifestFile(manifestPath);
+    if (!manifestFile.open(QIODevice::ReadOnly)) {
+        finishPack(false, "整合包缺少 manifest.json（仅支持 CurseForge 整合包 zip）");
+        return;
+    }
+    const auto manifest = QJsonDocument::fromJson(manifestFile.readAll()).object();
+    if (manifest.value("manifestType").toString() != "minecraftModpack") {
+        finishPack(false, "这不是 CurseForge 整合包（manifestType 不匹配）");
+        return;
+    }
+    const auto minecraft = manifest.value("minecraft").toObject();
+    m_pack.gameVersion = minecraft.value("version").toString().trimmed();
+    if (m_pack.gameVersion.isEmpty()) {
+        finishPack(false, "整合包未声明 Minecraft 版本");
+        return;
+    }
+    for (const auto& value : minecraft.value("modLoaders").toArray()) {
+        const auto loader = value.toObject();
+        const QString id = loader.value("id").toString();
+        const int dash = id.indexOf('-');
+        if (dash <= 0) continue;
+        const QString kind = id.left(dash).toLower();
+        if (!loader.value("primary").toBool(true) && minecraft.value("modLoaders").toArray().size() > 1) continue;
+        m_pack.loaderKind = kind;
+        m_pack.loaderVersion = id.mid(dash + 1);
+        break;
+    }
+    const QString indexName = manifest.value("name").toString().trimmed();
+    m_pack.displayName = indexName.isEmpty() ? title : indexName;
+    m_pack.files = manifest.value("files").toArray();
+    // manifest 可能在 zip 的子目录里，overrides 相对 manifest 所在目录
+    const QString packRoot = QFileInfo(manifestPath).absolutePath();
+    const QString overridesName = manifest.value("overrides").toString().trimmed().isEmpty()
+                                      ? QStringLiteral("overrides") : manifest.value("overrides").toString().trimmed();
+    m_pack.overridesDir = packRoot + "/" + overridesName;
+    if (!QDir(m_pack.overridesDir).exists()) m_pack.overridesDir.clear();
+    m_pack.stage = "mc";
+    setContentStatus("整合包「" + m_pack.displayName + "」：正在安装 Minecraft " + m_pack.gameVersion + "…");
+    resolveVersionUrl(m_pack.gameVersion, [this](const QString& versionUrl, const QString& error) {
+        if (!m_pack.active) return;
+        if (!error.isEmpty()) {
+            finishPack(false, error);
+            return;
+        }
+        if (m_repository.busy()) {
+            finishPack(false, "启动器正忙，无法开始安装");
+            return;
+        }
+        m_repository.installVersion(m_pack.gameVersion, versionUrl, "release");
     });
 }
 
@@ -2261,6 +2779,10 @@ void Backend::onRepositoryInstallFinished(bool success, const QString& message) 
 
 void Backend::createPackVersionAndFiles() {
     if (!m_pack.active) return;
+    if (m_pack.packSource == "curseforge" && !m_pack.manifestResolved) {
+        resolvePackManifestFiles();
+        return;
+    }
     const QString packId = m_pack.packId;
     const QString versionsRoot = AppPaths::versionsDir();
     const QString parentId = m_repository.lastInstalledId().isEmpty() ? m_pack.gameVersion
@@ -2349,6 +2871,98 @@ void Backend::downloadNextPackFile() {
         const QString id = m_pack.packId;
         finishPack(true, "整合包「" + name + "」安装完成，实例：" + id);
     }
+}
+
+// 把 CurseForge manifest 的 {projectID, fileID} 列表解析为可下载条目（path/downloads/hashes）
+void Backend::resolvePackManifestFiles() {
+    if (!m_pack.active) return;
+    QJsonArray manifestFiles = m_pack.files;
+    QSet<qint64> fileIds;
+    QSet<qint64> projectIds;
+    for (const auto& value : manifestFiles) {
+        const auto entry = value.toObject();
+        fileIds.insert(static_cast<qint64>(entry.value("fileID").toDouble()));
+        projectIds.insert(static_cast<qint64>(entry.value("projectID").toDouble()));
+    }
+    if (fileIds.isEmpty()) {
+        m_pack.manifestResolved = true;
+        createPackVersionAndFiles();
+        return;
+    }
+    auto finish = [this, manifestFiles](const QMap<qint64, QJsonObject>& filesById, const QMap<qint64, int>& classById) {
+        if (!m_pack.active) return;
+        QJsonArray resolved;
+        for (const auto& value : manifestFiles) {
+            const auto entry = value.toObject();
+            const qint64 fileId = static_cast<qint64>(entry.value("fileID").toDouble());
+            const qint64 projectId = static_cast<qint64>(entry.value("projectID").toDouble());
+            const auto file = filesById.value(fileId);
+            if (file.isEmpty()) continue;
+            QString folder = "mods";
+            const int classId = classById.value(projectId, 6);
+            if (classId == 6552) folder = "shaderpacks";
+            else if (classId == 12) folder = "resourcepacks";
+            QString filename = file.value("fileName").toString();
+            if (filename.isEmpty()) filename = file.value("name").toString();
+            QJsonObject item;
+            item.insert("path", folder + "/" + sanitizeFileName(filename));
+            QJsonArray urls;
+            if (!file.value("downloadUrl").toString().isEmpty()) urls.append(file.value("downloadUrl").toString());
+            for (const auto& url : itsl3::DownloadSource::curseforgeFileCandidates(
+                     static_cast<int>(fileId), sanitizeFileName(filename).toStdString())) {
+                urls.append(QString::fromStdString(url));
+            }
+            item.insert("downloads", urls);
+            QJsonObject hashes;
+            for (const auto& hash : file.value("hashes").toArray()) {
+                const auto entryHash = hash.toObject();
+                if (entryHash.value("algorithm").toInt() == 1) hashes.insert("sha1", entryHash.value("value").toString());
+            }
+            item.insert("hashes", hashes);
+            resolved.append(item);
+        }
+        m_pack.files = resolved;
+        m_pack.manifestResolved = true;
+        createPackVersionAndFiles();
+    };
+    // 免 Key：cfwidget 按项目逐个解析（自动限速，避免触发滥用保护）
+    const QList<qint64> projectList = projectIds.values();
+    auto filesById = QSharedPointer<QMap<qint64, QJsonObject>>::create();
+    auto typesById = QSharedPointer<QMap<qint64, int>>::create();
+    auto step = QSharedPointer<std::function<void(int)>>::create();
+    *step = [this, step, filesById, typesById, projectList, finish](int index) {
+        if (!m_pack.active) return;
+        if (index >= projectList.size()) {
+            // cfwidget 项目对象里有 type 字段，映射为 classId 猜测值
+            QMap<qint64, int> classById;
+            for (auto it = typesById->constBegin(); it != typesById->constEnd(); ++it) classById.insert(it.key(), it.value());
+            finish(*filesById, classById);
+            return;
+        }
+        const qint64 projectId = projectList[index];
+        setContentStatus(QString("整合包「%1」：解析内容 %2/%3…").arg(m_pack.displayName)
+                             .arg(index + 1).arg(projectList.size()));
+        cfWidgetRequest("mod", QString::number(projectId),
+                        [this, step, filesById, typesById, projectId, index, finish]
+                            (const QJsonDocument& document, const QString& error) {
+            if (!m_pack.active) return;
+            if (error.isEmpty() && document.isObject()) {
+                const auto project = document.object();
+                const QString projectType = project.value("type").toString().toLower();
+                int classId = 6;
+                if (projectType.contains("shader")) classId = 6552;
+                else if (projectType.contains("texture") || projectType.contains("resource")) classId = 12;
+                typesById->insert(projectId, classId);
+                for (const auto& value : project.value("files").toArray()) {
+                    const auto file = value.toObject();
+                    (*filesById)[static_cast<qint64>(file.value("id").toDouble())] = file;
+                }
+            }
+            // 单个项目失败不阻断（记录后继续）
+            QTimer::singleShot(1200, this, [this, step, index]() { (*step)(index + 1); });
+        });
+    };
+    (*step)(0);
 }
 
 void Backend::finishPack(bool success, const QString& message) {

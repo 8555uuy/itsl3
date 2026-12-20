@@ -133,3 +133,11 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 下载队列：下载页 Mod 连装两个任务，第一个完成后自动开始第二个；队列卡片可见"排队中"项与移除按钮；第二个任务因 Lunge Fix 不支持 1.20.1 而正确失败。修复 NeoForge 1.20.1 实例装 Mod 的版本挑选（按 Forge 兼容映射）后 AppleSkin 安装成功。
 - 工具箱：TestWorld 存档（512 KB）与截图缩略图正常显示；options.txt 八项配置读写一致，未涉及的 `lang:zh_cn` 保留；难度 / 游戏模式下拉回显修复（截图 47-toolbox.png）。
 - 已知待验收：Windows 实机背景性能与工具箱布局、MCIM 在弱网下的命中率、整合包入队后的完整安装流程。
+
+## CurseForge 免 Key / 热门推荐 / 公告已读（2026-12-20，v0.2.3-beta）
+
+- 构建：Linux Release 编译零警告通过，`ctest` 2/2 通过（AppVersion / UpdateFeed / CrashDoctor / DownloadSource 镜像映射回归）。
+- 热门推荐（Xvfb 实测截图）：打开下载页"Mod"标签即自动加载 Modrinth 热门（空关键词按下载量降序），页面直接列出 Fabric API（3.04 亿）/ Sodium（2.67 亿）/ Iris Shaders（2.03 亿）/ Entity Culling 等 24 条，无需先搜索；"光影 / 整合包"标签同机制。
+- CurseForge 免 Key：设置页不再有 API Key 输入；搜索框粘贴 `https://www.curseforge.com/minecraft/mc-mods/appleskin` → cfwidget 解析出 AppleSkin 卡片（CurseForge 徽章、下载量 4.29 亿）→ 点进详情显示简介、版本分组（1.21.9 … 1.20.5-Snapshot）与"在 CurseForge 查看"。forgecdn 直链构造规则实测：`files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar` 经 edge→mediafilez 302 下载，SHA-1 与 cfwidget 元数据一致。
+- 公告已读：清空 settings.ini 的 `announcement/seen` → 启动弹出公告弹窗 → Esc 关闭后 seen 写入全部公告 ID → 再次启动不再弹窗；首页公告条仍正常展示。新公告 ID 下发后将重新弹窗（对老版本同样生效）。
+- API Key 通道删除后全链路回归：Modrinth 搜索 / 详情 / 安装入队、下载队列、设置页构建无残留引用，启动 QML 无错误。

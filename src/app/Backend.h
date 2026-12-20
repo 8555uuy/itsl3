@@ -35,6 +35,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap contentDetail READ contentDetail NOTIFY contentDetailChanged)
     Q_PROPERTY(QVariantList contentVersions READ contentVersions NOTIFY contentDetailChanged)
     Q_PROPERTY(bool contentDetailBusy READ contentDetailBusy NOTIFY contentDetailChanged)
+    Q_PROPERTY(QString contentSource READ contentSource NOTIFY contentSourceChanged)
     Q_PROPERTY(QVariantMap microsoftLogin READ microsoftLogin NOTIFY microsoftLoginChanged)
     Q_PROPERTY(QVariantList javaList READ javaList NOTIFY javaListChanged)
     Q_PROPERTY(bool javaScanning READ javaScanning NOTIFY javaScanningChanged)
@@ -75,6 +76,7 @@ public:
     QVariantMap contentDetail() const { return m_contentDetail; }
     QVariantList contentVersions() const { return m_contentVersions; }
     bool contentDetailBusy() const { return m_contentDetailBusy; }
+    QString contentSource() const { return m_contentSource; }
     QVariantMap microsoftLogin() const { return m_msState; }
     QVariantList javaList() const { return m_java.list(); }
     bool javaScanning() const { return m_java.scanning(); }
@@ -163,14 +165,17 @@ public:
 
     // 下载中心（Mod / 光影 / 整合包）
     Q_INVOKABLE void searchContent(const QString& kind, const QString& query);
-    Q_INVOKABLE void installMod(const QString& projectId, const QString& title, const QString& instanceId);
-    Q_INVOKABLE void installShader(const QString& projectId, const QString& title, const QString& instanceId);
-    Q_INVOKABLE void installModpack(const QString& projectId, const QString& title, const QString& slug);
-    Q_INVOKABLE void openContentDetail(const QString& kind, const QString& projectId);
+    Q_INVOKABLE void installMod(const QString& projectId, const QString& title, const QString& instanceId,
+                                const QString& source);
+    Q_INVOKABLE void installShader(const QString& projectId, const QString& title, const QString& instanceId,
+                                   const QString& source);
+    Q_INVOKABLE void installModpack(const QString& projectId, const QString& title, const QString& slug,
+                                    const QString& source);
+    Q_INVOKABLE void openContentDetail(const QString& kind, const QString& projectId, const QString& source);
     Q_INVOKABLE void closeContentDetail();
     Q_INVOKABLE void installContentVersion(const QString& kind, const QString& projectId,
                                            const QString& versionId, const QString& title,
-                                           const QString& instanceId);
+                                           const QString& instanceId, const QString& source);
     Q_INVOKABLE QString instanceGameVersion(const QString& id) const;
     Q_INVOKABLE QString instanceLoader(const QString& id) const;
 
@@ -193,6 +198,7 @@ signals:
     void settingsChanged();
     void modResultsChanged();
     void contentResultsChanged();
+    void contentSourceChanged();
     void contentBusyChanged();
     void contentStatusChanged();
     void contentQueueChanged();
@@ -213,6 +219,7 @@ signals:
 private:
     struct ContentTarget {
         QString kind;       // "mod" | "shader"
+        QString source;     // "modrinth" | "curseforge"
         QString instanceId;
         QString gameVersion;
         QString loader;
@@ -225,6 +232,7 @@ private:
         QString title;
         QString instanceId;
         QString slug;
+        QString source;     // "modrinth" | "curseforge"
     };
     struct InstanceInfo {
         QString gameVersion;
@@ -241,11 +249,13 @@ private:
         QString gameVersion;
         QString loaderKind;
         QString loaderVersion;
+        QString packSource;    // "modrinth" | "curseforge"
         QString mrpackPath;
         QString extractDir;
         QString overridesDir;
         QString clientOverridesDir;
         QJsonArray files;
+        bool manifestResolved = false;
         int fileIndex = 0;
         int downloadedFiles = 0;
     };
@@ -273,6 +283,19 @@ private:
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
     void searchContentInternal(const QString& kind, const QString& query);
+    // CurseForge 免 Key 通道（cfwidget 解析项目链接 / slug / 数字 ID）
+    void cfWidgetRequest(const QString& kind, const QString& projectRef,
+                         std::function<void(const QJsonDocument&, const QString&)> done);
+    void searchContentByCfRef(const QString& kind, const QString& ref);
+    void openContentDetailCurseforge(const QString& kind, const QString& projectId);
+    void installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
+                                         const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                         std::function<void(bool, const QString&)> done);
+    void downloadContentFileCurseforge(const QJsonObject& file, const ContentTarget& target,
+                                       std::function<void(bool, const QString&)> done);
+    void installModpackCurseforge(const QString& projectId, const QString& title, const QString& slug);
+    void setupPackFromManifest(const QString& title, const QString& projectId);
+    void resolvePackManifestFiles();
     void setContentBusy(bool value);
     void setContentStatus(const QString& value);
     void startContentTask(const QString& status);
@@ -321,6 +344,7 @@ private:
     QString m_status = "itsl3 已就绪";
     QVariantList m_modResults;
     QVariantMap m_contentResults;
+    QString m_contentSource = "modrinth";
     bool m_contentBusy = false;
     QString m_contentStatus;
     QVector<QueuedContent> m_contentQueue;

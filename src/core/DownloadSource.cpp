@@ -29,9 +29,13 @@ std::string DownloadSource::mirrorUrl(const std::string& officialUrl) {
         auto next = replaceHost(url, host, "bmclapi2.bangbang93.com");
         if (next != url) return next;
     }
-    auto next = replaceHost(url, "libraries.minecraft.net", "bmclapi2.bangbang93.com/maven");
+    auto     next = replaceHost(url, "libraries.minecraft.net", "bmclapi2.bangbang93.com/maven");
     if (next != url) return next;
     next = replaceHost(url, "maven.minecraftforge.net", "bmclapi2.bangbang93.com/maven");
+    if (next != url) return next;
+    next = replaceHost(url, "meta.fabricmc.net", "bmclapi2.bangbang93.com/fabric-meta");
+    if (next != url) return next;
+    next = replaceHost(url, "maven.fabricmc.net", "bmclapi2.bangbang93.com/maven");
     if (next != url) return next;
     if (url.find("://maven.neoforged.net/releases/") != std::string::npos) {
         const auto scheme = url.find("://");
@@ -57,5 +61,14 @@ std::vector<std::string> DownloadSource::manifestCandidates(SourceMode mode) {
     if (mode == SourceMode::OfficialOnly) return {kManifest};
     if (mode == SourceMode::MirrorOnly) return {kMirrorManifest};
     return {kManifest, kMirrorManifest};
+}
+
+std::vector<std::string> DownloadSource::curseforgeFileCandidates(int fileId, const std::string& filename) {
+    if (fileId <= 0 || filename.empty()) return {};
+    // CurseForge CDN 路径规则：files/{fileId/1000}/{fileId%1000}/{filename}
+    const std::string path = "files/" + std::to_string(fileId / 1000) + "/" + std::to_string(fileId % 1000)
+                             + "/" + filename;
+    // edge 主机会 302 到 mediafilez；两个候选互为备份（CurseForge 无国内镜像）
+    return {"https://edge.forgecdn.net/" + path, "https://mediafilez.forgecdn.net/" + path};
 }
 } // namespace itsl3

@@ -1,11 +1,11 @@
 {
-  "version": "0.2.2",
-  "tag": "v0.2.2",
+  "version": "0.2.3",
+  "tag": "v0.2.3",
   "publishedAt": "2026-12-20",
-  "notes": "新增下载源扩展、自定义背景、Mod 管理、下载队列、实例工具箱与崩溃分析增强。\n- 下载源：Modrinth API 与 CDN 失败自动切换 MCIM 国内镜像\n- 自定义背景：设置页选择本地图片，遮罩浓度可调\n- Mod 管理：启用 / 禁用 / 删除 / 搜索，解析 Mod 图标与版本\n- 下载队列：安装任务排队进行，完成自动开始下一个\n- 实例工具箱：存档管理、截图浏览、游戏常用配置快捷修改\n- 崩溃分析规则从 8 条扩到 19 条\n- 修复 NeoForge 1.20.1 实例无法安装 Mod 的版本匹配问题\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.2",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.2/itsl3-0.2.2-win64.zip",
-  "sha256": "c0ed4e46a7518320e995d7ddb7ec3ccde6a973b84d50bbcd7b611fca83732a3d",
-  "size": 43556315,
+  "notes": "新增 CurseForge 免 Key 接入、内容页热门推荐与公告已读修正。\n- 下载中心搜索框可直接粘贴 CurseForge 项目链接 / slug / 数字 ID，解析详情并安装（无需申请 API Key）\n- 整合包支持 CurseForge manifest 格式（自动识别游戏版本与加载器）\n- 打开\"模组 / 光影 / 整合包\"标签页自动展示下载量最高的热门内容，无需先搜索\n- 公告弹窗点过\"我知道了\"后不再重复弹出，有新公告时才会再次提醒\n- 修复 CurseForge 项目下载量显示为 0 的问题\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.3",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.3/itsl3-0.2.3-win64.zip",
+  "sha256": "c5ad237f730ded527f3f40163f374163e5e0cc4e9ab8725dc7d5680379698615",
+  "size": 43840145,
   "mandatory": false
 }

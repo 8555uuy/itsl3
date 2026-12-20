@@ -77,19 +77,26 @@
     - 实例工具箱：`instanceWorlds / deleteWorld / instanceScreenshots / deleteScreenshot / openScreenshotFile / openInstanceSubDir（白名单子目录）/ instanceGameOptions / saveInstanceGameOptions`；实例页新增"存档 / 截图 / 配置"对话框（存档列表含大小与时间、截图缩略图网格、options.txt 八项常用配置：渲染距离 / 模拟距离 / 最大帧率 / GUI 缩放 / 难度 / 游戏模式 / 失焦暂停 / 自动跳跃；保存时未涉及键原样保留）。修复 ComboBox 声明式 currentIndex 被 model 赋值重置导致难度回显错误的问题。实测 TestWorld 显示 512 KB、截图缩略图渲染、配置读写一致（`lang:zh_cn` 等其余键保留）。
     - 未覆盖：MCIM 镜像在真实弱网下的命中率、Windows 实机的背景渲染性能、大量截图时的工具箱加载速度、整合包安装入队的整包流程实测。
 
+25. CurseForge 免 Key 接入、内容页热门推荐与公告已读修正（2026-12-20，v0.2.3-beta）：
+    - CurseForge 接入全面免 Key 化：删除官方 API（x-api-key）通道与设置页 API Key 输入，详情 / 版本列表 / 安装 / 整合包 manifest 解析统一走 cfwidget 公共接口（对未缓存项目返回 queued/processing 时自动等待重试）。下载中心搜索框可直接粘贴 CurseForge 项目链接 / slug / 数字 ID（`extractCfProjectRef`），解析出项目卡片（带 CurseForge 徽章）后进入与 Modrinth 相同的详情、版本选择与安装入队流程；整合包支持 CurseForge manifest zip（自动解压、识别游戏版本与加载器、overrides 落盘、文件按 forgecdn 构造地址下载）。cfwidget 的 `downloads` 为 `{monthly,total}` 对象，统一取 `total` 修复下载量显示为 0 的问题。文件直链按 `files/<id/1000>/<id%1000>/<filename>` 构造，实测 AppleSkin 经 mediafilez.forgecdn.net 下载 SHA-1 与元数据一致。
+    - 内容页热门推荐：打开"模组 / 光影 / 整合包"标签页即自动执行空关键词搜索（`onActiveChanged → refreshIfNeeded`），Modrinth 空查询按下载量降序返回热门项目，页面不再空白等待；加载中显示"正在加载热门内容…"。实测 Mod 标签自动列出 Fabric API（3.0 亿）/ Sodium（2.7 亿）/ Iris 等热门项。
+    - 公告已读修正验证：弹窗关闭（含 Esc）时 `markAnnouncementsSeen` 写入 settings.ini，启动与公告刷新仅在有未读新公告 ID 时弹窗（`hasUnreadAnnouncements`）。端到端实测：清空已读 → 启动弹窗 → 关闭后 settings.ini 写入全部公告 ID → 再次启动不再弹窗（首页公告条仍展示）。修复 `m_cfThrottle` 随官方 API 通道一并移除。
+    - 未覆盖：cfwidget 免 Key 无前置依赖关系（官方 API 才提供 relations），CurseForge Mod 安装不自动装前置；Windows 实机验收与 CurseForge 整合包完整安装实测未做。
+
+
 ## 下一迭代优先级
 
 1. Windows 实机验收：本轮的 MinGW 交叉编译 exe、下载中心（Mod / 光影 / 整合包完整安装）、实例设置、数据目录回退与写入错误详情，以及 1.20.1 原版与 Forge / Fabric 启动、外置登录（含 DPAPI 令牌加密）、QML 布局、便携模式。
 2. NeoForge 1.21.1 实例启动实测、其他 Forge 版本组合（1.16.5 及更早）与 Quilt 启动实测；NeoForge 整合包完整安装。
 3. Windows 实机验收 Java 运行时自动下载与解压（zip / `CREATE_NO_WINDOW`）、ARM64 架构。
 4. Windows 实机验收实例重命名 / 复制 / 删除（目录占用提示、长路径）、文件校验修复与大实例复制体验、下载详细页布局与交互。
-5. CurseForge 与国内 Mod / 整合包来源；光影安装后的 Iris / OptiFine 前置提示与一键安装（详情页 OptiFine 选项）。
+5. 光影安装后的 Iris / OptiFine 前置提示与一键安装（详情页 OptiFine 选项）；CurseForge Mod 的前置依赖自动安装（需有 Key 的官方 API）。
 6. 更新包签名校验、首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移；Windows 实机验收自动更新（重启替换 exe）与公告展示。
 7. 其他皮肤站或其他游戏版本的外置登录实测；authlib-injector 目前需用户自备 jar。
 
 ## 已知限制
 
-- 下载中心的 Mod 安装要求目标实例为 Fabric / Quilt / Forge / NeoForge 实例，原版实例会给出提示；NeoForge 1.20.1 兼容 Forge 模组，其余版本按 Modrinth 的 neoforge 标签匹配。光影安装到 `shaderpacks` 后仍需 Iris 或 OptiFine 才能生效。整合包仅支持 Modrinth `.mrpack`（已支持 `dependencies.neoforge`，但未完成整包安装实测），暂不支持 CurseForge 格式；Modrinth CDN 在部分网络下速度很慢（沙箱实测约 4 KB/s），完整下载大文件耗时较长。本轮实测覆盖：Mod 依赖递归下载（MezzConfig 完整写入）、Modrinth 新版 `files[].url` 兼容、整合包搜索与界面，以及实例设置 / 数据目录回退；大文件与整包安装未在沙箱完整跑完。
+- 下载中心的 Mod 安装要求目标实例为 Fabric / Quilt / Forge / NeoForge 实例，原版实例会给出提示；NeoForge 1.20.1 兼容 Forge 模组，其余版本按 Modrinth 的 neoforge 标签匹配。光影安装到 `shaderpacks` 后仍需 Iris 或 OptiFine 才能生效。整合包支持 Modrinth `.mrpack`（含 `dependencies.neoforge`）与 CurseForge manifest zip（免 Key 经 cfwidget 解析文件清单）；Modrinth 的 `.mrpack` 整包安装未完成实测，CurseForge 整包安装亦未实测；Modrinth CDN 在部分网络下速度很慢（沙箱实测约 4 KB/s），完整下载大文件耗时较长。本轮实测覆盖：Mod 依赖递归下载（MezzConfig 完整写入）、Modrinth 新版 `files[].url` 兼容、整合包搜索与界面，以及实例设置 / 数据目录回退；大文件与整包安装未在沙箱完整跑完。
 - 加载器支持 Fabric / Quilt / Forge / NeoForge（NeoForge 1.20.1 与 1.21.1 已实测安装；1.20.1 已实测启动进入主菜单，1.21.1 启动待验收）。Forge / NeoForge 依赖 Java 运行官方安装器（优先设置页 Java 路径，其次 PATH / JAVA_HOME），不支持暂停，只可取消。Forge 1.20.1-47.4.32 与 Fabric 0.20.1 已在 Linux（Xvfb + Java 17 + llvmpipe）实际启动进入主菜单；Windows 实机启动与旧版 Forge 尚未验证。
 - 1.20.1 与 rd-132211 的端到端安装已验证，其他版本（尤其实时旧版资源迁移）未逐一实测。
 - rd-132211 启动参数依赖旧版 `minecraftArguments` 与旧版 natives 分类器，本轮未做 Linux 实机启动（旧版 LWJGL 2 在无显示环境兼容性未知）。

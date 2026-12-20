@@ -23,10 +23,11 @@ Item {
             description: item.description || "",
             icon: item.icon || "",
             author: item.author || "",
-            downloads: item.downloads || 0
+            downloads: item.downloads || 0,
+            source: item.source || "modrinth"
         }
         root.detailProjectId = item.id || ""
-        backend.openContentDetail(root.kind, item.id || "")
+        backend.openContentDetail(root.kind, item.id || "", item.source || "modrinth")
     }
 
     function closeContentDetail() {
@@ -49,17 +50,18 @@ Item {
 
     readonly property var results: backend.contentResults[root.kind] || []
     readonly property bool needsInstance: root.kind !== "modpack"
-    readonly property string emptyTitle: root.kind === "mod" ? "搜索 Modrinth 上的 Mod"
-                                      : root.kind === "shader" ? "搜索 Modrinth 上的光影"
-                                      : "搜索 Modrinth 上的整合包"
+    readonly property string emptyTitle: backend.contentBusy ? "正在加载热门内容…"
+                                      : root.kind === "mod" ? "没有找到匹配的 Mod"
+                                      : root.kind === "shader" ? "没有找到匹配的光影"
+                                      : "没有找到匹配的整合包"
     readonly property string emptyHint: root.kind === "mod"
-        ? "输入名称或关键词，例如 Sodium、Iris、Lithium；选好目标实例后点“安装”，会自动匹配该实例的游戏版本与加载器并安装前置依赖。"
+        ? "打开本页即自动展示下载量最高的 Mod，也可以直接搜索；选好目标实例后点“安装”，会自动匹配该实例的游戏版本与加载器并安装前置依赖。还支持粘贴 CurseForge 项目链接或数字 ID 直接安装。"
         : root.kind === "shader"
-        ? "输入名称或关键词，例如 Complementary、BSL、Sildur's；安装后会放到目标实例的 shaderpacks 目录（需 Iris 或 OptiFine）。"
-        : "输入名称或关键词，例如 Fabulously Optimized、All the Mods；安装会自动下载整合包、安装对应游戏版本与加载器并创建实例。"
+        ? "打开本页即自动展示热门光影，也可以直接搜索；安装后会放到目标实例的 shaderpacks 目录（需 Iris 或 OptiFine）。"
+        : "打开本页即自动展示热门整合包，也可以直接搜索；安装会自动下载整合包、安装对应游戏版本与加载器并创建实例。"
 
     function searchPlaceholder() {
-        if (root.kind === "mod") return "搜索 Modrinth 上的 Mod，例如 Sodium、JEI"
+        if (root.kind === "mod") return "搜索 Modrinth 上的 Mod，或粘贴 CurseForge 项目链接"
         if (root.kind === "shader") return "搜索光影，例如 Complementary、BSL"
         return "搜索整合包，例如 Fabulously Optimized"
     }
@@ -145,6 +147,7 @@ Item {
             Layout.maximumWidth: 100000
             Layout.fillWidth: true
             spacing: 12
+
             Field {
                 id: queryField
                 palette: root.theme
@@ -162,6 +165,7 @@ Item {
                 onClicked: root.searchNow()
             }
         }
+
 
         RowLayout {
             Layout.maximumWidth: 100000
@@ -346,8 +350,8 @@ Item {
                                     }
                                     Badge {
                                         palette: root.theme
-                                        text: root.kind === "shader" ? "光影" : root.kind === "modpack" ? "整合包" : "Mod"
-                                        tone: root.kind === "shader" ? "violet" : root.kind === "modpack" ? "amber" : "green"
+                                        text: modelData.source === "curseforge" ? "CurseForge" : root.kind === "shader" ? "光影" : root.kind === "modpack" ? "整合包" : "Mod"
+                                        tone: modelData.source === "curseforge" ? "amber" : root.kind === "shader" ? "violet" : root.kind === "modpack" ? "amber" : "green"
                                     }
                                 }
                             }
@@ -362,12 +366,13 @@ Item {
                                 enabled: root.kind === "modpack" ? !backend.repository.busy && !backend.contentBusy
                                                                  : root.selectedInstance.length > 0
                                 onClicked: {
+                                    const source = modelData.source || "modrinth"
                                     if (root.kind === "modpack") {
-                                        backend.installModpack(modelData.id, modelData.title, modelData.slug || "")
+                                        backend.installModpack(modelData.id, modelData.title, modelData.slug || "", source)
                                     } else if (root.kind === "shader") {
-                                        backend.installShader(modelData.id, modelData.title, root.selectedInstance)
+                                        backend.installShader(modelData.id, modelData.title, root.selectedInstance, source)
                                     } else {
-                                        backend.installMod(modelData.id, modelData.title, root.selectedInstance)
+                                        backend.installMod(modelData.id, modelData.title, root.selectedInstance, source)
                                     }
                                 }
                             }

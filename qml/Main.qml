@@ -68,7 +68,7 @@ ApplicationWindow {
     readonly property var pageSubtitles: [
         "选择账号与实例，一键启动游戏",
         "收藏、重命名、复制、删除实例，一键校验并修复缺失文件",
-        "下载游戏版本与加载器，搜索 Modrinth 上的 Mod",
+        "下载游戏版本与加载器，搜索 Modrinth / CurseForge 上的内容",
         "管理离线账号与皮肤站外置登录",
         "离线分析崩溃日志与启动错误",
         "整理信息并生成 GitHub Issue 草稿",

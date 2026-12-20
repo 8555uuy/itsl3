@@ -94,6 +94,25 @@ int main() {
            "modrinth cdn auto fallback pair");
     expect(DownloadSource::candidates("https://cdn.modrinth.com/data/a/b.jar", SourceMode::OfficialOnly).size() == 1,
            "modrinth cdn official only");
+    expect(DownloadSource::mirrorUrl("https://meta.fabricmc.net/v2/versions/loader")
+               == "https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader",
+           "fabric meta mirror");
+    expect(DownloadSource::mirrorUrl("https://maven.fabricmc.net/net/fabricmc/fabric-loader/x.jar")
+               == "https://bmclapi2.bangbang93.com/maven/net/fabricmc/fabric-loader/x.jar",
+           "fabric maven mirror");
+
+    // CurseForge CDN 直链构造：files/{id/1000}/{id%1000}/{filename}
+    const auto cfUrls = DownloadSource::curseforgeFileCandidates(4573208, "appleskin-fabric-mc1.20-2.5.0.jar");
+    expect(cfUrls.size() == 2, "curseforge file candidates count");
+    expect(cfUrls[0] == "https://edge.forgecdn.net/files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar",
+           "curseforge edge url");
+    expect(cfUrls[1] == "https://mediafilez.forgecdn.net/files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar",
+           "curseforge mediafilez fallback");
+    expect(DownloadSource::curseforgeFileCandidates(1000, "a.jar")[0].find("/files/1/0/") != std::string::npos,
+           "curseforge boundary id 1000");
+    expect(DownloadSource::curseforgeFileCandidates(0, "a.jar").empty()
+               && DownloadSource::curseforgeFileCandidates(5, "").empty(),
+           "curseforge invalid input rejected");
 
     const auto small = DownloadScheduler::splitRanges(100, 100, 4);
     expect(small.size() == 1 && small[0].start == 0 && small[0].end == 99, "small file stays single stream");

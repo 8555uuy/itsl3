@@ -334,9 +334,8 @@ Item {
                         }
                     }
 
-
                     RowLayout {
-    Layout.maximumWidth: 100000
+                        Layout.maximumWidth: 100000
                         Layout.fillWidth: true
                         Layout.topMargin: 10
                         Layout.bottomMargin: 10

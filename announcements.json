@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-20-v0.2.3",
+      "title": "v0.2.3：CurseForge 免 Key 接入与热门内容推荐",
+      "date": "2026-12-20",
+      "level": "important",
+      "pinned": true,
+      "content": "itsl3 0.2.3 发布。\n- 下载中心搜索框可直接粘贴 CurseForge 项目链接 / slug / 数字 ID，解析详情并安装，无需申请 API Key\n- 整合包新增 CurseForge 格式支持\n- 打开\"模组 / 光影 / 整合包\"标签页自动展示热门内容（按下载量排序）\n- 公告弹窗\"我知道了\"后不再重复弹出，有新公告才会再次提醒",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.3",
+      "linkText": "下载 0.2.3"
+    },
+    {
       "id": "2026-12-20-v0.2.2",
       "title": "v0.2.2：下载源扩展、自定义背景、Mod 管理与工具箱",
       "date": "2026-12-20",

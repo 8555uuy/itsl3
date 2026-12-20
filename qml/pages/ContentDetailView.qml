@@ -24,6 +24,8 @@ Item {
     readonly property string description: detail.description || entry.description || ""
     readonly property string iconSource: detail.icon || entry.icon || ""
     readonly property string author: detail.author || entry.author || ""
+    readonly property string sourceName: detail.source || entry.source || backend.contentSource || "modrinth"
+    readonly property bool isCurseforge: sourceName === "curseforge"
     readonly property string instanceGame: selectedInstance.length > 0 ? backend.instanceGameVersion(selectedInstance) : ""
     readonly property string instanceModLoader: selectedInstance.length > 0 ? backend.instanceLoader(selectedInstance) : ""
     readonly property string kindLabel: kind === "shader" ? "光影" : kind === "modpack" ? "整合包" : "Mod"
@@ -138,13 +140,22 @@ Item {
         return (version.gameVersions || []).slice(0, 3).join(", ")
     }
 
-    function modrinthUrl() {
+    function projectUrl() {
+        const slugPart = encodeURIComponent(root.slug || root.projectId)
+        if (root.isCurseforge) {
+            const type = root.kind === "shader" ? "shaderpacks" : root.kind === "modpack" ? "modpacks" : "mc-mods"
+            return "https://www.curseforge.com/minecraft/" + type + "/" + slugPart
+        }
         const type = root.kind === "shader" ? "shader" : root.kind === "modpack" ? "modpack" : "mod"
-        return "https://modrinth.com/" + type + "/" + encodeURIComponent(root.slug || root.projectId)
+        return "https://modrinth.com/" + type + "/" + slugPart
+    }
+
+    function projectUrlLabel() {
+        return root.isCurseforge ? "在 CurseForge 查看" : "在 Modrinth 查看"
     }
 
     function openModrinth() {
-        if (root.slug.length > 0 || root.projectId.length > 0) backend.openUrl(modrinthUrl())
+        if (root.slug.length > 0 || root.projectId.length > 0) backend.openUrl(projectUrl())
     }
 
     onProjectIdChanged: {
@@ -337,7 +348,7 @@ Item {
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
-                                Badge { palette: root.theme; text: "Modrinth"; tone: "accent" }
+                                Badge { palette: root.theme; text: root.isCurseforge ? "CurseForge" : "Modrinth"; tone: root.isCurseforge ? "amber" : "accent" }
                             }
 
                             // 操作按钮
@@ -348,7 +359,7 @@ Item {
                                     palette: root.theme
                                     compact: true
                                     iconName: "external"
-                                    text: "在 Modrinth 查看"
+                                    text: root.projectUrlLabel()
                                     onClicked: root.openModrinth()
                                 }
                                 AppButton {
@@ -366,7 +377,7 @@ Item {
                                     iconName: "download"
                                     text: "安装整合包"
                                     enabled: !backend.contentBusy && !backend.repository.busy
-                                    onClicked: backend.installModpack(root.projectId, root.title, root.slug)
+                                    onClicked: backend.installModpack(root.projectId, root.title, root.slug, root.sourceName)
                                 }
                             }
                         }
@@ -610,7 +621,8 @@ Item {
                                                         enabled: ok && root.selectedInstance.length > 0
                                                         onClicked: backend.installContentVersion(root.kind, root.projectId,
                                                                                                 modelData.id, root.title,
-                                                                                                root.selectedInstance)
+                                                                                                root.selectedInstance,
+                                                                                                root.sourceName)
                                                     }
                                                 }
                                             }
