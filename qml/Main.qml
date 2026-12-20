@@ -16,6 +16,54 @@ ApplicationWindow {
     property string selectedVersion: ""
     property int pageIndex: 0
 
+    function levelTone(level) {
+        if (level === "important" || level === "warning") return "amber"
+        if (level === "success") return "green"
+        return "accent"
+    }
+
+    function levelLabel(level) {
+        if (level === "important") return "重要"
+        if (level === "warning") return "注意"
+        if (level === "success") return "公告"
+        return "公告"
+    }
+
+    function formatBytes(bytes) {
+        const value = Number(bytes) || 0
+        if (value >= 1024 * 1024 * 1024) return (value / 1073741824).toFixed(2) + " GB"
+        if (value >= 1024 * 1024) return (value / 1048576).toFixed(1) + " MB"
+        if (value >= 1024) return (value / 1024).toFixed(0) + " KB"
+        return value + " B"
+    }
+
+    function formatDate(value) {
+        return (value || "").toString().slice(0, 16).replace("T", " ")
+    }
+
+    function updatePillText() {
+        if (backend.updateReady) return "重启安装 v" + backend.updateInfo.version
+        if (backend.updateDownloading) return "下载更新 " + backend.updateProgress + "%"
+        return "发现新版本 v" + backend.updateInfo.version
+    }
+
+    property bool pendingUpdateDialog: false
+
+    function requestUpdateDialog() {
+        // 两个弹窗不叠加：公告弹窗开着时先排队，等它关闭后再弹更新
+        if (announcementDialog.opened) {
+            window.pendingUpdateDialog = true
+            return
+        }
+        updateDialog.open()
+    }
+
+    function maybeShowAnnouncements() {
+        if (!backend.hasUnreadAnnouncements) return
+        if (updateDialog.opened || announcementDialog.opened) return
+        announcementDialog.open()
+    }
+
     readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置"]
     readonly property var pageSubtitles: [
         "选择账号与实例，一键启动游戏",
@@ -103,12 +151,16 @@ ApplicationWindow {
         reloadTheme()
         backend.repository.refreshInstalled()
         backend.repository.refreshVersions()
+        Qt.callLater(window.maybeShowAnnouncements)
     }
 
     Connections {
         target: backend
         function onSettingsChanged() { window.reloadTheme() }
         function onNotice(message, error) { window.showNotice(message, error) }
+        function onUpdateDialogRequested() { window.requestUpdateDialog() }
+        function onAnnouncementDialogRequested() { announcementDialog.open() }
+        function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
     }
 
     RowLayout {
@@ -222,7 +274,7 @@ ApplicationWindow {
                 }
 
                 Text {
-                    text: "v0.2.0-beta"
+                    text: "v" + backend.appVersion + "-beta"
                     color: theme.mutedText
                     font.pixelSize: 12
                     Layout.leftMargin: 10
@@ -264,6 +316,44 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillWidth: true }
+
+                    Rectangle {
+                        id: updatePill
+                        visible: backend.updateAvailable || backend.updateDownloading || backend.updateReady
+                        implicitHeight: 34
+                        implicitWidth: updatePillRow.implicitWidth + 20
+                        radius: 9
+                        color: updatePillHover.hovered ? Qt.alpha(theme.accent, theme.dark ? 0.26 : 0.15)
+                                                       : theme.accentSoft
+                        border.width: 1
+                        border.color: Qt.alpha(theme.accent, 0.45)
+                        Behavior on color { ColorAnimation { duration: theme.reduceMotion ? 0 : 110 } }
+
+                        RowLayout {
+                            id: updatePillRow
+                            anchors.centerIn: parent
+                            spacing: 7
+                            Icon {
+                                name: backend.updateReady ? "check" : "download"
+                                size: 14
+                                color: theme.accentText
+                            }
+                            Text {
+                                text: window.updatePillText()
+                                color: theme.accentText
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 190
+                            }
+                        }
+                        HoverHandler { id: updatePillHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: window.requestUpdateDialog()
+                        }
+                    }
 
                     Rectangle {
                         id: accountChip
@@ -420,5 +510,507 @@ ApplicationWindow {
         }
         MouseArea { anchors.fill: parent; onClicked: toast.opacity = 0 }
         Timer { id: toastTimer; interval: 4200; onTriggered: toast.opacity = 0 }
+    }
+
+    // 公告弹窗
+    Dialog {
+        id: announcementDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(660, window.width - 100)
+        padding: 0
+        closePolicy: Popup.CloseOnEscape
+        onClosed: {
+            backend.markAnnouncementsSeen()
+            if (window.pendingUpdateDialog) {
+                window.pendingUpdateDialog = false
+                Qt.callLater(updateDialog.open)
+            }
+        }
+
+        background: Rectangle {
+            radius: 16
+            color: theme.surface
+            border.width: 1
+            border.color: theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 0
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 22
+                Layout.rightMargin: 14
+                Layout.topMargin: 18
+                Layout.bottomMargin: 14
+                spacing: 11
+
+                Rectangle {
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 38
+                    radius: 10
+                    color: theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "message"; size: 19; color: theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 100000
+                    spacing: 2
+                    RowLayout {
+                        spacing: 8
+                        Text { text: "公告"; color: theme.text; font.pixelSize: 18; font.weight: Font.Bold }
+                        Badge {
+                            palette: theme
+                            visible: backend.announcements.length > 0
+                            text: String(backend.announcements.length)
+                            tone: "accent"
+                        }
+                        Text {
+                            visible: backend.announcementsBusy
+                            text: "获取中…"
+                            color: theme.mutedText
+                            font.pixelSize: 12
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: backend.announcementsStatus.length > 0 ? backend.announcementsStatus : "来自 GitHub 的最新公告"
+                        color: theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: announcementDialog.close()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+            ScrollView {
+                id: annScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(420, Math.max(annContent.implicitHeight, 96))
+                clip: true
+                contentWidth: availableWidth
+
+                ColumnLayout {
+                    id: annContent
+                    width: annScroll.availableWidth
+                    spacing: 0
+
+                    ColumnLayout {
+                        visible: backend.announcements.length === 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 30
+                        Layout.bottomMargin: 30
+                        spacing: 7
+                        Icon {
+                            Layout.alignment: Qt.AlignHCenter
+                            name: backend.announcementsBusy ? "refresh" : "message"
+                            size: 26
+                            color: theme.mutedText
+                        }
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: backend.announcementsBusy ? "正在获取公告…" : "暂时没有公告"
+                            color: theme.text
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            visible: !backend.announcementsBusy
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.maximumWidth: 440
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            text: backend.announcementsStatus.length > 0 && backend.announcementsStatus !== "暂无公告"
+                                  ? backend.announcementsStatus
+                                  : "有新动态时会显示在这里"
+                            color: theme.mutedText
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    Repeater {
+                        id: announcementRepeater
+                        model: backend.announcements
+                        delegate: Rectangle {
+                            id: annCard
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 18
+                            Layout.rightMargin: 18
+                            Layout.topMargin: annCard.index === 0 ? 14 : 8
+                            Layout.bottomMargin: annCard.index === announcementRepeater.count - 1 ? 14 : 0
+                            implicitHeight: annCardCol.implicitHeight + 28
+                            radius: 11
+                            color: theme.dark ? "#1e222a" : "#f7f8fb"
+                            border.width: 1
+                            border.color: theme.border
+
+                            ColumnLayout {
+                                id: annCardCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 7
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Badge {
+                                        palette: theme
+                                        text: window.levelLabel(annCard.modelData.level)
+                                        tone: window.levelTone(annCard.modelData.level)
+                                        Layout.alignment: Qt.AlignTop
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: annCard.modelData.title
+                                        color: theme.text
+                                        font.pixelSize: 15
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Text {
+                                        visible: (annCard.modelData.date || "").length > 0
+                                        text: annCard.modelData.date || ""
+                                        color: theme.mutedText
+                                        font.pixelSize: 12
+                                        Layout.alignment: Qt.AlignTop
+                                        Layout.topMargin: 2
+                                    }
+                                }
+                                Text {
+                                    visible: (annCard.modelData.content || "").length > 0
+                                    Layout.fillWidth: true
+                                    text: annCard.modelData.content || ""
+                                    color: theme.secondaryText
+                                    font.pixelSize: 13
+                                    lineHeight: 1.45
+                                    wrapMode: Text.Wrap
+                                }
+                                RowLayout {
+                                    visible: (annCard.modelData.link || "").length > 0
+                                    spacing: 8
+                                    Layout.topMargin: 2
+                                    AppButton {
+                                        palette: theme
+                                        compact: true
+                                        variant: "ghost"
+                                        iconName: "external"
+                                        text: annCard.modelData.linkText || "查看详情"
+                                        onClicked: backend.openUrl(annCard.modelData.link)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 16
+                Layout.topMargin: 12
+                Layout.bottomMargin: 14
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: "公告来自 GitHub 仓库 announcements.json"
+                    color: theme.mutedText
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "refresh"
+                    text: "刷新"
+                    enabled: !backend.announcementsBusy
+                    onClicked: backend.checkAnnouncements(true, false)
+                }
+                AppButton {
+                    palette: theme
+                    variant: "primary"
+                    text: "我知道了"
+                    onClicked: announcementDialog.close()
+                }
+            }
+        }
+    }
+
+    // 更新弹窗
+    Dialog {
+        id: updateDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(600, window.width - 100)
+        padding: 0
+        closePolicy: Popup.CloseOnEscape
+        onClosed: window.maybeShowAnnouncements()
+
+        background: Rectangle {
+            radius: 16
+            color: theme.surface
+            border.width: 1
+            border.color: theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 0
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 22
+                Layout.rightMargin: 14
+                Layout.topMargin: 18
+                Layout.bottomMargin: 14
+                spacing: 11
+                Rectangle {
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 38
+                    radius: 10
+                    color: backend.updateReady ? Qt.alpha(theme.success, theme.dark ? 0.2 : 0.12) : theme.accentSoft
+                    Icon {
+                        anchors.centerIn: parent
+                        name: backend.updateReady ? "check" : "download"
+                        size: 19
+                        color: backend.updateReady ? theme.success : theme.accentText
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 100000
+                    spacing: 2
+                    Text {
+                        text: backend.updateReady
+                              ? "更新已准备好"
+                              : (backend.updateDownloading
+                                 ? "正在下载更新"
+                                 : "发现新版本 v" + (backend.updateInfo.version || ""))
+                        color: theme.text
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "当前版本 v" + backend.appVersion + "  →  最新版本 v" + (backend.updateInfo.version || "")
+                        color: theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: updateDialog.close()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 22
+                Layout.rightMargin: 22
+                Layout.topMargin: 14
+                Layout.bottomMargin: 16
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Badge {
+                        palette: theme
+                        tone: "accent"
+                        text: "v" + (backend.updateInfo.version || "")
+                    }
+                    Text {
+                        visible: (backend.updateInfo.publishedAt || "").length > 0
+                        text: "发布于 " + window.formatDate(backend.updateInfo.publishedAt)
+                        color: theme.mutedText
+                        font.pixelSize: 12
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        visible: Number(backend.updateInfo.size || 0) > 0
+                        text: "安装包 " + window.formatBytes(backend.updateInfo.size)
+                        color: theme.mutedText
+                        font.pixelSize: 12
+                    }
+                }
+
+                Callout {
+                    visible: backend.updateInfo.mandatory === true
+                    Layout.fillWidth: true
+                    palette: theme
+                    icon: "info"
+                    text: "这是重要更新，建议尽快安装。"
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    spacing: 6
+                    Icon { name: "fileText"; size: 14; color: theme.mutedText }
+                    Text { text: "更新内容"; color: theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                }
+
+                ScrollView {
+                    id: updScroll
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(230, Math.max(56, updNotes.implicitHeight))
+                    clip: true
+                    contentWidth: availableWidth
+                    TextEdit {
+                        id: updNotes
+                        width: updScroll.availableWidth
+                        readOnly: true
+                        selectByMouse: true
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        text: (backend.updateInfo.notes || "").length > 0 ? backend.updateInfo.notes : "暂无更新说明"
+                        color: theme.secondaryText
+                        font.pixelSize: 13
+                        selectionColor: theme.accentSoft
+                        selectedTextColor: theme.text
+                    }
+                }
+
+                Callout {
+                    visible: backend.updateInfo.manualOnly === true && !backend.updateReady
+                    Layout.fillWidth: true
+                    palette: theme
+                    icon: "info"
+                    text: "该版本未提供自动更新所需的校验信息，请前往发布页手动下载安装。"
+                }
+
+                Rectangle {
+                    visible: backend.updateDownloading || backend.updateReady
+                    Layout.fillWidth: true
+                    implicitHeight: progressCol.implicitHeight + 20
+                    radius: 9
+                    color: theme.field
+
+                    ColumnLayout {
+                        id: progressCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 7
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: backend.updateStatus
+                                elide: Text.ElideRight
+                                color: backend.updateReady ? theme.success : theme.secondaryText
+                                font.pixelSize: 12
+                            }
+                            Text {
+                                visible: backend.updateDownloading
+                                text: backend.updateProgress + "%"
+                                color: theme.secondaryText
+                                font.pixelSize: 12
+                                font.family: theme.monoFamily
+                            }
+                        }
+                        AppProgress {
+                            Layout.fillWidth: true
+                            value: backend.updateReady ? 100 : backend.updateProgress
+                            running: backend.updateDownloading && backend.updateProgress <= 0
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.border }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.topMargin: 12
+                Layout.bottomMargin: 14
+                spacing: 8
+
+                AppButton {
+                    visible: !backend.updateReady && !backend.updateDownloading && backend.updateInfo.mandatory !== true
+                    palette: theme
+                    variant: "ghost"
+                    text: "跳过此版本"
+                    onClicked: {
+                        backend.dismissUpdate()
+                        updateDialog.close()
+                    }
+                }
+                AppButton {
+                    visible: !backend.updateReady && !backend.updateDownloading && backend.updateInfo.manualOnly !== true
+                    palette: theme
+                    variant: "ghost"
+                    iconName: "external"
+                    text: "打开发布页"
+                    onClicked: backend.openReleasePage()
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    visible: backend.updateDownloading
+                    palette: theme
+                    variant: "secondary"
+                    text: "取消下载"
+                    onClicked: backend.cancelUpdateDownload()
+                }
+                AppButton {
+                    visible: backend.updateReady
+                    palette: theme
+                    variant: "primary"
+                    iconName: backend.installSupported ? "refresh" : "external"
+                    text: backend.installSupported ? "重启并安装" : "打开发布页"
+                    onClicked: {
+                        if (backend.installSupported) backend.installUpdate()
+                        else backend.openReleasePage()
+                    }
+                }
+                AppButton {
+                    visible: !backend.updateReady && !backend.updateDownloading
+                    palette: theme
+                    variant: "primary"
+                    iconName: backend.updateInfo.manualOnly === true ? "external" : "download"
+                    text: backend.updateInfo.manualOnly === true ? "打开发布页" : "立即下载更新"
+                    onClicked: {
+                        if (backend.updateInfo.manualOnly === true) {
+                            backend.openReleasePage()
+                            updateDialog.close()
+                        } else {
+                            backend.downloadUpdate()
+                        }
+                    }
+                }
+            }
+        }
     }
 }

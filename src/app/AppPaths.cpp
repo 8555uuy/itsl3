@@ -94,7 +94,7 @@ bool AppPaths::setCustomDataRoot(const QString& path, QString* error) {
 }
 
 void AppPaths::ensureDirectories() {
-    for (const auto& path : {dataRoot(), versionsDir(), librariesDir(), assetsDir(), instancesDir(), runtimesDir(), logsDir(), avatarCacheDir()}) {
+    for (const auto& path : {dataRoot(), versionsDir(), librariesDir(), assetsDir(), instancesDir(), runtimesDir(), logsDir(), updatesDir(), avatarCacheDir()}) {
         QDir().mkpath(path);
     }
 }
@@ -106,6 +106,7 @@ ITSL3_SUBDIR(assetsDir, "/assets")
 ITSL3_SUBDIR(instancesDir, "/instances")
 ITSL3_SUBDIR(runtimesDir, "/runtimes")
 ITSL3_SUBDIR(logsDir, "/logs")
+ITSL3_SUBDIR(updatesDir, "/updates")
 ITSL3_SUBDIR(avatarCacheDir, "/cache/avatars")
 ITSL3_SUBDIR(accountsFile, "/accounts.json")
 ITSL3_SUBDIR(settingsFile, "/settings.ini")

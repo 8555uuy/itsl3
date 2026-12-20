@@ -1,3 +1,4 @@
+#include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
 #include "itsl3/DownloadScheduler.h"
 #include "itsl3/DownloadSource.h"
@@ -112,6 +113,18 @@ int main() {
     expect(DownloadScheduler::clampParallelFiles(0) == 1 && DownloadScheduler::clampParallelFiles(99) == 16, "parallel clamp");
     expect(DownloadScheduler::clampShardCount(0) == 1 && DownloadScheduler::clampShardCount(99) == 8, "shard clamp");
     expect(DownloadScheduler::splitRanges(10LL * 1024 * 1024, 2LL * 1024 * 1024, 1).size() == 1, "shard off yields one part");
+
+    expect(AppVersion::isValid("0.2.1") && AppVersion::isValid("v1.0.0-beta.2+build7"), "valid app versions");
+    expect(!AppVersion::isValid("") && !AppVersion::isValid("1..2") && !AppVersion::isValid("1.2.x"), "invalid app versions");
+    expect(AppVersion::compare("0.2.0", "0.2.0") == 0 && AppVersion::compare("0.2", "0.2.0") == 0, "equal versions");
+    expect(AppVersion::compare("0.2.1", "0.2.0") > 0 && AppVersion::compare("v0.10.0", "0.9.9") > 0, "numeric segments");
+    expect(AppVersion::compare("0.2.0-beta.1", "0.2.0") < 0 && AppVersion::compare("0.2.0-rc.1", "0.2.0-beta.2") > 0,
+           "prerelease ordering");
+    expect(AppVersion::isNewer("0.2.1", "0.2.0"), "newer patch");
+    expect(!AppVersion::isNewer("0.2.0", "0.2.0") && !AppVersion::isNewer("0.2.0-beta.1", "0.2.0"),
+           "same or older is not newer");
+    expect(AppVersion::isNewer("0.2.0", "0.2.0-beta.1"), "release newer than prerelease");
+    expect(!AppVersion::isNewer("0.2.0+build9", "0.2.0"), "build metadata ignored");
 
     // 内置 zip 解压
     expect(ZipArchive::isSafeEntryName("natives/lib.dll"), "nested path allowed");

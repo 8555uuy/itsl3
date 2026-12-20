@@ -1,0 +1,23 @@
+{
+  "announcements": [
+    {
+      "id": "2026-12-20-v0.2.1",
+      "title": "自动更新与公告功能上线",
+      "date": "2026-12-20",
+      "level": "important",
+      "pinned": true,
+      "content": "itsl3 0.2.1 起支持自动更新与启动器公告。\n启动时会自动检查新版本并后台下载、校验 SHA-256，下载完成后点击右上角提示即可重启安装。\n首页会展示最新公告，重要公告在启动时弹窗提醒；不想看的公告可以点右上角关闭。",
+      "link": "https://github.com/8555uuy/itsl3/releases",
+      "linkText": "查看发布记录"
+    },
+    {
+      "id": "2026-12-19-v0.2.0",
+      "title": "首个公开测试版已发布",
+      "date": "2026-12-19",
+      "level": "success",
+      "content": "0.2.0-beta 支持原版 / Fabric / Forge / NeoForge 安装与启动、版本详情页与加载器选择、Mod / 光影 / 整合包下载与详情页、微软正版登录与外置登录。",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.0",
+      "linkText": "下载 0.2.0"
+    }
+  ]
+}

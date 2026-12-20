@@ -1,4 +1,5 @@
 #include "InstanceFiles.h"
+#include "UpdateFeed.h"
 #include "itsl3/NeoForgeCatalog.h"
 #include "JavaCatalog.h"
 #include "LaunchRules.h"
@@ -329,6 +330,74 @@ void testNeoForgeCatalog() {
            "required java major");
 }
 
+void testUpdateFeed() {
+    const QString sha(64, QChar('a'));
+    const QJsonObject manifest{
+        {"version", "0.2.1"},
+        {"tag", "v0.2.1"},
+        {"notes", "修复若干问题"},
+        {"publishedAt", "2026-12-20"},
+        {"downloadUrl", "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip"},
+        {"pageUrl", "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1"},
+        {"sha256", sha},
+        {"size", 43347368},
+        {"mandatory", false},
+    };
+    QVariantMap info;
+    QString error;
+    expect(UpdateFeed::parseUpdateManifest(QJsonDocument(manifest).toJson(), false, &info, &error),
+           "parse valid update manifest");
+    expect(info.value("version").toString() == "0.2.1" && info.value("size").toLongLong() == 43347368,
+           "manifest fields");
+    expect(info.value("hasChecksum").toBool() && !info.value("manualOnly").toBool(), "checksum allows auto update");
+    expect(info.value("downloadUrl").toString().endsWith("itsl3-0.2.1-win64.zip"), "https download url kept");
+
+    QJsonObject httpManifest = manifest;
+    httpManifest["downloadUrl"] = "http://example.com/itsl3.zip";
+    expect(UpdateFeed::parseUpdateManifest(QJsonDocument(httpManifest).toJson(), false, &info, &error),
+           "parse http manifest");
+    expect(info.value("downloadUrl").toString().isEmpty() && info.value("manualOnly").toBool(),
+           "insecure url rejected by default");
+    expect(UpdateFeed::parseUpdateManifest(QJsonDocument(httpManifest).toJson(), true, &info, &error)
+               && info.value("downloadUrl").toString() == "http://example.com/itsl3.zip",
+           "http allowed for local test feed");
+
+    QJsonObject noHash = manifest;
+    noHash.remove("sha256");
+    expect(UpdateFeed::parseUpdateManifest(QJsonDocument(noHash).toJson(), false, &info, &error)
+               && info.value("manualOnly").toBool() && !info.value("hasChecksum").toBool(),
+           "missing checksum requires manual install");
+    expect(!UpdateFeed::parseUpdateManifest(R"({"version":"bad..version"})", false, &info, &error)
+               && !error.isEmpty(),
+           "invalid version rejected");
+    expect(!UpdateFeed::parseUpdateManifest("not-json", false, &info, &error), "invalid json rejected");
+
+    const QJsonArray announcements{
+        QJsonObject{{"id", "old"}, {"title", "旧公告"}, {"date", "2026-12-01"}, {"content", "old"}},
+        QJsonObject{{"id", "pinned"}, {"title", "置顶公告"}, {"date", "2026-12-10"}, {"pinned", true},
+                    {"level", "important"}, {"link", "https://github.com/8555uuy/itsl3/releases"},
+                    {"linkText", "查看发布页"}},
+        QJsonObject{{"id", "future"}, {"title", "未来版本公告"}, {"minVersion", "0.3.0"}},
+        QJsonObject{{"id", "disabled"}, {"title", "停用公告"}, {"enabled", false}},
+        QJsonObject{{"id", "badlink"}, {"title", "外链校验"}, {"link", "javascript:alert(1)"}},
+        QJsonObject{{"id", "pinned"}, {"title", "重复 ID"}},
+    };
+    const QVariantList items = UpdateFeed::parseAnnouncements(
+        QJsonDocument(QJsonObject{{"announcements", announcements}}).toJson(), "0.2.1", &error);
+    expect(error.isEmpty() && items.size() == 3, "filter invalid, future, disabled and duplicate announcements");
+    expect(items[0].toMap().value("id").toString() == "pinned"
+               && items[0].toMap().value("level").toString() == "important",
+           "pinned announcement sorted first");
+    expect(items[1].toMap().value("id").toString() == "old", "date sorted descending");
+    expect(items[2].toMap().value("id").toString() == "badlink"
+               && items[2].toMap().value("link").toString().isEmpty(),
+           "non-http announcement link cleared");
+    expect(UpdateFeed::parseAnnouncements("[]", "0.2.1", &error).isEmpty() && error.isEmpty(),
+           "empty announcement array accepted");
+    expect(UpdateFeed::parseAnnouncements("bad", "0.2.1", &error).isEmpty() && !error.isEmpty(),
+           "invalid announcement json rejected");
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -344,6 +413,7 @@ int main(int argc, char* argv[]) {
     testJavaCatalog();
     testInstanceFiles();
     testNeoForgeCatalog();
+    testUpdateFeed();
     std::cout << "All itsl3 app tests passed.\n";
     return 0;
 }

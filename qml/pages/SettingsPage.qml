@@ -25,6 +25,252 @@ Item {
             width: scroll.availableWidth - 56
             spacing: 16
 
+            // 更新与公告
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "refresh"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "更新与公告"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "自动检查 GitHub Releases 新版本，并接收启动器公告"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 10
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            spacing: 4
+                            RowLayout {
+                                spacing: 8
+                                Text { text: "当前版本"; color: root.theme.text; font.pixelSize: 14 }
+                                Badge { palette: root.theme; text: "v" + backend.appVersion; tone: "accent" }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: backend.updateBusy
+                                      ? "正在检查更新…"
+                                      : (backend.updateStatus.length > 0
+                                         ? backend.updateStatus
+                                         : "启动时自动检查更新，每 6 小时复查一次")
+                                color: root.theme.mutedText
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            iconName: "refresh"
+                            text: "检查更新"
+                            enabled: !backend.updateBusy && !backend.updateDownloading
+                            onClicked: backend.checkForUpdates(true)
+                        }
+                    }
+
+                    Rectangle {
+                        visible: backend.updateAvailable || backend.updateReady || backend.updateDownloading
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 10
+                        implicitHeight: updateBoxRow.implicitHeight + 20
+                        radius: 9
+                        color: root.theme.field
+                        border.width: 1
+                        border.color: Qt.alpha(root.theme.accent, 0.25)
+
+                        RowLayout {
+                            id: updateBoxRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 10
+                            spacing: 10
+
+                            Rectangle {
+                                implicitWidth: 30
+                                implicitHeight: 30
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 30
+                                Layout.alignment: Qt.AlignTop
+                                radius: 8
+                                color: root.theme.accentSoft
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: backend.updateReady ? "check" : "download"
+                                    size: 15
+                                    color: root.theme.accentText
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 100000
+                                spacing: 4
+
+                                RowLayout {
+                                    spacing: 7
+                                    Text {
+                                        text: backend.updateReady
+                                              ? "更新 v" + (backend.updateInfo.version || "") + " 已准备好"
+                                              : (backend.updateDownloading
+                                                 ? "正在下载更新 v" + (backend.updateInfo.version || "")
+                                                 : "发现新版本 v" + (backend.updateInfo.version || ""))
+                                        color: root.theme.text
+                                        font.pixelSize: 14
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Badge {
+                                        palette: root.theme
+                                        tone: backend.updateReady ? "green" : "accent"
+                                        text: backend.updateReady
+                                              ? "待安装"
+                                              : (backend.updateDownloading
+                                                 ? backend.updateProgress + "%"
+                                                 : "可更新")
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: backend.updateReady
+                                          ? "重启启动器即可自动完成安装"
+                                          : (backend.updateDownloading
+                                             ? backend.updateStatus
+                                             : ((backend.updateInfo.notes || "").split("\n")[0] || "点击查看更新说明并下载"))
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                AppProgress {
+                                    visible: backend.updateDownloading || backend.updateReady
+                                    Layout.fillWidth: true
+                                    value: backend.updateReady ? 100 : backend.updateProgress
+                                    running: backend.updateDownloading && backend.updateProgress <= 0
+                                }
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: "secondary"
+                                iconName: "download"
+                                text: "查看"
+                                Layout.alignment: Qt.AlignVCenter
+                                onClicked: backend.showUpdateDialog()
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Text { text: "自动检查更新"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "启动时与每 6 小时检查 GitHub 上的 update.json"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("update/autoCheck", true)
+                            onToggled: backend.setSetting("update/autoCheck", checked)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Text { text: "自动下载更新"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "发现新版本后后台下载并校验 SHA-256，完成后提示重启安装"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("update/autoDownload", true)
+                            onToggled: backend.setSetting("update/autoDownload", checked)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.bottomMargin: 10
+                        spacing: 9
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Text { text: "启动器公告"; color: root.theme.text; font.pixelSize: 14 }
+                            Text {
+                                Layout.fillWidth: true
+                                text: backend.announcementsBusy
+                                      ? "正在获取公告…"
+                                      : (backend.announcementsStatus.length > 0
+                                         ? backend.announcementsStatus + " · 来自仓库 announcements.json"
+                                         : "启动时自动获取仓库中的公告")
+                                color: root.theme.mutedText
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "secondary"
+                            iconName: "message"
+                            text: "查看公告"
+                            onClicked: backend.showAnnouncements()
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "ghost"
+                            iconName: "refresh"
+                            text: "刷新"
+                            enabled: !backend.announcementsBusy
+                            onClicked: backend.checkAnnouncements(true, false)
+                        }
+                    }
+
+                    Callout {
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 2
+                        palette: root.theme
+                        text: "更新包从 GitHub Releases 下载并校验 SHA-256；自动安装需要程序目录可写（便携目录），安装在 Program Files 时会改为打开发布页。公告与更新清单分别由仓库根目录的 announcements.json 与 update.json 控制。"
+                    }
+                }
+            }
+
             // 下载与网络
             AppCard {
                 Layout.fillWidth: true

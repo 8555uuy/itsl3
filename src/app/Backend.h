@@ -5,6 +5,7 @@
 #include "GameRepair.h"
 #include "JavaManager.h"
 #include "VersionRepository.h"
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -16,6 +17,7 @@
 #include <QVariantMap>
 #include <functional>
 
+class QFile;
 class QTimer;
 
 class Backend : public QObject {
@@ -43,6 +45,19 @@ class Backend : public QObject {
     Q_PROPERTY(int repairProgress READ repairProgress NOTIFY repairChanged)
     Q_PROPERTY(QString repairStatus READ repairStatus NOTIFY repairChanged)
     Q_PROPERTY(QVariantMap repairReport READ repairReport NOTIFY repairChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QVariantMap updateInfo READ updateInfo NOTIFY updateChanged)
+    Q_PROPERTY(bool updateBusy READ updateBusy NOTIFY updateChanged)
+    Q_PROPERTY(bool updateDownloading READ updateDownloading NOTIFY updateChanged)
+    Q_PROPERTY(int updateProgress READ updateProgress NOTIFY updateChanged)
+    Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateChanged)
+    Q_PROPERTY(bool updateReady READ updateReady NOTIFY updateChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
+    Q_PROPERTY(bool installSupported READ installSupported CONSTANT)
+    Q_PROPERTY(QVariantList announcements READ announcements NOTIFY announcementsChanged)
+    Q_PROPERTY(bool announcementsBusy READ announcementsBusy NOTIFY announcementsChanged)
+    Q_PROPERTY(bool hasUnreadAnnouncements READ hasUnreadAnnouncements NOTIFY announcementsChanged)
+    Q_PROPERTY(QString announcementsStatus READ announcementsStatus NOTIFY announcementsChanged)
 public:
     explicit Backend(QObject* parent = nullptr);
     VersionRepository* repository() { return &m_repository; }
@@ -68,6 +83,19 @@ public:
     int repairProgress() const { return m_repair.progress(); }
     QString repairStatus() const { return m_repair.status(); }
     QVariantMap repairReport() const { return m_repair.report(); }
+    QString appVersion() const;
+    QVariantMap updateInfo() const { return m_updateInfo; }
+    bool updateBusy() const { return m_updateBusy; }
+    bool updateDownloading() const { return m_updateDownloading; }
+    int updateProgress() const { return m_updateProgress; }
+    QString updateStatus() const { return m_updateStatus; }
+    bool updateReady() const { return m_updateReady; }
+    bool updateAvailable() const { return m_updateInfo.value("available", false).toBool(); }
+    bool installSupported() const;
+    QVariantList announcements() const { return m_announcements; }
+    bool announcementsBusy() const { return m_announcementsBusy; }
+    bool hasUnreadAnnouncements() const;
+    QString announcementsStatus() const { return m_announcementsStatus; }
 
     Q_INVOKABLE QVariant setting(const QString& key, const QVariant& fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
@@ -127,6 +155,19 @@ public:
     Q_INVOKABLE QString instanceGameVersion(const QString& id) const;
     Q_INVOKABLE QString instanceLoader(const QString& id) const;
 
+    // 自动更新与公告
+    Q_INVOKABLE void checkForUpdates(bool manual);
+    Q_INVOKABLE void downloadUpdate();
+    Q_INVOKABLE void cancelUpdateDownload();
+    Q_INVOKABLE void installUpdate();
+    Q_INVOKABLE void dismissUpdate();
+    Q_INVOKABLE void openReleasePage();
+    Q_INVOKABLE void showUpdateDialog();
+    Q_INVOKABLE void checkAnnouncements(bool manual, bool openAfter);
+    Q_INVOKABLE void showAnnouncements();
+    Q_INVOKABLE void markAnnouncementsSeen();
+    Q_INVOKABLE void hideAnnouncement(const QString& id);
+
 signals:
     void accountsChanged();
     void statusChanged();
@@ -143,6 +184,10 @@ signals:
     void javaProgressChanged();
     void javaStatusChanged();
     void repairChanged();
+    void updateChanged();
+    void announcementsChanged();
+    void updateDialogRequested();
+    void announcementDialogRequested();
     void notice(const QString& message, bool error);
 
 private:
@@ -222,6 +267,13 @@ private:
     void createPackVersionAndFiles();
     void downloadNextPackFile();
     void finishPack(bool success, const QString& message);
+    QStringList feedUrls(const QString& file) const;
+    bool feedAllowsInsecure() const;
+    bool extractUpdatePackage(const QString& zipPath, const QString& version, QString* error);
+    void fetchFeedUrl(const QStringList& urls, int index, const QString& firstError,
+                      std::function<void(bool, const QByteArray&, const QString&)> done);
+    QStringList settingIdList(const QString& key) const;
+    void saveSettingIdList(const QString& key, const QStringList& ids);
 
     AccountStore m_accounts;
     VersionRepository m_repository;
@@ -250,4 +302,26 @@ private:
     QTimer* m_msTimer = nullptr;
     QString m_pendingLaunchVersionId;
     QString m_waitScanVersionId;
+
+    // 自动更新
+    QVariantMap m_updateInfo;
+    bool m_updateBusy = false;
+    bool m_updateDownloading = false;
+    bool m_updateCancelRequested = false;
+    int m_updateProgress = 0;
+    QString m_updateStatus;
+    bool m_updateReady = false;
+    int m_updateGeneration = 0;
+    int m_announcementsGeneration = 0;
+    QString m_updateStagingRoot;
+    QString m_updateZipPath;
+    QFile* m_updateFile = nullptr;
+    QObject* m_updateReply = nullptr;
+    QString m_promptedUpdateVersion;
+    QTimer* m_updateTimer = nullptr;
+
+    // 公告
+    QVariantList m_announcements;
+    bool m_announcementsBusy = false;
+    QString m_announcementsStatus;
 };

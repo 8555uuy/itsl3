@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.1-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>
@@ -35,13 +35,15 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 - 分离进程启动游戏，启动器退出不会强制结束游戏
 - Modrinth 实时搜索 Mod、光影与整合包，结果展示图标、简介、作者与下载量
 - NeoForge 加载器安装：自动区分 1.20.1 旧版 `net.neoforged:forge` 与 1.20.4+ `net.neoforged:neoforge` 安装器，按游戏版本自动选择对应 Java 版本并解析 `install_profile.json` 预下载依赖库，失败自动换源
+- **自动更新**：启动时检查仓库 `update.json`，发现新版本后台下载并校验 SHA-256，右上角提示可一键重启安装（更新包解压到程序目录后重启）；可跳过某个版本；设置页可关闭自动检查 / 自动下载
+- **启动器公告**：读取仓库 `announcements.json`，首页展示最新一条（可关闭），重要公告启动时弹窗；公告与更新弹窗不会叠加；设置页可查看全部公告与手动刷新
 - 本地崩溃规则诊断与 GitHub Issues 预填反馈
 - 浅色 / 深色、主题色、减少动画、高对比度设置
 - 不依赖 Qt 的核心库与核心单元测试（含下载调度策略测试）
 
 ## 尚未完成（后续迭代）
 
-NeoForge 整合包与 Quilt 启动实测；CurseForge 与国内来源；自动更新与签名校验；首页资讯 / 背景、陶瓦联机、插件加载器；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。
+NeoForge 整合包与 Quilt 启动实测；CurseForge 与国内来源；更新包签名校验（当前仅校验 SHA-256）；首页资讯 / 背景、陶瓦联机、插件加载器；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。
 
 Forge 安装与暂停目前只支持取消；其他 Forge 版本组合尚未逐一实测。
 
@@ -83,6 +85,50 @@ bash scripts/build-core.sh
 - 自定义：设置页“数据与反馈 → 数据目录”可填入自定义目录后点“应用”，重启启动器后生效
 - 版本隔离：默认开启，每个实例拥有独立游戏目录；实例设置保存在 `instances/<实例>/instance.ini`
 - 写入失败提示：版本安装/资源保存/整合包文件写入失败时会显示具体路径、错误原因与该磁盘剩余空间
+
+## 自动更新与公告（维护者）
+
+两者都由仓库 **main 分支根目录**的两个 JSON 控制，启动器从 `raw.githubusercontent.com` 读取（失败时回退 jsDelivr），改完推送即可生效，不需要重新发版：
+
+`announcements.json` —— 公告列表：
+
+```json
+{
+  "announcements": [
+    {
+      "id": "唯一 ID（已读状态按它记录）",
+      "title": "标题",
+      "date": "2026-12-20",
+      "level": "important | warning | success | info",
+      "pinned": true,
+      "content": "正文，可用 \\n 换行",
+      "link": "https://github.com/8555uuy/itsl3/releases",
+      "linkText": "查看发布记录",
+      "minVersion": "0.2.1",
+      "maxVersion": "0.2.9",
+      "enabled": true
+    }
+  ]
+}
+```
+
+`update.json` —— 最新版本清单（发布新版本后填写）：
+
+```json
+{
+  "version": "0.2.1",
+  "tag": "v0.2.1",
+  "publishedAt": "2026-12-20",
+  "notes": "更新说明",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip",
+  "sha256": "安装包的 SHA-256（必须，缺失时只能手动下载）",
+  "size": 44000000,
+  "mandatory": false
+}
+```
+
+发布流程：交叉编译或 Windows 本机编译 → 打包 `itsl3-<版本>-win64.zip`（顶层目录 `itsl3-win64/`）→ 在 GitHub 创建 Release 并上传 → 计算 `sha256sum` → 更新 `update.json` 推送。启动器会下载安装包、校验 SHA-256、解压覆盖程序目录并重启；程序目录不可写（例如装在 `Program Files`）时会改为打开发布页。
 
 ## 文档
 

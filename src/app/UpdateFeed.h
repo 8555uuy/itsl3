@@ -1,0 +1,21 @@
+#pragma once
+#include <QByteArray>
+#include <QVariantList>
+#include <QVariantMap>
+
+/// GitHub 更新清单与公告的解析（仅依赖 Qt Core，便于单元测试）。
+/// update.json 与 announcements.json 由仓库 main 分支或 Releases 提供。
+namespace UpdateFeed {
+
+/// 解析 update.json。allowInsecure 仅用于本地测试源的 http://127.0.0.1。
+/// 返回 false 时 error 给出原因；成功时 out 包含 version、notes、downloadUrl、
+/// sha256、size、hasChecksum、manualOnly、mandatory 等字段。
+bool parseUpdateManifest(const QByteArray& data, bool allowInsecure,
+                         QVariantMap* out, QString* error = nullptr);
+
+/// 解析 announcements.json，按 pinned 优先、日期倒序排序，并按 currentVersion 过滤
+/// minVersion / maxVersion 范围。无效条目直接跳过。
+QVariantList parseAnnouncements(const QByteArray& data, const QString& currentVersion,
+                               QString* error = nullptr);
+
+} // namespace UpdateFeed

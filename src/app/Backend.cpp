@@ -1,8 +1,11 @@
 #include "Backend.h"
 #include "InstanceFiles.h"
+#include "UpdateFeed.h"
+#include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
 #include "itsl3/JavaRecommendation.h"
 #include "itsl3/ZipArchive.h"
+#include <QCoreApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -21,6 +24,7 @@
 #include <QPainterPath>
 #include <QImage>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -34,7 +38,8 @@
 #include <QUuid>
 
 namespace {
-const char* kUserAgent = "itsl3/0.2.0 (modrinth content; contact: local)";
+const char* kUserAgent = "itsl3/0.2.1 (modrinth content; contact: local)";
+const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
     QString name = QFileInfo(raw).fileName();
@@ -208,6 +213,20 @@ Backend::Backend(QObject* parent) : QObject(parent) {
         emit notice(message, !ok || failed > 0);
     });
     QTimer::singleShot(0, this, [this]() { m_java.scan(); });
+
+    m_updateInfo = {{"currentVersion", appVersion()}, {"available", false}, {"ready", false}};
+    m_updateTimer = new QTimer(this);
+    m_updateTimer->setInterval(6 * 60 * 60 * 1000);
+    connect(m_updateTimer, &QTimer::timeout, this, [this]() {
+        if (setting("update/autoCheck", true).toBool()) checkForUpdates(false);
+        checkAnnouncements(false, false);
+    });
+    // 启动后稍等界面首帧再拉取更新与公告，避免阻塞首屏
+    QTimer::singleShot(1200, this, [this]() {
+        m_updateTimer->start();
+        if (setting("update/autoCheck", true).toBool()) checkForUpdates(false);
+        checkAnnouncements(false, false);
+    });
 }
 
 void Backend::prefetchAvatars() {
@@ -1926,4 +1945,576 @@ void Backend::finishPack(bool success, const QString& message) {
     m_pack = PackTask();
     if (success && !packId.isEmpty()) m_repository.refreshInstalled();
     finishContentTask(success, message);
+}
+
+// ---------------------------------------------------------------------------
+// 自动更新与公告
+// ---------------------------------------------------------------------------
+
+namespace {
+
+QString sanitizeVersionDir(const QString& version) {
+    QString out = version.trimmed();
+    out.replace(QRegularExpression("[^0-9A-Za-z._-]"), "_");
+    if (out.isEmpty() || out == "." || out == "..") out = "latest";
+    return out.left(48);
+}
+
+QString fileSha256(const QString& path, bool* ok) {
+    if (ok) *ok = false;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty() && file.error() != QFile::NoError) return {};
+        hash.addData(chunk);
+    }
+    if (ok) *ok = true;
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+} // namespace
+
+QString Backend::appVersion() const {
+    const QString version = QCoreApplication::applicationVersion();
+    return version.isEmpty() ? QStringLiteral("0.0.0") : version;
+}
+
+bool Backend::installSupported() const {
+#if defined(Q_OS_WIN)
+    return true;
+#else
+    return false;
+#endif
+}
+
+QStringList Backend::feedUrls(const QString& file) const {
+    QString base = qEnvironmentVariable("ITSL3_FEED_BASE").trimmed();
+    if (!base.isEmpty()) {
+        while (base.endsWith('/')) base.chop(1);
+        return {base + "/" + file};
+    }
+    return {QStringLiteral("https://raw.githubusercontent.com/8555uuy/itsl3/main/") + file,
+            QStringLiteral("https://cdn.jsdelivr.net/gh/8555uuy/itsl3@main/") + file};
+}
+
+bool Backend::feedAllowsInsecure() const {
+    return qEnvironmentVariable("ITSL3_FEED_BASE").trimmed().startsWith("http://", Qt::CaseInsensitive);
+}
+
+void Backend::fetchFeedUrl(const QStringList& urls, int index, const QString& firstError,
+                           std::function<void(bool, const QByteArray&, const QString&)> done) {
+    if (index >= urls.size()) {
+        done(false, {}, firstError.isEmpty() ? QStringLiteral("网络不可用") : firstError);
+        return;
+    }
+    QNetworkRequest request{QUrl(urls[index])};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setTransferTimeout(15000);
+    auto* reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, urls, index, firstError, done]() {
+        const QByteArray data = reply->readAll();
+        const auto error = reply->error();
+        const QString errorText = reply->errorString();
+        reply->deleteLater();
+        if (error == QNetworkReply::NoError && !data.isEmpty()) {
+            done(true, data, {});
+            return;
+        }
+        const QString message = error == QNetworkReply::NoError ? QStringLiteral("返回内容为空") : errorText;
+        fetchFeedUrl(urls, index + 1, firstError.isEmpty() ? message : firstError, done);
+    });
+}
+
+void Backend::checkForUpdates(bool manual) {
+    if (m_updateDownloading) {
+        if (manual) emit updateDialogRequested();
+        return;
+    }
+    if (m_updateReady) {
+        if (manual) {
+            m_updateStatus = "更新已下载，重启即可安装 v" + m_updateInfo.value("version").toString();
+            emit updateChanged();
+            emit updateDialogRequested();
+        }
+        return;
+    }
+    if (m_updateBusy) {
+        if (manual) emit notice("正在检查更新，请稍候…", false);
+        return;
+    }
+    if (!manual && !setting("update/autoCheck", true).toBool()) return;
+
+    const int generation = ++m_updateGeneration;
+    m_updateBusy = true;
+    m_updateStatus = "正在检查更新…";
+    emit updateChanged();
+    fetchFeedUrl(feedUrls("update.json"), 0, {},
+                 [this, generation, manual](bool ok, const QByteArray& data, const QString& error) {
+        if (generation != m_updateGeneration) return;
+        m_updateBusy = false;
+
+        auto fail = [this, manual](const QString& message) {
+            m_updateStatus = "检查更新失败：" + message;
+            emit updateChanged();
+            if (manual) emit notice(m_updateStatus, true);
+        };
+        if (!ok) {
+            fail(error);
+            return;
+        }
+        QVariantMap manifest;
+        QString parseError;
+        if (!UpdateFeed::parseUpdateManifest(data, feedAllowsInsecure(), &manifest, &parseError)) {
+            fail(parseError);
+            return;
+        }
+
+        const QString current = appVersion();
+        const QString latest = manifest.value("version").toString();
+        const bool available = itsl3::AppVersion::isNewer(latest.toStdString(), current.toStdString());
+        const bool skipped = setting("update/skipVersion", QString()).toString() == latest;
+        manifest.insert("currentVersion", current);
+        manifest.insert("available", available);
+        manifest.insert("skipped", skipped);
+        manifest.insert("ready", false);
+        m_updateInfo = manifest;
+
+        if (!available) {
+            m_updateStatus = "当前已是最新版本（v" + current + "）";
+            emit updateChanged();
+            if (manual) emit notice(m_updateStatus, false);
+            return;
+        }
+
+        m_updateStatus = "发现新版本 v" + latest;
+        emit updateChanged();
+        const bool autoDownload = !manual && !skipped && setting("update/autoDownload", true).toBool();
+        if (autoDownload && !manifest.value("manualOnly", true).toBool()) {
+            emit notice("发现新版本 v" + latest + "，正在后台下载更新", false);
+            downloadUpdate();
+        }
+        const bool shouldPrompt = manual
+                                  || (!skipped && manifest.value("mandatory", false).toBool())
+                                  || (!skipped && m_promptedUpdateVersion != latest);
+        if (shouldPrompt) {
+            m_promptedUpdateVersion = latest;
+            emit updateDialogRequested();
+        }
+    });
+}
+
+void Backend::downloadUpdate() {
+    if (m_updateDownloading || !updateAvailable()) return;
+    if (m_updateReady) {
+        emit updateDialogRequested();
+        return;
+    }
+    if (m_updateInfo.value("manualOnly", true).toBool()) {
+        emit notice("该版本缺少 SHA-256 校验值，无法自动安装，已打开发布页", true);
+        openReleasePage();
+        return;
+    }
+    if (!m_updateInfo.value("downloadUrl").toString().startsWith("https://") && !feedAllowsInsecure()) {
+        emit notice("该版本未提供安全的 HTTPS 下载地址，已打开发布页", true);
+        openReleasePage();
+        return;
+    }
+
+    const QString version = m_updateInfo.value("version").toString();
+    const QString safeVersion = sanitizeVersionDir(version);
+    const QString updatesDir = AppPaths::updatesDir();
+    if (!QDir().mkpath(updatesDir)) {
+        m_updateStatus = fileErrorText("无法创建更新目录", updatesDir, QString());
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+    const QString zipPath = updatesDir + "/itsl3-" + safeVersion + "-win64.zip";
+    const QString partPath = zipPath + ".part";
+    QFile::remove(partPath);
+    auto* file = new QFile(partPath);
+    if (!file->open(QIODevice::WriteOnly)) {
+        const QString detail = file->errorString();
+        delete file;
+        m_updateStatus = fileErrorText("无法写入更新文件", partPath, detail);
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+
+    m_updateZipPath = zipPath;
+    m_updateFile = file;
+    m_updateDownloading = true;
+    m_updateCancelRequested = false;
+    m_updateProgress = 0;
+    m_updateStatus = "正在下载更新 v" + version + "…";
+    emit updateChanged();
+
+    QNetworkRequest request{QUrl(m_updateInfo.value("downloadUrl").toString())};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setTransferTimeout(300000);
+    auto* reply = m_network.get(request);
+    m_updateReply = reply;
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
+        if (m_updateFile) m_updateFile->write(reply->readAll());
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+        if (!m_updateDownloading) return;
+        const int progress = total > 0
+                                 ? static_cast<int>(qBound<qint64>(qint64(0), received * 100 / total, qint64(99)))
+                                 : 0;
+        if (progress != m_updateProgress) {
+            m_updateProgress = progress;
+            emit updateChanged();
+        }
+    });
+    const QString expectedSha = m_updateInfo.value("sha256").toString().toLower();
+    const qint64 expectedSize = m_updateInfo.value("size").toLongLong();
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, partPath, zipPath, safeVersion, version, expectedSha, expectedSize]() {
+        const QByteArray rest = reply->readAll();
+        if (m_updateFile && !rest.isEmpty()) m_updateFile->write(rest);
+        const auto error = reply->error();
+        const QString errorText = reply->errorString();
+        reply->deleteLater();
+        if (m_updateReply == reply) m_updateReply = nullptr;
+        if (m_updateFile) {
+            m_updateFile->close();
+            delete m_updateFile;
+            m_updateFile = nullptr;
+        }
+        m_updateDownloading = false;
+
+        if (m_updateCancelRequested) {
+            m_updateCancelRequested = false;
+            QFile::remove(partPath);
+            m_updateProgress = 0;
+            m_updateStatus = "已取消下载更新";
+            emit updateChanged();
+            return;
+        }
+        if (error != QNetworkReply::NoError) {
+            QFile::remove(partPath);
+            m_updateProgress = 0;
+            m_updateStatus = "更新下载失败：" + errorText;
+            emit notice(m_updateStatus, true);
+            emit updateChanged();
+            return;
+        }
+
+        const QFileInfo info(partPath);
+        if (expectedSize > 0 && info.size() != expectedSize) {
+            QFile::remove(partPath);
+            m_updateProgress = 0;
+            m_updateStatus = QString("更新包大小不符（应为 %1 字节，实际 %2 字节）").arg(expectedSize).arg(info.size());
+            emit notice(m_updateStatus, true);
+            emit updateChanged();
+            return;
+        }
+        bool hashOk = false;
+        const QString actualSha = fileSha256(partPath, &hashOk);
+        if (!hashOk || actualSha != expectedSha) {
+            QFile::remove(partPath);
+            m_updateProgress = 0;
+            m_updateStatus = "更新包校验失败（SHA-256 不匹配），已删除下载文件";
+            emit notice(m_updateStatus, true);
+            emit updateChanged();
+            return;
+        }
+        QFile::remove(zipPath);
+        if (!QFile::rename(partPath, zipPath)) {
+            QFile::remove(partPath);
+            m_updateProgress = 0;
+            m_updateStatus = "无法保存更新包：" + zipPath;
+            emit notice(m_updateStatus, true);
+            emit updateChanged();
+            return;
+        }
+
+        m_updateStatus = "正在解压更新包…";
+        emit updateChanged();
+        QString extractError;
+        if (!extractUpdatePackage(zipPath, safeVersion, &extractError)) {
+            QFile::remove(zipPath);
+            m_updateProgress = 0;
+            m_updateStatus = "解压更新包失败：" + extractError;
+            emit notice(m_updateStatus, true);
+            emit updateChanged();
+            return;
+        }
+        QFile::remove(zipPath);
+        m_updateReady = true;
+        m_updateProgress = 100;
+        m_updateStatus = "更新已下载，重启即可安装 v" + version;
+        m_updateInfo.insert("ready", true);
+        m_updateInfo.insert("stagingRoot", m_updateStagingRoot);
+        emit updateChanged();
+        emit notice("更新 v" + version + " 下载完成，重启即可安装", false);
+    });
+}
+
+void Backend::cancelUpdateDownload() {
+    if (!m_updateDownloading) return;
+    m_updateCancelRequested = true;
+    if (auto* reply = static_cast<QNetworkReply*>(m_updateReply)) reply->abort();
+}
+
+bool Backend::extractUpdatePackage(const QString& zipPath, const QString& version, QString* error) {
+    const QString root = AppPaths::updatesDir() + "/" + version;
+    QDir(root).removeRecursively();
+    const QString extractDir = root + "/extract";
+    if (!QDir().mkpath(extractDir)) {
+        if (error) *error = "无法创建解压目录：" + extractDir;
+        return false;
+    }
+    std::string zipError;
+    const int count = itsl3::ZipArchive::extractAll(zipPath.toStdString(), extractDir.toStdString(), &zipError);
+    if (count <= 0) {
+        if (error) *error = QString::fromStdString(zipError).isEmpty() ? QStringLiteral("压缩包为空或无法解压")
+                                                                        : QString::fromStdString(zipError);
+        QDir(root).removeRecursively();
+        return false;
+    }
+    QString exePath;
+    QDirIterator it(extractDir, {"itsl3.exe"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString candidate = it.next();
+        const QString relative = QDir(extractDir).relativeFilePath(candidate);
+        if (relative.count('/') <= 1) {
+            exePath = candidate;
+            break;
+        }
+    }
+    if (exePath.isEmpty()) {
+        if (error) *error = "更新包中未找到 itsl3.exe";
+        QDir(root).removeRecursively();
+        return false;
+    }
+    const QString stagingRoot = QFileInfo(exePath).absolutePath();
+    if (!QFileInfo(stagingRoot + "/Qt6Core.dll").isFile()) {
+        if (error) *error = "更新包不完整（缺少 Qt6Core.dll）";
+        QDir(root).removeRecursively();
+        return false;
+    }
+    m_updateStagingRoot = stagingRoot;
+    return true;
+}
+
+void Backend::installUpdate() {
+    if (!m_updateReady || m_updateStagingRoot.isEmpty()) {
+        emit notice("尚未下载可安装的更新", true);
+        return;
+    }
+#if !defined(Q_OS_WIN)
+    emit notice("自动安装仅支持 Windows，已为你打开发布页", false);
+    openReleasePage();
+    return;
+#else
+    const QString appDir = QDir::cleanPath(QCoreApplication::applicationDirPath());
+    if (!QFileInfo(m_updateStagingRoot + "/itsl3.exe").isFile() ||
+        !QFileInfo(m_updateStagingRoot + "/Qt6Core.dll").isFile()) {
+        m_updateReady = false;
+        m_updateStatus = "更新缓存不完整，请重新下载";
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+    if (!AppPaths::isWritable(appDir)) {
+        m_updateStatus = "当前程序目录不可写，无法自动替换，已打开发布页";
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        openReleasePage();
+        return;
+    }
+
+    const QString updatesDir = AppPaths::updatesDir();
+    QDir().mkpath(updatesDir);
+    const QString scriptPath = updatesDir + "/apply_update.ps1";
+    static const char kApplyScript[] =
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        "$pidToWait = [int]$env:ITSL3_UPDATE_PID\n"
+        "$deadline = (Get-Date).AddSeconds(60)\n"
+        "while ((Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {\n"
+        "    Start-Sleep -Milliseconds 250\n"
+        "}\n"
+        "if (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { exit 1 }\n"
+        "Start-Sleep -Milliseconds 400\n"
+        "$src = $env:ITSL3_UPDATE_SRC\n"
+        "$dst = $env:ITSL3_UPDATE_DST\n"
+        "$ok = $false\n"
+        "for ($i = 0; $i -lt 6 -and -not $ok; $i++) {\n"
+        "    & robocopy $src $dst /E /IS /IT /NFL /NDL /NJH /NJS /NP | Out-Null\n"
+        "    if ($LASTEXITCODE -le 7) { $ok = $true } else { Start-Sleep -Milliseconds 800 }\n"
+        "}\n"
+        "if ($ok) {\n"
+        "    Start-Process -FilePath (Join-Path $dst 'itsl3.exe') -WorkingDirectory $dst\n"
+        "    Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue\n"
+        "}\n";
+    QSaveFile scriptFile(scriptPath);
+    if (!scriptFile.open(QIODevice::WriteOnly) || scriptFile.write(kApplyScript) < 0 || !scriptFile.commit()) {
+        m_updateStatus = fileErrorText("无法写入更新脚本", scriptPath, QString());
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+
+    QProcess helper;
+    helper.setProgram("powershell.exe");
+    helper.setArguments({"-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                         "-File", QDir::toNativeSeparators(scriptPath)});
+    helper.setWorkingDirectory(updatesDir);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("ITSL3_UPDATE_PID", QString::number(QCoreApplication::applicationPid()));
+    env.insert("ITSL3_UPDATE_SRC", QDir::toNativeSeparators(m_updateStagingRoot));
+    env.insert("ITSL3_UPDATE_DST", QDir::toNativeSeparators(appDir));
+    helper.setProcessEnvironment(env);
+    qint64 helperPid = 0;
+    if (!helper.startDetached(&helperPid)) {
+        m_updateStatus = "无法启动更新程序：" + helper.errorString();
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+    QSettings(AppPaths::settingsFile(), QSettings::IniFormat).setValue("update/lastAppliedVersion", m_updateInfo.value("version"));
+    m_updateStatus = "正在退出并安装更新…";
+    emit updateChanged();
+    emit notice("启动器即将退出，更新完成后会自动重新打开", false);
+    QTimer::singleShot(400, this, []() { QCoreApplication::quit(); });
+#endif
+}
+
+void Backend::dismissUpdate() {
+    const QString version = m_updateInfo.value("version").toString();
+    if (version.isEmpty()) return;
+    setSetting("update/skipVersion", version);
+    m_updateInfo.insert("skipped", true);
+    m_updateStatus = "已跳过 v" + version + "，可在发布页手动下载";
+    emit updateChanged();
+}
+
+void Backend::openReleasePage() {
+    QString page = m_updateInfo.value("pageUrl").toString();
+    if (page.isEmpty()) {
+        QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString().trimmed();
+        while (repo.endsWith('/')) repo.chop(1);
+        page = repo + "/releases";
+    }
+    if (page.isEmpty()) page = kRepoReleasesUrl;
+    openUrl(page);
+}
+
+void Backend::showUpdateDialog() {
+    emit updateDialogRequested();
+}
+
+QStringList Backend::settingIdList(const QString& key) const {
+    const QString raw = setting(key, QString()).toString();
+    QStringList ids;
+    for (const QString& part : raw.split(',', Qt::SkipEmptyParts)) {
+        const QString id = part.trimmed();
+        if (!id.isEmpty() && !ids.contains(id)) ids << id;
+    }
+    return ids;
+}
+
+void Backend::saveSettingIdList(const QString& key, const QStringList& ids) {
+    setSetting(key, ids.join(','));
+}
+
+bool Backend::hasUnreadAnnouncements() const {
+    if (m_announcements.isEmpty()) return false;
+    const QStringList seen = settingIdList("announcement/seen");
+    for (const auto& value : m_announcements) {
+        const QString id = value.toMap().value("id").toString();
+        if (!seen.contains(id)) return true;
+    }
+    return false;
+}
+
+void Backend::checkAnnouncements(bool manual, bool openAfter) {
+    if (m_announcementsBusy) {
+        if (openAfter) emit announcementDialogRequested();
+        return;
+    }
+    const int generation = ++m_announcementsGeneration;
+    m_announcementsBusy = true;
+    m_announcementsStatus = "正在获取公告…";
+    emit announcementsChanged();
+    fetchFeedUrl(feedUrls("announcements.json"), 0, {},
+                 [this, generation, manual, openAfter](bool ok, const QByteArray& data, const QString& error) {
+        if (generation != m_announcementsGeneration) return;
+        m_announcementsBusy = false;
+        auto fail = [this, manual, openAfter](const QString& message) {
+            m_announcementsStatus = "获取公告失败：" + message;
+            emit announcementsChanged();
+            if (manual) emit notice(m_announcementsStatus, true);
+            if (openAfter) emit announcementDialogRequested();
+        };
+        if (!ok) {
+            fail(error);
+            return;
+        }
+        QString parseError;
+        const QVariantList parsed = UpdateFeed::parseAnnouncements(data, appVersion(), &parseError);
+        if (!parseError.isEmpty()) {
+            fail(parseError);
+            return;
+        }
+        const QStringList hidden = settingIdList("announcement/hidden");
+        QVariantList visible;
+        for (const auto& value : parsed) {
+            const auto item = value.toMap();
+            if (!hidden.contains(item.value("id").toString())) visible << item;
+        }
+        m_announcements = visible;
+        m_announcementsStatus = visible.isEmpty() ? QStringLiteral("暂无公告")
+                                                  : QStringLiteral("共 %1 条公告").arg(visible.size());
+        emit announcementsChanged();
+        if (openAfter) emit announcementDialogRequested();
+    });
+}
+
+void Backend::showAnnouncements() {
+    emit announcementDialogRequested();
+    if (m_announcements.isEmpty() && !m_announcementsBusy) checkAnnouncements(true, false);
+}
+
+void Backend::markAnnouncementsSeen() {
+    QStringList seen = settingIdList("announcement/seen");
+    bool changed = false;
+    for (const auto& value : m_announcements) {
+        const QString id = value.toMap().value("id").toString();
+        if (!id.isEmpty() && !seen.contains(id)) {
+            seen << id;
+            changed = true;
+        }
+    }
+    if (changed) saveSettingIdList("announcement/seen", seen);
+    emit announcementsChanged();
+}
+
+void Backend::hideAnnouncement(const QString& id) {
+    if (id.isEmpty()) return;
+    QStringList hidden = settingIdList("announcement/hidden");
+    if (!hidden.contains(id)) {
+        hidden << id;
+        saveSettingIdList("announcement/hidden", hidden);
+    }
+    QStringList seen = settingIdList("announcement/seen");
+    if (!seen.contains(id)) {
+        seen << id;
+        saveSettingIdList("announcement/seen", seen);
+    }
+    QVariantList remaining;
+    for (const auto& value : m_announcements) {
+        if (value.toMap().value("id").toString() != id) remaining << value;
+    }
+    m_announcements = remaining;
+    m_announcementsStatus = remaining.isEmpty() ? QStringLiteral("暂无公告")
+                                                : QStringLiteral("共 %1 条公告").arg(remaining.size());
+    emit announcementsChanged();
 }

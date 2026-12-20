@@ -111,3 +111,14 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 内容详情页：Mod 标签选择 NeoForge 实例（`NeoForge Test`，摘要“MC 1.20.1 · NeoForge”），搜索 AppleSkin 并点击卡片进入详情：信息卡显示图标、标题、作者、分类、简介、下载量 / 更新时间 / 支持版本与 Modrinth 徽章，操作按钮“在 Modrinth 查看”“复制名称”；MC 版本筛选 chips 将当前实例版本 `1.20.1` 置于“全部”之后，其余按版本号降序；版本按 MC 版本分组并按版本号降序折叠展示。筛选 `1.20.1` 后分组自动展开：Fabric 版本标注“与当前实例不兼容”且安装按钮禁用；Forge 版本可安装，点击 `2.5.1+mc1.20.1` 的安装按钮后成功下载并写入 `instances/1.20.1-forge-47.1.106/mods/appleskin-forge-mc1.20.1-2.5.1.jar`（47428 字节）。
 - 截图：`35-version-detail.png`（详情页选中 Forge）、`36-version-detail-loaders.png`（加载器可用版本列表）、`37-mod-detail.png`（Mod 详情页）、`38-mod-detail-versions.png`（1.20.1 筛选展开与兼容性标注）。
 - 未在沙箱验证：Windows 实机上的详情页布局 / 滚轮滚动 / 点击命中；弱网下加载器探测等待时长；OptiFine 安装流程（当前恒为暂不支持）。
+
+## 自动更新与公告（2026-12-20，v0.2.1-beta）
+
+- 构建与测试：Linux Release 编译通过，`itsl3_core_tests`（新增 `AppVersion` 用例）与 `itsl3_app_tests`（新增 `UpdateFeed` 用例：更新清单字段校验、非 HTTPS 拒绝、SHA-256 格式、公告排序 / 去重 / minVersion-maxVersion / enabled 过滤）全部通过。
+- 测试源：本地 `python3 -m http.server` 提供 `update.json`（版本 0.2.2、下载 `http://127.0.0.1:8765/itsl3-0.2.2-win64.zip`、带 SHA-256）与 `announcements.json`（重要 + 普通各一条），通过 `ITSL3_FEED_BASE` 指向；隔离数据目录 `/tmp/itsl3-feed-home`。
+- 自动更新：启动后自动检查并后台下载，右上角药丸显示“重启安装 v0.2.2”，弹窗标题“更新已准备好”、显示当前版本 → 最新版本、发布说明、校验通过的进度条；Linux 下 `installSupported=false`，按钮显示“打开发布页”（Windows 上为“重启并安装”）。
+- 公告：启动时弹出公告弹窗（共 2 条，重要公告置顶）；关闭公告后排队弹出更新弹窗，两者不叠加；关闭更新后不再重复弹公告（已读状态写入 `announcement/seen`）。
+- 首页公告条：图标 + 级别徽章 + 标题 + 右侧日期 + 关闭按钮，正文两行截断，底部“查看发布记录 / 还有 N 条公告”。期间发现并修复日期文字与徽章重叠（Qt Quick Layouts：容器由不可见变可见时不会重排后加入的子项，改为不切换 `visible`）。
+- 设置页：“更新与公告”卡片显示当前版本、状态、已就绪的更新卡、自动检查 / 自动下载开关、公告查看与刷新按钮、说明文案。
+- 截图：`39-update-and-announcement-test.png`、`40-home-announcement-test.png`、`41-dialog-queue.png`、`42-update-dialog-after-announcement.png`、`43-home-announcement-banner.png`。
+- 未在沙箱验证：Windows 实机的重启替换 exe、程序目录不可写降级、真实 GitHub 源的弱网表现。

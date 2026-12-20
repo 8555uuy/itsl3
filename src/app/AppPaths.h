@@ -16,6 +16,7 @@ public:
     static QString instancesDir();
     static QString runtimesDir();
     static QString logsDir();
+    static QString updatesDir();
     static QString avatarCacheDir();
     static QString accountsFile();
     static QString settingsFile();

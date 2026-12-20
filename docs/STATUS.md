@@ -61,6 +61,13 @@
     - 实测：NeoForge 1.20.1（47.1.106）经界面安装成功，实例页识别为“MC 1.20.1 · NeoForge”，Mod 页可选并安装 AppleSkin 2.5.1（`appleskin-forge-mc1.20.1-2.5.1.jar` 写入实例 `mods/`），启动日志 `Setting user: Tester` 且 NeoForge 加载到主菜单；NeoForge 1.21.1（21.1.268）安装成功生成 `neoforge-21.1.268` 版本 JSON。版本详情页 1.20.1 探测显示 Forge 47.4.32、NeoForge 1.20.1-47.1.106、Fabric 0.20.1、Quilt 0.20.0-beta.9 可用，OptiFine 显示暂不支持；选中 Forge 后确认下载触发安装器下载并显示进度卡。Mod 详情页 AppleSkin 信息卡、筛选与分组展开正常，1.20.1 筛选下 Fabric 版本标注不兼容且按钮禁用、Forge 版本可安装并成功下载。新增 `testNeoForgeCatalog` 单元测试；截图 `33-loader-neoforge.png`、`34-neoforge-mod-target.png`、`35-version-detail.png` ~ `38-mod-detail-versions.png`。
     - 未覆盖：NeoForge 1.21.1 实例启动（已准备 Java 21 与原版 1.21.1 资源，未在沙箱进入主菜单）；OptiFine 安装未实现；快照版本详情页探测可能显示“暂不支持”；Windows 实机详情页布局与点击、加载器探测在慢网络下的等待时长。
 
+23. 自动更新与启动器公告（2026-12-20，v0.2.1-beta）：
+    - 版本号比较抽为 `itsl3::AppVersion`（纯 C++，核心库 + 单元测试）；更新清单与公告解析抽为 `UpdateFeed`（仅 Qt Core，单元测试覆盖版本校验、HTTPS 限制、SHA-256 格式、排序 / 去重 / 版本范围 / 禁用项过滤）。
+    - 自动更新：`Backend` 启动时读取仓库 main 分支的 `update.json`（`raw.githubusercontent.com`，失败回退 jsDelivr），发现新版本后后台下载安装包并校验 SHA-256，右上角药丸显示“发现新版本 / 下载中 xx% / 重启安装 vX”，弹窗可立即下载、取消、跳过此版本或打开发布页；下载完成后解压覆盖程序目录并重启（Windows），程序目录不可写时改为打开发布页；设置页可关闭自动检查（每 6 小时）与自动下载。
+    - 启动器公告：读取 `announcements.json`，首页实例列表上方展示最新一条（可关闭、按 ID 记录已读与隐藏），重要公告启动时弹窗；公告与更新弹窗互斥排队，不叠加；设置页“更新与公告”卡片可查看全部公告、刷新、立即检查更新。
+    - 实测（Xvfb + 本地测试源 `ITSL3_FEED_BASE`）：启动后弹出公告、更新下载完成并显示“更新已准备好”；关闭公告后自动弹出更新弹窗，关闭更新后不再重复弹公告；首页公告条、设置页更新卡片显示正常。修复了公告条日期文字与徽章重叠（容器由不可见变可见时 RowLayout 不重排后加入子项，改为不用 `visible` 切换）。截图 `39-update-and-announcement-test.png` ~ `43-home-announcement-banner.png`。
+    - 未覆盖：Windows 实机自动更新（重启替换 exe、程序目录不可写时的降级）、真实 GitHub 源在弱网下的表现、更新包签名校验。
+
 ## 下一迭代优先级
 
 1. Windows 实机验收：本轮的 MinGW 交叉编译 exe、下载中心（Mod / 光影 / 整合包完整安装）、实例设置、数据目录回退与写入错误详情，以及 1.20.1 原版与 Forge / Fabric 启动、外置登录（含 DPAPI 令牌加密）、QML 布局、便携模式。
@@ -68,7 +75,7 @@
 3. Windows 实机验收 Java 运行时自动下载与解压（zip / `CREATE_NO_WINDOW`）、ARM64 架构。
 4. Windows 实机验收实例重命名 / 复制 / 删除（目录占用提示、长路径）、文件校验修复与大实例复制体验、下载详细页布局与交互。
 5. CurseForge 与国内 Mod / 整合包来源；光影安装后的 Iris / OptiFine 前置提示与一键安装（详情页 OptiFine 选项）。
-6. 自动更新与签名校验、首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移。
+6. 更新包签名校验、首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移；Windows 实机验收自动更新（重启替换 exe）与公告展示。
 7. 其他皮肤站或其他游戏版本的外置登录实测；authlib-injector 目前需用户自备 jar。
 
 ## 已知限制

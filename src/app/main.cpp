@@ -34,7 +34,7 @@ int main(int argc, char* argv[]) {
     }
     QCoreApplication::setOrganizationName("itsl3");
     QCoreApplication::setApplicationName("itsl3");
-    QCoreApplication::setApplicationVersion("0.2.0");
+    QCoreApplication::setApplicationVersion("0.2.1");
 
     Backend backend;
     backend.setSetting("download/source", backend.setting("download/source", 0));

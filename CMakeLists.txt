@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.2.0 LANGUAGES C CXX)
+project(itsl3 VERSION 0.2.1 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -16,6 +16,7 @@ endif()
 set_target_properties(itsl3_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(itsl3_core STATIC
+    src/core/AppVersion.cpp
     src/core/ZipArchive.cpp
     src/core/OfflineProfile.cpp
     src/core/DownloadSource.cpp
@@ -61,6 +62,7 @@ if(ITSL3_BUILD_APP)
         src/app/JavaCatalog.h src/app/JavaCatalog.cpp
         src/app/JavaManager.h src/app/JavaManager.cpp
         src/app/Backend.h src/app/Backend.cpp
+        src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
     target_include_directories(itsl3 PRIVATE src/app)
     target_link_libraries(itsl3 PRIVATE
@@ -111,7 +113,7 @@ if(ITSL3_BUILD_APP)
             qml/pages/SettingsPage.qml
     )
     if(ITSL3_BUILD_TESTS)
-        add_executable(itsl3_app_tests tests/AppTests.cpp src/app/VersionJson.cpp src/app/LaunchRules.cpp src/app/JavaCatalog.cpp src/app/InstanceFiles.cpp src/core/NeoForgeCatalog.cpp)
+        add_executable(itsl3_app_tests tests/AppTests.cpp src/app/VersionJson.cpp src/app/LaunchRules.cpp src/app/JavaCatalog.cpp src/app/InstanceFiles.cpp src/app/UpdateFeed.cpp src/core/AppVersion.cpp src/core/NeoForgeCatalog.cpp)
         target_include_directories(itsl3_app_tests PRIVATE include)
         target_include_directories(itsl3_app_tests PRIVATE src/app)
         target_link_libraries(itsl3_app_tests PRIVATE Qt6::Core Qt6::Network)

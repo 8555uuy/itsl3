@@ -14,6 +14,25 @@ Item {
 
     readonly property bool hasInstances: repository.installed.length > 0
     readonly property string currentId: selectedVersion.length > 0 ? selectedVersion : (hasInstances ? repository.installed[0].id : "")
+    readonly property var announcement: backend.announcements.length > 0 ? backend.announcements[0] : ({})
+
+    function announcementColor(level) {
+        if (level === "important" || level === "warning") return theme.warning
+        if (level === "success") return theme.success
+        return theme.accent
+    }
+
+    function announcementBadgeTone(level) {
+        if (level === "important" || level === "warning") return "amber"
+        if (level === "success") return "green"
+        return "accent"
+    }
+
+    function announcementLabel(level) {
+        if (level === "important") return "重要"
+        if (level === "warning") return "注意"
+        return "公告"
+    }
 
     function typeLabel(type) {
         if (type === "release") return "正式版"
@@ -394,6 +413,120 @@ Item {
                         iconName: "download"
                         text: "下载新版本"
                         onClicked: root.navigateRequested(2)
+                    }
+                }
+
+                Rectangle {
+                    id: announcementBanner
+                    visible: backend.announcements.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: bannerRow.implicitHeight + 22
+                    radius: 10
+                    color: root.theme.dark
+                           ? Qt.alpha(root.announcementColor(root.announcement.level), 0.14)
+                           : Qt.alpha(root.announcementColor(root.announcement.level), 0.075)
+                    border.width: 1
+                    border.color: Qt.alpha(root.announcementColor(root.announcement.level), 0.3)
+                    clip: true
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: backend.showAnnouncements()
+                    }
+
+                    RowLayout {
+                        id: bannerRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 11
+                        spacing: 11
+
+                        Rectangle {
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            Layout.preferredWidth: 32
+                            Layout.preferredHeight: 32
+                            Layout.alignment: Qt.AlignTop
+                            radius: 9
+                            color: Qt.alpha(root.announcementColor(root.announcement.level), 0.16)
+                            Icon {
+                                anchors.centerIn: parent
+                                name: (root.announcement.level === "important" || root.announcement.level === "warning")
+                                      ? "circleAlert" : "message"
+                                size: 16
+                                color: root.announcementColor(root.announcement.level)
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            spacing: 3
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+                                Badge {
+                                    palette: root.theme
+                                    text: root.announcementLabel(root.announcement.level)
+                                    tone: root.announcementBadgeTone(root.announcement.level)
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.announcement.title || ""
+                                    color: root.theme.text
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    // 不用 visible 切换：容器由不可见变可见时，RowLayout 不会重排后加入的子项
+                                    text: root.announcement.date || ""
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: (root.announcement.content || "").length > 0
+                                text: root.announcement.content || ""
+                                color: root.theme.secondaryText
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                lineHeight: 1.3
+                            }
+                            RowLayout {
+                                visible: (root.announcement.link || "").length > 0 || backend.announcements.length > 1
+                                spacing: 6
+                                Layout.topMargin: 1
+                                AppButton {
+                                    visible: (root.announcement.link || "").length > 0
+                                    palette: root.theme
+                                    compact: true
+                                    variant: "ghost"
+                                    iconName: "external"
+                                    text: root.announcement.linkText || "查看详情"
+                                    onClicked: backend.openUrl(root.announcement.link)
+                                }
+                                Text {
+                                    visible: backend.announcements.length > 1
+                                    text: "还有 " + (backend.announcements.length - 1) + " 条公告"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "ghost"
+                            iconName: "close"
+                            Layout.alignment: Qt.AlignTop
+                            onClicked: backend.hideAnnouncement(root.announcement.id || "")
+                        }
                     }
                 }
 
