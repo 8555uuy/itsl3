@@ -159,3 +159,10 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 导入已有游戏（同上测试）：扫描 fake-mc 目录发现 2 个版本；demo-ext 从库名识别为 fabric；导入后版本文件、inheritsFrom 父版本 1.20.1、共享 saves / mods 全部落位，实例页正常显示。UI 冒烟：应用启动无 QML 错误，导入的实例出现在首页与实例页。
 - 更新签名：`update.json` 增加 `signature`（Ed25519 base64 detached，覆盖更新包字节）；客户端 SHA-256 通过后验签，失败拒绝安装；签名字段缺失时向后兼容。发布私钥存于构建环境（不入仓库），公钥内置客户端，已验证私钥派生公钥与内置常量一致。
 - 未在沙箱验证：Windows 实机的文件占用触发、备份/导入的 FolderDialog 原生行为、迁移到另一台电脑的实机恢复。
+
+## 导入已有游戏修复：Windows 路径归一化（2026-12-20，v0.2.6-beta）
+
+- 用户实机反馈：选择 `D:\我的世界pcl2盗版`（目录下直接有 versions/）仍提示找不到版本。根因：QML 端对 FolderDialog 返回的 `file:///D:/...` URL 用 `slice(7)` 处理后残留 `/D:/...` 前导斜杠，且 `decodeURIComponent` 之外 Qt 对该形式路径解析失败，QDir 视为不存在。
+- 修复：C++ 端 `normalizeLocalPath`（QUrl 解码 + 剥离盘符前多余 `/`）与 `resolveGameRoot`（所选目录 → `.minecraft` → 一级子目录逐级查找 versions/）；扫描结果附带实际游戏根目录 `root`，导入时使用；父版本链改用所选版本所在 versions 目录解析。
+- 验证（bktest 全通过）：外层目录 + 嵌套 `.minecraft` 自动发现（含父版本 2 条）、root 指向正确、从外层目录导入成功且隔离存档落位、`file://` 与 percent-encoded 中文 URL 均接受；Xvfb 冒烟无新增 QML 错误。
+- 未在沙箱验证：Windows 实机选择真实 PCL2 目录的端到端表现（逻辑已覆盖 `/D:/` 归一化与中文解码）。

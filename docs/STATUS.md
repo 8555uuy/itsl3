@@ -98,6 +98,11 @@
     - 实测：ctest 全绿（新增 Ed25519 有效签名 / 篡改内容拒绝 / 篡改签名拒绝三组回归，测试向量由 RFC 8032 固定私钥生成）；独立 Qt 测试程序 15/15 通过——备份 zip 创建、误删存档 + 加新 Mod 后恢复（存档还原、内容一致、恢复替换 mods 目录、恢复前安全备份生成）、扫描外部目录发现 2 个版本、demo-ext 识别为 fabric、导入成功（版本文件 / 父版本 1.20.1 / 共共享存档 / 共享 Mod 全部落位）；期间发现并修复 backup.json 未 close 即压缩导致的元数据损坏。端到端"启动前完整性检查"在真实 1.21 安装上验证：删除 7 个全景图资源后启动，自动修复 7 个文件并继续启动。
     - 未覆盖：Windows 实机的文件占用（杀毒软件 / 游戏进程锁定）触发路径、备份大实例耗时、导入对话框在 Windows 的 FolderDialog 行为；迁移到另一台电脑的实机验证。
 
+28. 导入已有游戏修复：外层目录自动定位 + Windows 路径归一化（2026-12-20，v0.2.6-beta）：
+    - 用户反馈：选择 PCL2 整合包外层目录（如 `D:\我的世界pcl2盗版`，游戏实际在其下的 `.minecraft\versions\`）时提示"该目录下没有找到 versions/ 里的版本"。根因两个：`scanExternalGames` 只检查所选目录下直接的 `versions/`，不会往下一层找 `.minecraft`；且 Windows FolderDialog 返回的 `file:///D:/...` URL 在 QML 端被 `slice(7)` 简单处理成 `/D:/...`（多余前导斜杠）且中文路径未经 percent-decode，QDir 解析失败直接按"目录不存在"返回空。
+    - 修复：C++ 端新增 `normalizeLocalPath`（QUrl 解码 file:// URL、正斜杠统一、剥离 Windows 盘符前的多余 `/`）与 `resolveGameRoot`（依次尝试所选目录本身 → `.minecraft` → `minecraft` → 一级子目录及其 `.minecraft`，返回含 `versions/` 的真实游戏根目录）；`scanExternalGames` 每个结果附带 `root` 字段（实际定位到的游戏根目录），QML 选中版本时同步记录 `selectedRoot`，`importExternalGame` 改用该 root 定位共享 saves / mods / 配置；父版本链改用所选版本自身所在的 versions 目录解析（不再依赖用户选择的根）；空结果提示文案说明已自动查找的范围。
+    - 实测：bktest 新增用例全通过——外层目录 + `.minecraft` 嵌套结构自动发现（含父版本共 2 条）、root 正确指向 `.minecraft`、从外层目录导入成功且版本隔离存档落位、`file://` URL 与 percent-encoded 中文 URL 两种形式均接受；Xvfb 冒烟无新增 QML 错误。
+
 
 ## 下一迭代优先级
 

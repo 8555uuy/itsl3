@@ -1797,14 +1797,17 @@ Item {
         property string gameRoot: ""
         property var games: []
         property string selectedDir: ""
+        property string selectedRoot: ""
         function refresh() {
             importDialog.gameRoot = ""
             importDialog.games = []
             importDialog.selectedDir = ""
+            importDialog.selectedRoot = ""
         }
         function scan() {
             importDialog.games = backend.scanExternalGames(importDialog.gameRoot)
             importDialog.selectedDir = importDialog.games.length > 0 ? importDialog.games[0].dir : ""
+            importDialog.selectedRoot = importDialog.games.length > 0 ? importDialog.games[0].root : importDialog.gameRoot
         }
         modal: true
         anchors.centerIn: parent
@@ -1882,7 +1885,10 @@ Item {
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: importDialog.selectedDir = modelData.dir
+                            onClicked: {
+                                importDialog.selectedDir = modelData.dir
+                                importDialog.selectedRoot = modelData.root
+                            }
                         }
                         RowLayout {
                             id: importRow
@@ -1918,7 +1924,7 @@ Item {
 
             Text {
                 visible: importDialog.gameRoot !== "" && importDialog.games.length === 0
-                text: "该目录下没有找到 versions/ 里的版本。请确认选择的是 .minecraft 游戏根目录（包含 versions 子目录）。"
+                text: "没有在该目录及其一级子目录（含 .minecraft）中找到 versions/ 游戏目录。请检查所选文件夹：PCL2 / HMCL 整合包的游戏目录通常叫 .minecraft，里面应包含 versions 子目录。"
                 color: root.theme.mutedText
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
@@ -1942,7 +1948,7 @@ Item {
                     text: "导入所选版本"
                     enabled: importDialog.selectedDir !== ""
                     onClicked: {
-                        if (backend.importExternalGame(importDialog.selectedDir, importDialog.gameRoot)) importDialog.close()
+                        if (backend.importExternalGame(importDialog.selectedDir, importDialog.selectedRoot)) importDialog.close()
                     }
                 }
             }
@@ -1951,11 +1957,10 @@ Item {
 
     FolderDialog {
         id: importFolderDialog
-        title: "选择 .minecraft 游戏目录"
+        title: "选择 .minecraft 游戏目录（其所在文件夹也可以，itsl3 会自动查找其中的游戏目录）"
         onAccepted: {
-            let path = selectedFolder.toString()
-            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
-            importDialog.gameRoot = path
+            // 直接把原始选择交给 C++，由后端完成 URL 解码与 Windows 路径归一化
+            importDialog.gameRoot = selectedFolder.toString()
             importDialog.scan()
         }
     }

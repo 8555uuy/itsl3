@@ -1399,13 +1399,52 @@ bool Backend::deleteInstanceBackup(const QString& id, const QString& fileName) {
 // 导入已有游戏实例（官方启动器 / PCL / HMCL 等的 .minecraft 目录）
 // ---------------------------------------------------------------------------
 
+namespace {
+// 归一化用户选择的目录：FolderDialog 可能返回 file:///D:/... 形式的 URL，
+// Qt 在 Windows 上还可能解析成 "/D:/..." 这种多余前导斜杠的路径
+QString normalizeLocalPath(const QString& raw) {
+    QString path = raw;
+    if (path.startsWith("file://", Qt::CaseInsensitive)) path = QUrl(path).toLocalFile();
+    path.replace('\\', '/');
+    static const QRegularExpression winDrive(QStringLiteral("^/[A-Za-z]:/"));
+    const auto m = winDrive.match(path);
+    if (m.hasMatch()) path.remove(0, 1); // "/D:/x" -> "D:/x"
+    while (path.endsWith('/') && path.size() > 3) path.chop(1);
+    return path;
+}
+
+// 在所选目录下定位真正的游戏根目录（含 versions/ 的那一层）：
+// 依次尝试所选目录本身、.minecraft 子目录、以及一级子目录（PCL2 整合包常见布局）
+QString resolveGameRoot(const QString& selected, QStringList* tried = nullptr) {
+    const QString sel = normalizeLocalPath(selected);
+    if (sel.isEmpty()) return QString();
+    const QStringList candidates = {
+        sel,
+        sel + "/.minecraft",
+        sel + "/minecraft",
+    };
+    for (const QString& c : candidates) {
+        if (tried) tried->append(c);
+        if (QFileInfo::exists(c + "/versions")) return c;
+    }
+    const QDir selDir(sel);
+    if (!selDir.exists()) return QString();
+    for (const QFileInfo& entry : selDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QStringList nested = { entry.absoluteFilePath(), entry.absoluteFilePath() + "/.minecraft" };
+        for (const QString& c : nested) {
+            if (tried) tried->append(c);
+            if (QFileInfo::exists(c + "/versions")) return c;
+        }
+    }
+    return QString();
+}
+} // namespace
+
 QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
     QVariantList out;
-    const QDir rootDir(gameRoot);
-    if (!rootDir.exists()) return out;
-    const QString versionsRoot = gameRoot + "/versions";
-    const QDir versionsDir(versionsRoot);
-    if (!versionsDir.exists()) return out;
+    const QString root = resolveGameRoot(gameRoot);
+    if (root.isEmpty()) return out;
+    const QDir versionsDir(root + "/versions");
     for (const QFileInfo& entry : versionsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const QString dirName = entry.fileName();
         const QString jsonPath = entry.absoluteFilePath() + "/" + dirName + ".json";
@@ -1416,6 +1455,7 @@ QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
         if (json.isEmpty()) continue;
         QVariantMap m;
         m["dir"] = entry.absoluteFilePath();
+        m["root"] = root;
         m["id"] = json.value("id").toString(dirName);
         m["gameVersion"] = json.value("inheritsFrom").toString(json.value("id").toString(dirName));
         // 加载器识别：与实例页展示一致的启发式
@@ -1434,10 +1474,10 @@ QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
         m["loader"] = loader;
         // 内容探测：优先版本隔离目录（PCL/HMCL 默认），否则共享目录
         const bool isolatedSaves = QFileInfo(entry.absoluteFilePath() + "/saves").isDir();
-        const bool sharedSaves = QFileInfo(gameRoot + "/saves").isDir();
+        const bool sharedSaves = QFileInfo(root + "/saves").isDir();
         m["saves"] = isolatedSaves ? QStringLiteral("本版本目录") : (sharedSaves ? QStringLiteral("游戏根目录 saves/") : QString());
         const bool isolatedMods = QFileInfo(entry.absoluteFilePath() + "/mods").isDir();
-        const bool sharedMods = QFileInfo(gameRoot + "/mods").isDir();
+        const bool sharedMods = QFileInfo(root + "/mods").isDir();
         m["mods"] = isolatedMods ? QStringLiteral("本版本目录") : (sharedMods ? QStringLiteral("游戏根目录 mods/") : QString());
         m["hasJar"] = QFileInfo::exists(entry.absoluteFilePath() + "/" + dirName + ".jar");
         out << m;
@@ -1446,12 +1486,14 @@ QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
 }
 
 bool Backend::importExternalGame(const QString& versionDir, const QString& gameRoot) {
-    if (!QFileInfo::exists(versionDir)) {
-        emit notice("版本目录不存在：" + versionDir, true);
+    const QString versionPath = normalizeLocalPath(versionDir);
+    const QString contentRoot = resolveGameRoot(gameRoot); // 共享 saves/mods/config 所在的游戏根目录
+    if (!QFileInfo::exists(versionPath)) {
+        emit notice("版本目录不存在：" + versionPath, true);
         return false;
     }
-    const QString dirName = QDir(versionDir).dirName();
-    const QString jsonPath = versionDir + "/" + dirName + ".json";
+    const QString dirName = QDir(versionPath).dirName();
+    const QString jsonPath = versionPath + "/" + dirName + ".json";
     if (!QFileInfo::exists(jsonPath)) {
         emit notice("目录里没有版本 JSON：" + dirName, true);
         return false;
@@ -1471,14 +1513,15 @@ bool Backend::importExternalGame(const QString& versionDir, const QString& gameR
         emit notice("itsl3 中已存在同名版本：" + id + "，请先重命名旧实例", true);
         return false;
     }
-    // 拷贝版本链（inheritsFrom 的父版本一并导入）
+    // 拷贝版本链（inheritsFrom 的父版本一并导入，父版本与所选版本同在 versions/ 目录）
     QDir().mkpath(AppPaths::versionsDir() + "/" + id);
-    copyDirectory(versionDir, AppPaths::versionsDir() + "/" + id);
+    copyDirectory(versionPath, AppPaths::versionsDir() + "/" + id);
+    const QString versionsDirOfVersion = QFileInfo(versionPath).absolutePath();
     QString parent = json.value("inheritsFrom").toString();
     int chainGuard = 0;
     while (!parent.isEmpty() && chainGuard++ < 10) {
         const QString localParent = AppPaths::versionsDir() + "/" + parent;
-        const QString externalParent = gameRoot + "/versions/" + parent;
+        const QString externalParent = versionsDirOfVersion + "/" + parent;
         if (QFileInfo::exists(localParent + "/" + parent + ".json")) break; // 本地已有该父版本
         if (!QFileInfo::exists(externalParent)) break;
         QDir().mkpath(localParent);
@@ -1492,15 +1535,15 @@ bool Backend::importExternalGame(const QString& versionDir, const QString& gameR
     QDir().mkpath(AppPaths::instanceDir(id));
     const QString instanceRoot = AppPaths::instanceDir(id);
     for (const QString& dirName2 : {"saves", "config", "mods", "resourcepacks", "shaderpacks"}) {
-        const QString isolated = versionDir + "/" + dirName2;
-        const QString shared = gameRoot + "/" + dirName2;
+        const QString isolated = versionPath + "/" + dirName2;
+        const QString shared = contentRoot + "/" + dirName2;
         if (QFileInfo::exists(isolated)) copyDirectory(isolated, instanceRoot + "/" + dirName2);
         else if (QFileInfo::exists(shared)) copyDirectory(shared, instanceRoot + "/" + dirName2);
     }
     for (const QString& fileName : {"options.txt", "servers.dat", "servers.dat_old"}) {
-        const QString src = QFileInfo::exists(versionDir + "/" + fileName)
-            ? versionDir + "/" + fileName
-            : (QFileInfo::exists(gameRoot + "/" + fileName) ? gameRoot + "/" + fileName : QString());
+        const QString src = QFileInfo::exists(versionPath + "/" + fileName)
+            ? versionPath + "/" + fileName
+            : (!contentRoot.isEmpty() && QFileInfo::exists(contentRoot + "/" + fileName) ? contentRoot + "/" + fileName : QString());
         if (!src.isEmpty() && !QFileInfo::exists(instanceRoot + "/" + fileName)) QFile::copy(src, instanceRoot + "/" + fileName);
     }
     m_repository.refreshInstalled();
