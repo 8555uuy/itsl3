@@ -1,0 +1,11 @@
+{
+  "version": "0.2.1",
+  "tag": "v0.2.1",
+  "publishedAt": "2026-12-20",
+  "notes": "新增自动更新与启动器公告。\n- 启动时自动检查新版本，后台下载并校验 SHA-256，右上角提示可一键重启安装\n- 首页展示最新公告，重要公告启动时弹窗提醒（可关闭、按条记录已读）\n- 设置页新增“更新与公告”卡片：自动检查 / 自动下载开关、查看全部公告、立即检查更新\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip",
+  "sha256": "1b481e871fd3ae267c28cbf7ad18c7932c04716be651e9a784ae48e6fc26d60b",
+  "size": 43470020,
+  "mandatory": false
+}
