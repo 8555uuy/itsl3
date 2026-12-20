@@ -353,6 +353,12 @@ Item {
                                     tone: "teal"
                                 }
                                 Badge {
+                                    visible: root.selectedVersion === modelData.id
+                                    palette: root.theme
+                                    text: "启动目标"
+                                    tone: "accent"
+                                }
+                                Badge {
                                     palette: root.theme
                                     text: root.typeLabel(modelData.type)
                                     tone: root.typeTone(modelData.type)
@@ -377,6 +383,14 @@ Item {
                             palette: root.theme
                             compact: true
                             variant: "ghost"
+                            iconName: "package"
+                            text: "Mod"
+                            onClicked: root.openModsDialog(modelData.id)
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "ghost"
                             iconName: "settings"
                             text: "设置"
                             onClicked: root.openInstanceSettings(modelData.id)
@@ -389,18 +403,12 @@ Item {
                             onClicked: moreMenu.open()
                         }
                         AppButton {
-                            visible: root.selectedVersion === modelData.id
-                            palette: root.theme
-                            compact: true
-                            iconName: "check"
-                            text: "已选择"
-                            onClicked: root.versionSelected(modelData.id)
-                        }
-                        AppButton {
                             visible: root.selectedVersion !== modelData.id
                             palette: root.theme
                             compact: true
-                            text: "选择"
+                            variant: "ghost"
+                            iconName: "check"
+                            text: "设为启动目标"
                             onClicked: root.versionSelected(modelData.id)
                         }
                         AppButton {

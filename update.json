@@ -1,12 +1,12 @@
 {
-  "version": "0.2.7",
-  "tag": "v0.2.7",
+  "version": "0.2.8",
+  "tag": "v0.2.8",
   "publishedAt": "2026-12-20",
-  "notes": "「导入已有游戏」新增引用模式。\n- 默认\"直接使用原目录\"：不复制任何文件，游戏照常在你现在的文件夹里运行，存档 / Mod 都不挪动，PCL2 等其他启动器可继续共用同一目录\n- 仍可选择\"复制到 itsl3\"获得独立副本；删除引用实例只解除登记，原文件夹不会被改动\n- 外部引用实例跳过启动前文件检查，不会自动改动其他启动器管理的文件",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.7",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.7/itsl3-0.2.7-win64.zip",
-  "sha256": "f531ff0dfffbaaebbb928cde4abd7e4cd8efb922d6229238ea9181c0d72cfd14",
-  "signature": "41j92HVr93lsmfIdsHBS/2EZcnofsnFFvpp/QlmhUp8oj9WTuER8AUJs8YEVdx2k5tgH7gGz8L/5FbYpdJaDAA==",
-  "size": 43964302,
+  "notes": "体验优化。\n- 下载设置简化：并发文件数、单文件分片数改为\"自动 / 稳定 / 高速\"三档，数值选项收进高级设置，一般不需要手动调\n- 新增任务中心：安装下载、文件修复、备份、Java 下载、启动器更新集中显示进度，失败任务保留原因并支持一键重试、打开日志\n- 实例操作更直观：常用\"Mod\"按钮前置，\"选择\"改为\"设为启动目标\"并在卡片上标注当前启动目标\n- 错误提示可操作：安装 / 修复 / 备份失败的通知直接带\"重试\"和\"打开日志文件夹\"按钮，显示更长时间\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.8",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.8/itsl3-0.2.8-win64.zip",
+  "sha256": "f7e36af250149d4b7985e78c834fad1e96e548404b5ec4ec73218967696a44b4",
+  "signature": "bfOoRBkKzex+Cd3aMxoBAxCzMwTB2acd5p2btoPajy5uIBJ7vS5Jd3oyAeC2MjCs+jOrN/Y+jC5Ai9nOmOWhDQ==",
+  "size": 43995778,
   "mandatory": false
 }

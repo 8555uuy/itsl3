@@ -435,6 +435,10 @@ void VersionRepository::installVersion(const QString& id, const QString& url, co
         emit installFinished(false, "已有下载或安装任务正在运行");
         return;
     }
+    m_lastInstallKind = "version";
+    m_lastInstallId = id;
+    m_lastInstallUrl = url;
+    m_lastInstallType = type;
     resetTaskState();
     ++m_generation;
     m_installId = id;
@@ -452,6 +456,19 @@ void VersionRepository::installVersion(const QString& id, const QString& url, co
         if (!m_busy || m_cancelling || m_paused) return;
         fetchVersionJson(url);
     });
+}
+
+bool VersionRepository::retryLastInstall() {
+    if (m_busy || m_lastInstallKind.isEmpty()) return false;
+    if (m_lastInstallKind == "version") {
+        installVersion(m_lastInstallId, m_lastInstallUrl, m_lastInstallType);
+        return true;
+    }
+    if (m_lastInstallKind == "loader") {
+        installLoader(m_lastInstallId, m_lastLoaderKind, m_lastLoaderVersion);
+        return true;
+    }
+    return false;
 }
 
 void VersionRepository::fetchVersionJson(const QString& url) {
@@ -690,6 +707,10 @@ void VersionRepository::installLoader(const QString& gameVersion, const QString&
         emit installFinished(false, "请先安装原版 " + game + "，再安装 " + kind + " 加载器");
         return;
     }
+    m_lastInstallKind = "loader";
+    m_lastInstallId = game;
+    m_lastLoaderKind = kind;
+    m_lastLoaderVersion = loaderVersion.trimmed();
     resetTaskState();
     ++m_generation;
     m_loaderKind = kind;

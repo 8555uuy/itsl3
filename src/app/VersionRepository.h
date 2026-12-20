@@ -57,6 +57,8 @@ public:
     Q_INVOKABLE void refreshInstalled();
     Q_INVOKABLE void installVersion(const QString& id, const QString& url, const QString& type);
     Q_INVOKABLE void installLoader(const QString& gameVersion, const QString& loader, const QString& loaderVersion = QString());
+    // 重试最近一次失败的安装（版本或加载器），无可重试项返回 false
+    Q_INVOKABLE bool retryLastInstall();
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void cancel();
@@ -181,6 +183,13 @@ private:
     QString m_installId;
     QString m_installType;
     bool m_replaceExisting = false;
+    // 最近一次安装请求（用于失败后一键重试）
+    QString m_lastInstallKind; // "version" / "loader"
+    QString m_lastInstallId;
+    QString m_lastInstallUrl;
+    QString m_lastInstallType;
+    QString m_lastLoaderKind;
+    QString m_lastLoaderVersion;
     QString m_loaderKind;
     QString m_loaderGame;
     QString m_loaderVersion;

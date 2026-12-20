@@ -64,7 +64,7 @@ ApplicationWindow {
         announcementDialog.open()
     }
 
-    readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置"]
+    readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置", "任务中心"]
     readonly property var pageSubtitles: [
         "选择账号与实例，一键启动游戏",
         "收藏、重命名、复制、删除实例，一键校验并修复缺失文件",
@@ -72,7 +72,8 @@ ApplicationWindow {
         "管理离线账号与皮肤站外置登录",
         "离线分析崩溃日志与启动错误",
         "整理信息并生成 GitHub Issue 草稿",
-        "下载、启动与外观偏好"
+        "下载、启动与外观偏好",
+        "所有下载、修复、备份任务的进度与失败原因"
     ]
 
     QtObject {
@@ -145,9 +146,16 @@ ApplicationWindow {
     }
 
     function showNotice(message, error) {
+        showActionNotice(message, error, [])
+    }
+
+    function showActionNotice(message, error, actions) {
         toastText.text = message
         toast.error = error
+        toast.actions = actions || []
+        toastText.elide = toast.actions.length > 0 ? Text.ElideRight : Text.ElideMiddle
         toast.opacity = 1
+        toastTimer.interval = (error && toast.actions.length > 0) ? 10000 : (error ? 8000 : 4200)
         toastTimer.restart()
     }
 
@@ -162,6 +170,7 @@ ApplicationWindow {
         target: backend
         function onSettingsChanged() { window.reloadTheme() }
         function onNotice(message, error) { window.showNotice(message, error) }
+        function onActionNotice(message, error, actions) { window.showActionNotice(message, error, actions) }
         function onUpdateDialogRequested() { window.requestUpdateDialog() }
         function onAnnouncementDialogRequested() { announcementDialog.open() }
         function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
@@ -279,6 +288,20 @@ ApplicationWindow {
                         selected: window.pageIndex === 3 + index
                         onClicked: window.pageIndex = 3 + index
                     }
+                }
+
+                NavButton {
+                    Layout.fillWidth: true
+                    palette: theme
+                    text: {
+                        let running = 0
+                        for (let i = 0; i < backend.tasksCenter.length; ++i)
+                            if (!backend.tasksCenter[i].failed) ++running
+                        return running > 0 ? "任务中心（" + running + "）" : "任务中心"
+                    }
+                    iconName: "download"
+                    selected: window.pageIndex === 7
+                    onClicked: window.pageIndex = 7
                 }
 
                 Item { Layout.fillHeight: true }
@@ -441,6 +464,12 @@ ApplicationWindow {
                 DiagnosePage { theme: theme }
                 FeedbackPage { theme: theme }
                 SettingsPage { theme: theme }
+                TasksPage {
+                    theme: theme
+                    onNavigateRequested: function(page) {
+                        window.pageIndex = page === "downloads" ? 2 : page === "instances" ? 1 : page === "settings" ? 6 : 0
+                    }
+                }
             }
 
             // 状态栏（弱化）
@@ -483,13 +512,14 @@ ApplicationWindow {
     Rectangle {
         id: toast
         property bool error: false
+        property var actions: []
         opacity: 0
         visible: opacity > 0
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 44
         width: Math.min(parent.width - 96, 520)
-        height: 44
+        height: toast.actions.length > 0 ? toastContent.implicitHeight + 22 : 44
         radius: 10
         color: theme.surface
         border.width: 1
@@ -500,31 +530,61 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: theme.reduceMotion ? 0 : 150 } }
         Behavior on scale { NumberAnimation { duration: theme.reduceMotion ? 0 : 150; easing.type: Easing.OutCubic } }
 
-        RowLayout {
-            Layout.maximumWidth: 100000
-            anchors.fill: parent
+        ColumnLayout {
+            id: toastContent
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
             anchors.leftMargin: 14
             anchors.rightMargin: 16
-            spacing: 10
-            Rectangle {
-                Layout.preferredWidth: 22
-                Layout.preferredHeight: 22
-                radius: 11
-                color: toast.error ? Qt.alpha(theme.danger, 0.12) : theme.accentSoft
-                Icon {
-                    anchors.centerIn: parent
-                    name: toast.error ? "info" : "check"
-                    size: 13
-                    color: toast.error ? theme.danger : theme.accentText
+            spacing: 8
+
+            RowLayout {
+                Layout.maximumWidth: 100000
+                Layout.fillWidth: true
+                spacing: 10
+                Rectangle {
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    radius: 11
+                    color: toast.error ? Qt.alpha(theme.danger, 0.12) : theme.accentSoft
+                    Icon {
+                        anchors.centerIn: parent
+                        name: toast.error ? "info" : "check"
+                        size: 13
+                        color: toast.error ? theme.danger : theme.accentText
+                    }
+                }
+                Text {
+                    id: toastText
+                    Layout.fillWidth: true
+                    elide: toast.actions.length > 0 ? Text.ElideRight : Text.ElideMiddle
+                    wrapMode: toast.actions.length > 0 ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: 2
+                    color: theme.text
+                    font.pixelSize: 14
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
-            Text {
-                id: toastText
+
+            RowLayout {
+                visible: toast.actions.length > 0
                 Layout.fillWidth: true
-                elide: Text.ElideRight
-                color: theme.text
-                font.pixelSize: 14
-                verticalAlignment: Text.AlignVCenter
+                Layout.leftMargin: 32
+                spacing: 8
+                Repeater {
+                    model: toast.actions
+                    delegate: AppButton {
+                        palette: theme
+                        compact: true
+                        variant: index === 0 ? "primary" : "ghost"
+                        text: modelData.label
+                        onClicked: {
+                            backend.runNoticeAction(modelData.id)
+                            toast.opacity = 0
+                        }
+                    }
+                }
             }
         }
         MouseArea { anchors.fill: parent; onClicked: toast.opacity = 0 }

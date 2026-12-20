@@ -131,3 +131,9 @@
     - 运行目录统一：新增 `instanceRunDir`（外部实例返回原目录）并接入启动器（`game_directory` 变量与进程工作目录）、Mod 管理、存档 / 世界管理、截图、options.txt 读写、导出整合包、备份与恢复——外部实例的这些功能直接作用于用户原文件夹；`Q_INVOKABLE instanceDir` 同步返回运行目录（截图缩略图等 UI 正确）。`isExternalInstance` / `externalRunDir` 供 QML 使用；实例列表新增 `external` 字段，卡片显示"原目录引用"徽标（Badge 新增 teal tone）。
     - 安全边界：外部引用实例跳过启动前文件完整性检查（不自动改动其他启动器管理的目录）；删除外部实例仅删除 versions/<id> 登记与 ini（InstanceFiles::removeInstance 只动 dataRoot），原文件夹不受影响，删除对话框针对性文案说明。
     - 实测：bktest 全通过——link 导入成功、runDir 指向原目录、数据目录无内容拷入、Mod 列表来自原目录、删除后原目录完好；UI 冒烟无新增 QML 错误。GameLauncher 工作目录切换逻辑经代码走查（启动端到端未在沙箱实测）。
+30. 体验优化：下载设置预设、统一任务中心、实例操作重排与可操作错误提示（2026-12-20，v0.2.8-beta）：
+    - 下载设置预设化：设置页"下载并发文件数 / 单文件分片数"两个数值框改为"自动（6/4）/ 稳定（2/1，单线程最稳）/ 高速（12/6）"三档预设按钮，数值选项折叠进"高级设置…"（改数值自动视为自定义并提示可恢复自动），预设按 download/parallelFiles+shardCount 组合反推。
+    - 统一任务中心：Backend 新增 `tasksCenter` Q_PROPERTY（300ms 节流合并刷新信号）——聚合版本/内容安装（repository busy/status/progress/speed、暂停态）、整合包多阶段安装（contentStatus）、文件校验修复（repair running/status/report target）、备份与恢复（backupRunning）、Java 运行时下载（progress/status）、启动器更新下载（progress）；失败任务以 `m_lastFailedKind/Message` 保留（成功完成对应任务时清除）。左侧导航新增"任务中心"入口（运行中任务数显示在标题），新增 TasksPage.qml：任务卡（状态徽标 / 进度条 / 详情 / 失败原因）+ 失败任务"重试"与"打开日志"按钮 + 运行任务"去处理"跳转对应页面（下载 / 实例 / 设置）。
+    - 可操作错误提示：Backend 新增 `actionNotice(message, error, actions)` 信号与 `runNoticeAction`（openLogs=打开日志目录 / retry=按 m_lastFailedKind 分派到 retryLastInstall / repair.start / createInstanceBackup）；接入安装失败（VersionRepository 记录 m_lastInstallKind/参数新增 retryLastInstall）、启动失败、手动修复失败（与启动前自动检查通过 m_fileCheckPending 区分）、备份与恢复失败；Main.qml toast 重构为可带按钮的两行布局，错误通知显示 8–10 秒（普通 4.2 秒）。
+    - 实例操作重排：卡片新增"Mod"快捷按钮（管理 Mod 前置），"选择"改为"设为启动目标"（已选中时不显示按钮），徽标行新增"启动目标"Badge（accent tone）标明当前启动实例；"更多"菜单保留低频与危险操作（重命名 / 复制 / 导出 / 备份 / 修复 / 删除）。
+    - 实测：ctest 回归全绿；bktest 30 项全通过；offscreen 冒烟无新增 QML 错误（仅既有 palette 警告）；任务中心空态 / 聚合逻辑经代码走查，真实下载任务显示待实机验收。

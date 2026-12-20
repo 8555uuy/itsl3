@@ -286,16 +286,31 @@ Backend::Backend(QObject* parent) : QObject(parent) {
                           ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
     connect(&m_repository, &VersionRepository::statusChanged, this, [this]() { setStatus(m_repository.status()); });
     connect(&m_repository, &VersionRepository::installFinished, this, [this](bool success, const QString& message) {
-        emit notice(message, !success);
+        if (success) {
+            if (m_lastFailedKind == "install") { m_lastFailedKind.clear(); m_lastFailedMessage.clear(); }
+            emit notice(message, false);
+        } else {
+            emitErrorWithActions(message, "install");
+        }
+        markTasksCenterDirty();
         onRepositoryInstallFinished(success, message);
     });
+    connect(&m_repository, &VersionRepository::busyChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_repository, &VersionRepository::progressChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_repository, &VersionRepository::statusChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_java, &JavaManager::downloadingChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_java, &JavaManager::progressChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_java, &JavaManager::statusChanged, this, &Backend::markTasksCenterDirty);
+    connect(this, &Backend::updateChanged, this, &Backend::markTasksCenterDirty);
+    connect(this, &Backend::backupChanged, this, &Backend::markTasksCenterDirty);
+    connect(this, &Backend::repairChanged, this, &Backend::markTasksCenterDirty);
     connect(&m_launcher, &GameLauncher::gameStarted, this, [this](const QString& id, const QString& log) {
         setStatus(id + " 已启动");
         emit notice("游戏进程已启动。日志：" + log, false);
     });
     connect(&m_launcher, &GameLauncher::startFailed, this, [this](const QString& message) {
         setStatus(message);
-        emit notice(message, true);
+        emitErrorWithActions(message, "launch");
     });
     m_repository.setDownloadOptions(setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
                                     setting("download/shardCount", itsl3::DownloadScheduler::kDefaultShardCount).toInt());
@@ -335,13 +350,23 @@ Backend::Backend(QObject* parent) : QObject(parent) {
         launch(id);
     });
     connect(&m_repair, &GameRepair::runningChanged, this, &Backend::repairChanged);
+    connect(&m_repair, &GameRepair::runningChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_repair, &GameRepair::statusChanged, this, &Backend::markTasksCenterDirty);
     connect(&m_repair, &GameRepair::progressChanged, this, &Backend::repairChanged);
     connect(&m_repair, &GameRepair::statusChanged, this, &Backend::repairChanged);
     connect(&m_repair, &GameRepair::reportChanged, this, &Backend::repairChanged);
     connect(&m_repair, &GameRepair::finished, this, [this](bool ok, const QString& message) {
         setStatus(message);
         const int failed = m_repair.report().value("failed").toInt();
-        emit notice(message, !ok || failed > 0);
+        // 启动前自动检查的完成提示由 onPreLaunchCheckFinished 处理（m_fileCheckPending 尚未清除）
+        markTasksCenterDirty();
+        if (ok && failed == 0 && m_lastFailedKind == "repair") { m_lastFailedKind.clear(); m_lastFailedMessage.clear(); markTasksCenterDirty(); }
+        if (m_fileCheckPending) {
+            emit notice(message, !ok || failed > 0);
+            return;
+        }
+        // 手动修复失败：给可操作通知（重试 / 打开日志）
+        emitErrorWithActions(message, "repair", m_repair.report().value("target").toString());
     });
     QTimer::singleShot(0, this, [this]() { m_java.scan(); });
 
@@ -1274,8 +1299,9 @@ bool Backend::createInstanceBackup(const QString& id, const QString& label) {
 
     m_backupRunning = true;
     emit backupChanged();
+    markTasksCenterDirty();
     setStatus("正在备份实例：" + id);
-    QThreadPool::globalInstance()->start([this, instanceRoot, zipPath, info, id]() {
+    QThreadPool::globalInstance()->start([this, instanceRoot, zipPath, info, id, label]() {
         QString error;
         std::string zipError;
         do {
@@ -1303,7 +1329,14 @@ bool Backend::createInstanceBackup(const QString& id, const QString& label) {
         } while (false);
         m_backupRunning = false;
         emit backupChanged();
-        emit notice(error.isEmpty() ? "备份完成：" + zipPath : "备份失败：" + error, !error.isEmpty());
+        if (error.isEmpty()) {
+            if (m_lastFailedKind == "backup") { m_lastFailedKind.clear(); m_lastFailedMessage.clear(); }
+            emit notice("备份完成：" + zipPath, false);
+        } else {
+            emitErrorWithActions("备份失败：" + error + "（磁盘空间不足或文件被占用时修复后再试）", "backup", id, label);
+        }
+        markTasksCenterDirty();
+        emit backupChanged();
         setStatus(error.isEmpty() ? "itsl3 已就绪" : "备份实例失败");
     });
     return true;
@@ -1376,7 +1409,11 @@ bool Backend::restoreInstanceBackup(const QString& id, const QString& zipPath) {
         } while (false);
         m_backupRunning = false;
         emit backupChanged();
-        emit notice(error.isEmpty() ? "备份已恢复到实例：" + id : "恢复备份失败：" + error, !error.isEmpty());
+        if (error.isEmpty()) {
+            emit notice("备份已恢复到实例：" + id, false);
+        } else {
+            emitErrorWithActions("恢复备份失败：" + error, "backup", id);
+        }
         setStatus(error.isEmpty() ? "itsl3 已就绪" : "恢复备份失败");
     });
     return true;
@@ -1815,6 +1852,124 @@ void Backend::copyText(const QString& text) {
 
 void Backend::notify(const QString& message, bool error) {
     emit notice(message, error);
+}
+
+void Backend::emitErrorWithActions(const QString& message, const QString& kind, const QString& id, const QString& label) {
+    m_lastFailedKind = kind;
+    m_lastFailedId = id;
+    m_lastFailedLabel = label;
+    m_lastFailedMessage = message;
+    markTasksCenterDirty();
+    QVariantList actions;
+    if (kind == "install" || kind == "repair" || kind == "backup") actions << QVariantMap{{"id", "retry"}, {"label", "重试"}};
+    actions << QVariantMap{{"id", "openLogs"}, {"label", "打开日志文件夹"}};
+    emit actionNotice(message, true, actions);
+}
+
+void Backend::runNoticeAction(const QString& actionId) {
+    if (actionId == "openLogs") {
+        const QString dir = AppPaths::logsDir();
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        return;
+    }
+    if (actionId != "retry") return;
+    const QString kind = m_lastFailedKind;
+    if (kind == "install") {
+        if (!m_repository.retryLastInstall()) emit notice("没有可重试的安装任务", true);
+        return;
+    }
+    if (kind == "repair") {
+        if (m_lastFailedId.isEmpty() || m_repair.running()) return;
+        m_repair.start(m_lastFailedId, m_repository.sourceMode());
+        emit repairChanged();
+        emit notice("正在重新检查并修复 " + m_lastFailedId, false);
+        return;
+    }
+    if (kind == "backup") {
+        if (backupRunning()) { emit notice("有备份任务正在进行", true); return; }
+        createInstanceBackup(m_lastFailedId, m_lastFailedLabel);
+        return;
+    }
+}
+
+void Backend::markTasksCenterDirty() {
+    if (!m_tasksTimer) {
+        m_tasksTimer = new QTimer(this);
+        m_tasksTimer->setInterval(300);
+        m_tasksTimer->setSingleShot(true);
+        connect(m_tasksTimer, &QTimer::timeout, this, &Backend::tasksCenterChanged);
+    }
+    m_tasksTimer->start();
+}
+
+QVariantList Backend::tasksCenter() {
+    QVariantList out;
+    const auto failedEntry = [&](const QString& title, const QString& gotoPage) {
+        out << QVariantMap{
+            {"id", "failed-" + m_lastFailedKind}, {"kind", m_lastFailedKind},
+            {"title", title}, {"status", "failed"}, {"failed", true},
+            {"progress", -1}, {"detail", m_lastFailedMessage}, {"gotoPage", gotoPage}
+        };
+    };
+    // 版本 / 内容安装与下载
+    if (m_repository.busy()) {
+        out << QVariantMap{
+            {"id", "install"}, {"kind", "install"},
+            {"title", m_repository.status()},
+            {"status", m_repository.paused() ? "paused" : "running"},
+            {"progress", m_repository.progress()}, {"detail", m_repository.speed()},
+            {"failed", false}, {"gotoPage", "downloads"}
+        };
+    } else if (m_lastFailedKind == "install" && !m_lastFailedMessage.isEmpty()) {
+        failedEntry("上次安装未完成", "downloads");
+    }
+    // 整合包安装（多阶段）
+    if (m_pack.active) {
+        out << QVariantMap{
+            {"id", "pack"}, {"kind", "pack"},
+            {"title", m_contentStatus.isEmpty() ? ("整合包「" + m_pack.displayName + "」安装中") : m_contentStatus},
+            {"status", "running"}, {"progress", -1}, {"failed", false}, {"gotoPage", "downloads"}
+        };
+    }
+    // 文件校验与修复
+    if (m_repair.running()) {
+        out << QVariantMap{
+            {"id", "repair"}, {"kind", "repair"},
+            {"title", m_repair.status().isEmpty() ? "正在检查游戏文件" : m_repair.status()},
+            {"status", "running"}, {"progress", -1},
+            {"detail", m_repair.report().value("target").toString()}, {"failed", false}, {"gotoPage", "instances"}
+        };
+    } else if (m_lastFailedKind == "repair" && !m_lastFailedMessage.isEmpty()) {
+        failedEntry("上次文件修复未完成", "instances");
+    }
+    // 备份 / 恢复
+    if (m_backupRunning) {
+        out << QVariantMap{
+            {"id", "backup"}, {"kind", "backup"},
+            {"title", status().contains("恢复") ? "正在恢复备份" : "正在备份实例"},
+            {"status", "running"}, {"progress", -1}, {"failed", false}, {"gotoPage", "instances"}
+        };
+    } else if (m_lastFailedKind == "backup" && !m_lastFailedMessage.isEmpty()) {
+        failedEntry("上次备份未完成", "instances");
+    }
+    // Java 运行时下载
+    if (m_java.downloading()) {
+        out << QVariantMap{
+            {"id", "java"}, {"kind", "java"},
+            {"title", m_java.status().isEmpty() ? "正在下载 Java 运行时" : m_java.status()},
+            {"status", "running"}, {"progress", m_java.progress()}, {"failed", false}, {"gotoPage", "settings"}
+        };
+    }
+    // 启动器更新下载
+    if (m_updateDownloading) {
+        out << QVariantMap{
+            {"id", "update"}, {"kind", "update"},
+            {"title", m_updateStatus.isEmpty() ? "正在下载启动器更新" : m_updateStatus},
+            {"status", "running"}, {"progress", m_updateProgress}, {"failed", false}, {"gotoPage", "settings"}
+        };
+    }
+    return out;
 }
 
 QString Backend::instanceDir(const QString& id) const {
@@ -2343,6 +2498,7 @@ void Backend::setContentStatus(const QString& value) {
     if (m_contentStatus == value) return;
     m_contentStatus = value;
     emit contentStatusChanged();
+    markTasksCenterDirty();
 }
 
 void Backend::startContentTask(const QString& status) {

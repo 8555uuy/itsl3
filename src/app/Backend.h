@@ -132,6 +132,11 @@ public:
     Q_INVOKABLE void cancelMicrosoftLogin();
     Q_INVOKABLE void copyText(const QString& text);
     Q_INVOKABLE void notify(const QString& message, bool error);
+    // 错误通知上的操作按钮：openLogs=打开日志文件夹，retryInstall/retryRepair/retryBackup=重试对应任务
+    Q_INVOKABLE void runNoticeAction(const QString& actionId);
+    // 任务中心：聚合安装下载 / 修复 / 备份 / Java / 更新任务的统一视图
+    Q_PROPERTY(QVariantList tasksCenter READ tasksCenter NOTIFY tasksCenterChanged)
+    Q_INVOKABLE QVariantList tasksCenter();
     Q_INVOKABLE QString instanceDir(const QString& id) const;
     Q_INVOKABLE void launch(const QString& versionId);
     Q_INVOKABLE int recommendedJava(const QString& version) const;
@@ -234,6 +239,10 @@ signals:
     void updateDialogRequested();
     void announcementDialogRequested();
     void notice(const QString& message, bool error);
+    // 可操作错误通知：actions 为 [{id, label}]，QML toast 显示按钮并回调 runNoticeAction
+    void actionNotice(const QString& message, bool error, const QVariantList& actions);
+    // 任务中心聚合列表变化（节流后发射）
+    void tasksCenterChanged();
     void exportChanged();
     void backupChanged();
 
@@ -304,6 +313,15 @@ private:
     bool instanceExists(const QString& id) const;
     // 实例的游戏运行目录：外部引用实例返回原目录，普通实例返回数据目录下的实例目录
     QString instanceRunDir(const QString& id) const;
+    // 记录最近失败任务，供错误通知上的"重试"按钮回调
+    QString m_lastFailedKind;   // install / repair / backup / launch
+    QString m_lastFailedId;
+    QString m_lastFailedLabel;
+    QString m_lastFailedMessage;
+    QTimer* m_tasksTimer = nullptr; // 任务中心刷新节流
+    void markTasksCenterDirty();
+    void emitErrorWithActions(const QString& message, const QString& kind,
+                              const QString& id = QString(), const QString& label = QString());
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
     void searchContentInternal(const QString& kind, const QString& query);

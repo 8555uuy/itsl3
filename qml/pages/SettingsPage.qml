@@ -8,6 +8,22 @@ Item {
     id: root
     property var theme
     property string accentColor: "#2f6bed"
+    // 下载速度预设：auto=6/4（默认），stable=2/1（单线程最稳），fast=12/6，custom=用户手改数值
+    readonly property string dlPreset: {
+        const p = backend.setting("download/parallelFiles", 6)
+        const s = backend.setting("download/shardCount", 4)
+        if (p === 6 && s === 4) return "auto"
+        if (p === 2 && s === 1) return "stable"
+        if (p === 12 && s === 6) return "fast"
+        return "custom"
+    }
+    function applyPreset(name) {
+        if (name === "auto") { backend.setSetting("download/parallelFiles", 6); backend.setSetting("download/shardCount", 4) }
+        else if (name === "stable") { backend.setSetting("download/parallelFiles", 2); backend.setSetting("download/shardCount", 1) }
+        else if (name === "fast") { backend.setSetting("download/parallelFiles", 12); backend.setSetting("download/shardCount", 6) }
+    }
+    function setCustomParallel(v) { backend.setSetting("download/parallelFiles", v) }
+    function setCustomShard(v) { backend.setSetting("download/shardCount", v) }
 
     Component.onCompleted: accentColor = backend.setting("ui/accent", "#2f6bed")
 
@@ -349,46 +365,109 @@ Item {
                         Layout.maximumWidth: 100000
                         Layout.fillWidth: true
                         Layout.topMargin: 10
-                        Layout.bottomMargin: 10
+                        Layout.bottomMargin: 6
                         spacing: 14
                         ColumnLayout {
                             Layout.maximumWidth: 100000
                             spacing: 2
                             Layout.fillWidth: true
-                            Text { text: "下载并发文件数"; color: root.theme.text; font.pixelSize: 14 }
-                            Text { text: "同时下载的文件数量，范围 1–16，默认 6"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            Text { text: "下载速度"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "自动是推荐值；不确定就保持自动，一般不需要手动调整"; color: root.theme.mutedText; font.pixelSize: 12 }
                         }
-                        AppSpinBox {
-                            palette: root.theme
-                            Layout.preferredWidth: 150
-                            from: 1
-                            to: 16
-                            value: backend.setting("download/parallelFiles", 6)
-                            onValueModified: backend.setSetting("download/parallelFiles", value)
+                        RowLayout {
+                            spacing: 6
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: root.dlPreset === "auto" ? "primary" : "ghost"
+                                text: "自动"
+                                onClicked: root.applyPreset("auto")
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: root.dlPreset === "stable" ? "primary" : "ghost"
+                                text: "稳定"
+                                onClicked: root.applyPreset("stable")
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: root.dlPreset === "fast" ? "primary" : "ghost"
+                                text: "高速"
+                                onClicked: root.applyPreset("fast")
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: "ghost"
+                                text: advancedDl.visible ? "收起高级设置" : "高级设置…"
+                                onClicked: advancedDl.visible = !advancedDl.visible
+                            }
                         }
                     }
 
-
-                    RowLayout {
-    Layout.maximumWidth: 100000
+                    ColumnLayout {
+                        id: advancedDl
+                        visible: false
+                        Layout.maximumWidth: 100000
                         Layout.fillWidth: true
-                        Layout.topMargin: 10
-                        Layout.bottomMargin: 10
-                        spacing: 14
-                        ColumnLayout {
-                            Layout.maximumWidth: 100000
-                            spacing: 2
-                            Layout.fillWidth: true
-                            Text { text: "单文件分片数"; color: root.theme.text; font.pixelSize: 14 }
-                            Text { text: "大于等于 2 MiB 的文件按 Range 分片并发，范围 1–8，1 表示关闭"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        Layout.leftMargin: 4
+                        spacing: 10
+
+                        Text {
+                            text: "高级设置：预设对应的数值。改动后会标记为\"自定义\""
+                            color: root.theme.mutedText
+                            font.pixelSize: 11
                         }
-                        AppSpinBox {
-                            palette: root.theme
-                            Layout.preferredWidth: 150
-                            from: 1
-                            to: 8
-                            value: backend.setting("download/shardCount", 4)
-                            onValueModified: backend.setSetting("download/shardCount", value)
+
+                        RowLayout {
+                            Layout.maximumWidth: 100000
+                            Layout.fillWidth: true
+                            spacing: 14
+                            ColumnLayout {
+                                Layout.maximumWidth: 100000
+                                spacing: 2
+                                Layout.fillWidth: true
+                                Text { text: "下载并发文件数"; color: root.theme.text; font.pixelSize: 14 }
+                                Text { text: "同时下载的文件数量，范围 1–16，自动 = 6"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            }
+                            AppSpinBox {
+                                palette: root.theme
+                                Layout.preferredWidth: 150
+                                from: 1
+                                to: 16
+                                value: backend.setting("download/parallelFiles", 6)
+                                onValueModified: root.setCustomParallel(value)
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.maximumWidth: 100000
+                            Layout.fillWidth: true
+                            spacing: 14
+                            ColumnLayout {
+                                Layout.maximumWidth: 100000
+                                spacing: 2
+                                Layout.fillWidth: true
+                                Text { text: "单文件分片数"; color: root.theme.text; font.pixelSize: 14 }
+                                Text { text: "大于等于 2 MiB 的文件按 Range 分片并发，范围 1–8，1 表示关闭，自动 = 4"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            }
+                            AppSpinBox {
+                                palette: root.theme
+                                Layout.preferredWidth: 150
+                                from: 1
+                                to: 8
+                                value: backend.setting("download/shardCount", 4)
+                                onValueModified: root.setCustomShard(value)
+                            }
+                        }
+
+                        Text {
+                            visible: root.dlPreset === "custom"
+                            text: "当前为自定义数值，可点上方\"自动\"恢复推荐值"
+                            color: root.theme.mutedText
+                            font.pixelSize: 11
                         }
                     }
 
