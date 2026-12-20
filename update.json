@@ -1,11 +1,11 @@
 {
-  "version": "0.2.1",
-  "tag": "v0.2.1",
+  "version": "0.2.2",
+  "tag": "v0.2.2",
   "publishedAt": "2026-12-20",
-  "notes": "新增自动更新与启动器公告。\n- 启动时自动检查新版本，后台下载并校验 SHA-256，右上角提示可一键重启安装\n- 首页展示最新公告，重要公告启动时弹窗提醒（可关闭、按条记录已读）\n- 设置页新增“更新与公告”卡片：自动检查 / 自动下载开关、查看全部公告、立即检查更新\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip",
-  "sha256": "7f147c616c544cee3f2d1a72075bce60f0dfd803524f23986e9d640e2db02752",
-  "size": 43471487,
+  "notes": "新增下载源扩展、自定义背景、Mod 管理、下载队列、实例工具箱与崩溃分析增强。\n- 下载源：Modrinth API 与 CDN 失败自动切换 MCIM 国内镜像\n- 自定义背景：设置页选择本地图片，遮罩浓度可调\n- Mod 管理：启用 / 禁用 / 删除 / 搜索，解析 Mod 图标与版本\n- 下载队列：安装任务排队进行，完成自动开始下一个\n- 实例工具箱：存档管理、截图浏览、游戏常用配置快捷修改\n- 崩溃分析规则从 8 条扩到 19 条\n- 修复 NeoForge 1.20.1 实例无法安装 Mod 的版本匹配问题\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.2",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.2/itsl3-0.2.2-win64.zip",
+  "sha256": "c0ed4e46a7518320e995d7ddb7ec3ccde6a973b84d50bbcd7b611fca83732a3d",
+  "size": 43556315,
   "mandatory": false
 }

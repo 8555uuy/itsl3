@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-20-v0.2.2",
+      "title": "v0.2.2：下载源扩展、自定义背景、Mod 管理与工具箱",
+      "date": "2026-12-20",
+      "level": "important",
+      "pinned": true,
+      "content": "itsl3 0.2.2 发布。\n- Modrinth 下载失败自动切换 MCIM 国内镜像，Mod / 光影下载不再卡慢\n- 设置页可选本地图片作为主窗口背景\n- 实例\"更多\"菜单新增\"管理 Mod\"（启用 / 禁用 / 删除）与\"存档 / 截图 / 配置\"工具箱\n- 安装任务自动排队，Mod / 光影 / 整合包可连续点安装\n- 崩溃诊断规则扩到 19 条；修复 NeoForge 1.20.1 实例装 Mod 的匹配问题",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.2",
+      "linkText": "下载 0.2.2"
+    },
+    {
       "id": "2026-12-20-v0.2.1",
       "title": "自动更新与公告功能上线",
       "date": "2026-12-20",
