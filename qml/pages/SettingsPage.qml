@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import "../components"
 
 Item {
@@ -9,6 +10,17 @@ Item {
     property string accentColor: "#2f6bed"
 
     Component.onCompleted: accentColor = backend.setting("ui/accent", "#2f6bed")
+
+    FileDialog {
+        id: wallpaperDialog
+        title: "选择背景图片"
+        nameFilters: ["图片 (*.png *.jpg *.jpeg *.webp *.bmp)"]
+        onAccepted: {
+            let path = selectedFile.toString()
+            if (path.startsWith("file://")) path = decodeURIComponent(path.slice(7))
+            backend.setWallpaper(path)
+        }
+    }
 
     ScrollView {
         id: scroll
@@ -655,6 +667,75 @@ Item {
                             Text { text: "明暗模式、主题色与显示辅助"; color: root.theme.mutedText; font.pixelSize: 12 }
                         }
                     }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "自定义背景"; color: root.theme.text; font.pixelSize: 14 }
+                            Text {
+                                color: root.theme.mutedText
+                                font.pixelSize: 12
+                                text: (backend.setting("ui/wallpaper", "") || "").toString().length > 0
+                                      ? "已设置背景，卡片保持不透明以保护可读性"
+                                      : "选择本地图片铺在主窗口底层"
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "secondary"
+                            iconName: "folder"
+                            text: "选择图片"
+                            onClicked: wallpaperDialog.open()
+                        }
+                        AppButton {
+                            palette: root.theme
+                            compact: true
+                            variant: "ghost"
+                            iconName: "trash"
+                            visible: (backend.setting("ui/wallpaper", "") || "").toString().length > 0
+                            text: "清除"
+                            onClicked: backend.clearWallpaper()
+                        }
+                    }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        visible: (backend.setting("ui/wallpaper", "") || "").toString().length > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "背景遮罩"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "遮罩越重背景越淡、文字越清晰"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        Slider {
+                            id: wallpaperTintSlider
+                            from: 0.15
+                            to: 0.9
+                            stepSize: 0.05
+                            value: Number(backend.setting("ui/wallpaperTint", 0.45)) || 0.45
+                            implicitWidth: 180
+                            onMoved: backend.setSetting("ui/wallpaperTint", value)
+                        }
+                        Text {
+                            text: Math.round(wallpaperTintSlider.value * 100) + "%"
+                            color: root.theme.mutedText
+                            font.pixelSize: 12
+                        }
+                    }
+
 
                     RowLayout {
     Layout.maximumWidth: 100000

@@ -31,6 +31,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap contentResults READ contentResults NOTIFY contentResultsChanged)
     Q_PROPERTY(bool contentBusy READ contentBusy NOTIFY contentBusyChanged)
     Q_PROPERTY(QString contentStatus READ contentStatus NOTIFY contentStatusChanged)
+    Q_PROPERTY(QVariantList contentQueue READ contentQueue NOTIFY contentQueueChanged)
     Q_PROPERTY(QVariantMap contentDetail READ contentDetail NOTIFY contentDetailChanged)
     Q_PROPERTY(QVariantList contentVersions READ contentVersions NOTIFY contentDetailChanged)
     Q_PROPERTY(bool contentDetailBusy READ contentDetailBusy NOTIFY contentDetailChanged)
@@ -69,6 +70,8 @@ public:
     QVariantMap contentResults() const { return m_contentResults; }
     bool contentBusy() const { return m_contentBusy; }
     QString contentStatus() const { return m_contentStatus; }
+    QVariantList contentQueue() const { return contentQueueForUi(); }
+    Q_INVOKABLE void cancelQueuedContent(int index);
     QVariantMap contentDetail() const { return m_contentDetail; }
     QVariantList contentVersions() const { return m_contentVersions; }
     bool contentDetailBusy() const { return m_contentDetailBusy; }
@@ -99,6 +102,20 @@ public:
 
     Q_INVOKABLE QVariant setting(const QString& key, const QVariant& fallback = {}) const;
     Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
+    Q_INVOKABLE bool setWallpaper(const QString& path);
+    Q_INVOKABLE void clearWallpaper();
+    Q_INVOKABLE QVariantList instanceMods(const QString& id);
+    Q_INVOKABLE bool setModEnabled(const QString& id, const QString& fileName, bool enabled);
+    Q_INVOKABLE bool deleteInstanceMod(const QString& id, const QString& fileName);
+    Q_INVOKABLE bool openInstanceModsDir(const QString& id);
+    Q_INVOKABLE QVariantList instanceWorlds(const QString& id);
+    Q_INVOKABLE bool deleteWorld(const QString& id, const QString& worldName);
+    Q_INVOKABLE QVariantList instanceScreenshots(const QString& id);
+    Q_INVOKABLE bool deleteScreenshot(const QString& id, const QString& fileName);
+    Q_INVOKABLE bool openInstanceSubDir(const QString& id, const QString& sub);
+    Q_INVOKABLE bool openScreenshotFile(const QString& id, const QString& fileName);
+    Q_INVOKABLE QVariantMap instanceGameOptions(const QString& id);
+    Q_INVOKABLE bool saveInstanceGameOptions(const QString& id, const QVariantMap& options);
     Q_INVOKABLE void addOfflineAccount(const QString& name);
     Q_INVOKABLE void selectAccount(const QString& id);
     Q_INVOKABLE void removeAccount(const QString& id);
@@ -108,6 +125,8 @@ public:
     Q_INVOKABLE void startMicrosoftLogin();
     Q_INVOKABLE void cancelMicrosoftLogin();
     Q_INVOKABLE void copyText(const QString& text);
+    Q_INVOKABLE void notify(const QString& message, bool error);
+    Q_INVOKABLE QString instanceDir(const QString& id) const;
     Q_INVOKABLE void launch(const QString& versionId);
     Q_INVOKABLE int recommendedJava(const QString& version) const;
     Q_INVOKABLE QString scanJava() const;
@@ -176,6 +195,7 @@ signals:
     void contentResultsChanged();
     void contentBusyChanged();
     void contentStatusChanged();
+    void contentQueueChanged();
     void contentDetailChanged();
     void microsoftLoginChanged();
     void javaListChanged();
@@ -197,6 +217,14 @@ private:
         QString gameVersion;
         QString loader;
         QString title;
+    };
+    struct QueuedContent {
+        QString kind;       // "mod" | "shader" | "contentVersion" | "modpack"
+        QString projectId;
+        QString versionId;
+        QString title;
+        QString instanceId;
+        QString slug;
     };
     struct InstanceInfo {
         QString gameVersion;
@@ -249,9 +277,18 @@ private:
     void setContentStatus(const QString& value);
     void startContentTask(const QString& status);
     void finishContentTask(bool ok, const QString& message);
+    void enqueueContent(const QueuedContent& item);
+    void startQueuedContent();
+    void dispatchContent(const QueuedContent& item);
+    QVariantList contentQueueForUi() const;
     void requestJson(const QString& url, std::function<void(const QJsonDocument&, const QString&)> done);
+    QStringList urlCandidates(const QString& officialUrl) const;
+    void requestJsonUrls(const QStringList& urls, int index,
+                         std::function<void(const QJsonDocument&, const QString&)> done);
     void downloadFile(const QString& url, const QString& target, const QString& sha1,
                       std::function<void(bool, const QString&)> done);
+    void downloadFileUrls(const QStringList& urls, int index, const QString& target, const QString& sha1,
+                          std::function<void(bool, const QString&)> done);
     void installContentProject(const QString& projectId, const QString& forcedVersionId,
                                const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
                                std::function<void(bool, const QString&)> done);
@@ -286,6 +323,7 @@ private:
     QVariantMap m_contentResults;
     bool m_contentBusy = false;
     QString m_contentStatus;
+    QVector<QueuedContent> m_contentQueue;
     PackTask m_pack;
     QVariantMap m_contentDetail;
     QVariantList m_contentVersions;

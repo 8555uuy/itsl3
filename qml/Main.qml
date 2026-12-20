@@ -81,6 +81,8 @@ ApplicationWindow {
         property bool reduceMotion: false
         property bool highContrast: false
         property color accent: "#2f6bed"
+        property string wallpaper: ""
+        property real wallpaperTint: 0.45
 
         readonly property string monoFamily: Qt.platform.os === "windows" ? "Consolas" : "Noto Sans Mono CJK SC"
         // 三层底色：侧栏纯白 / 页面浅灰 / 卡片纯白，靠色差与发丝描边分层
@@ -120,6 +122,8 @@ ApplicationWindow {
         theme.reduceMotion = backend.setting("ui/reduceMotion", false)
         theme.highContrast = backend.setting("ui/highContrast", false)
         theme.accent = backend.setting("ui/accent", "#2f6bed")
+        theme.wallpaper = (backend.setting("ui/wallpaper", "") || "").toString()
+        theme.wallpaperTint = Number(backend.setting("ui/wallpaperTint", 0.45)) || 0.45
     }
 
     function currentAccount() {
@@ -163,6 +167,21 @@ ApplicationWindow {
         function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
     }
 
+    // 自定义背景：铺在整窗最底层，内容卡片保持不透明保证可读性
+    Image {
+        anchors.fill: parent
+        visible: theme.wallpaper.length > 0
+        source: visible ? "file://" + theme.wallpaper : ""
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: theme.wallpaper.length > 0
+        color: theme.background
+        opacity: theme.wallpaperTint
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -171,7 +190,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillHeight: true
             Layout.preferredWidth: 204
-            color: theme.sidebar
+            color: theme.wallpaper.length > 0 ? Qt.alpha(theme.sidebar, 0.86) : theme.sidebar
 
             Rectangle {
                 width: 1

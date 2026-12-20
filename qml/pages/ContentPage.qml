@@ -359,9 +359,8 @@ Item {
                                 compact: true
                                 iconName: "download"
                                 text: root.kind === "modpack" ? "安装整合包" : "安装"
-                                enabled: !backend.contentBusy
-                                         && (root.kind === "modpack" ? !backend.repository.busy
-                                                                       : root.selectedInstance.length > 0)
+                                enabled: root.kind === "modpack" ? !backend.repository.busy && !backend.contentBusy
+                                                                 : root.selectedInstance.length > 0
                                 onClicked: {
                                     if (root.kind === "modpack") {
                                         backend.installModpack(modelData.id, modelData.title, modelData.slug || "")

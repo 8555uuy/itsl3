@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.2.1 LANGUAGES C CXX)
+project(itsl3 VERSION 0.2.2 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)

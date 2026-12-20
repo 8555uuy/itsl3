@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.1-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.2-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>
@@ -9,7 +9,7 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 ## 当前已经实现
 
 - 官方版本清单（正式版、快照、远古版）获取与筛选
-- 官方源 / BMCLAPI 自动回退，也可手动锁定其中一个源
+- 官方源 / BMCLAPI / Modrinth MCIM 镜像自动回退，也可手动锁定其中一个源（Modrinth API 与 CDN 失败自动切换 MCIM 镜像）
 - 原版版本 JSON、客户端、运行库、natives、资源索引与资源对象下载
 - **下载引擎借鉴 PCL2**：文件级 6 并发、单文件 Range 分片并发（≥2 MiB 分 4 片）、首次失败关闭多线程降级单线程重试、全部源轮询完后退避重试 2 轮；并发与分片数可在设置页调整（1–16 / 1–8）
 - 下载前自动测速并排序下载源，支持暂停 / 继续 / 取消与 `.itsl3-part` 断点续传
@@ -37,7 +37,11 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 - NeoForge 加载器安装：自动区分 1.20.1 旧版 `net.neoforged:forge` 与 1.20.4+ `net.neoforged:neoforge` 安装器，按游戏版本自动选择对应 Java 版本并解析 `install_profile.json` 预下载依赖库，失败自动换源
 - **自动更新**：启动时检查仓库 `update.json`，发现新版本后台下载并校验 SHA-256，右上角提示可一键重启安装（更新包解压到程序目录后重启）；可跳过某个版本；设置页可关闭自动检查 / 自动下载
 - **启动器公告**：读取仓库 `announcements.json`，首页展示最新一条（可关闭），重要公告启动时弹窗；公告与更新弹窗不会叠加；设置页可查看全部公告与手动刷新
-- 本地崩溃规则诊断与 GitHub Issues 预填反馈
+- 本地崩溃规则诊断与 GitHub Issues 预填反馈（19 条规则：Java 版本 / 内存 / Mod 冲突 / 显卡驱动 / 网络 / 文件占用 / 登录凭据等，附证据行与处理建议）
+- **Mod 管理**：实例"更多"→"管理 Mod"，列出已装 Mod（解析 fabric.mod.json / mods.toml 元数据与图标），支持启用 / 禁用（`.disabled` 后缀）、删除与搜索
+- **下载队列**：Mod / 光影 / 整合包安装不再互斥，忙碌时点击"安装"自动排队，队列卡片显示进行中状态与排队项，可随时移除，任务完成后自动开始下一个
+- **实例工具箱**：存档列表（大小 / 时间 / 删除 / 打开目录）、截图缩略图（点击打开、快捷删除、打开目录）、常用游戏配置（渲染距离 / 模拟距离 / 最大帧率 / GUI 缩放 / 难度 / 游戏模式 / 失焦暂停 / 自动跳跃，直接编辑 options.txt，其余键保留）
+- **自定义背景**：设置页可选本地图片铺在主窗口底层（PNG / JPG / WebP / BMP），侧栏自动半透明，遮罩浓度可调
 - 浅色 / 深色、主题色、减少动画、高对比度设置
 - 不依赖 Qt 的核心库与核心单元测试（含下载调度策略测试）
 

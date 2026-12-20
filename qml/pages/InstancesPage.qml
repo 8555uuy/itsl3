@@ -58,6 +58,19 @@ Item {
         deleteDialog.open()
     }
 
+    function openModsDialog(id) {
+        modsDialog.instanceId = id
+        modsDialog.search = ""
+        modsDialog.refresh()
+        modsDialog.open()
+    }
+
+    function openToolsDialog(id) {
+        toolsDialog.instanceId = id
+        toolsDialog.refresh()
+        toolsDialog.open()
+    }
+
     function confirmDelete() {
         const id = deleteDialog.instanceId
         if (!backend.deleteInstance(id)) return
@@ -69,6 +82,8 @@ Item {
         if (action === "favorite") backend.toggleFavorite(id)
         else if (action === "rename") root.openRenameDialog(id)
         else if (action === "copy") backend.copyInstance(id)
+        else if (action === "mods") root.openModsDialog(id)
+        else if (action === "tools") root.openToolsDialog(id)
         else if (action === "repair") backend.repairInstance(id)
         else if (action === "delete") root.openDeleteDialog(id)
     }
@@ -361,6 +376,8 @@ Item {
                                     { action: "favorite", icon: row.modelData.favorite ? "starFilled" : "star", label: row.modelData.favorite ? "取消收藏" : "收藏", danger: false },
                                     { action: "rename", icon: "pencil", label: "重命名", danger: false },
                                     { action: "copy", icon: "copy", label: "复制实例", danger: false },
+                                    { action: "mods", icon: "package", label: "管理 Mod", danger: false },
+                                    { action: "tools", icon: "hardDrive", label: "存档 / 截图 / 配置", danger: false },
                                     { action: "repair", icon: "wrench", label: "校验并修复文件", danger: false },
                                     { action: "delete", icon: "trash", label: "删除实例", danger: true }
                                 ]
@@ -772,6 +789,604 @@ Item {
                     iconName: "trash"
                     text: "确认删除"
                     onClicked: root.confirmDelete()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: modsDialog
+        property string instanceId: ""
+        property var mods: []
+        property string search: ""
+        readonly property var filtered: {
+            const q = String(search === undefined ? "" : search).trim().toLowerCase()
+            const list = mods === undefined ? [] : mods
+            if (q.length === 0) return list
+            const out = []
+            for (let i = 0; i < list.length; ++i) {
+                const m = list[i]
+                if (String(m.name || "").toLowerCase().indexOf(q) >= 0
+                    || String(m.file || "").toLowerCase().indexOf(q) >= 0) {
+                    out.push(m)
+                }
+            }
+            return out
+        }
+        readonly property int enabledCount: {
+            let n = 0
+            for (let i = 0; i < mods.length; ++i) if (mods[i].enabled) ++n
+            return n
+        }
+
+        function refresh() {
+            mods = backend.instanceMods(instanceId)
+        }
+
+        modal: true
+        anchors.centerIn: parent
+        width: 660
+        height: 560
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            Layout.maximumWidth: 100000
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    Layout.preferredWidth: 36
+                    Layout.preferredHeight: 36
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "package"; size: 18; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "管理 Mod"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: root.instanceLabel(modsDialog.instanceId) + " · 已启用 " + modsDialog.enabledCount + " / " + modsDialog.mods.length
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            Field {
+                id: modSearchField
+                Layout.fillWidth: true
+                palette: root.theme
+                placeholderText: "搜索文件名或 Mod 名称"
+                onTextChanged: modsDialog.search = text
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: root.theme.border
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: modsDialog.filtered.length === 0
+                    text: modsDialog.mods.length === 0 ? "实例还没有安装 Mod\n到下载页搜索并安装，或点击下方“打开 Mod 目录”手动放入"
+                                                       : "没有匹配的 Mod"
+                    color: root.theme.mutedText
+                    font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                ListView {
+                    id: modsList
+                    anchors.fill: parent
+                    clip: true
+                    spacing: 6
+                    model: modsDialog.filtered
+                    delegate: Rectangle {
+                        id: modRow
+                        required property var modelData
+                        width: modsList.width
+                        height: 58
+                        radius: 9
+                        color: root.theme.surfaceAlt
+                        opacity: modelData.enabled ? 1 : 0.55
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            Rectangle {
+                                implicitWidth: 34
+                                implicitHeight: 34
+                                Layout.preferredWidth: 34
+                                Layout.preferredHeight: 34
+                                radius: 8
+                                color: root.theme.surface
+                                border.width: 1
+                                border.color: root.theme.border
+                                clip: true
+                                Image {
+                                    anchors.fill: parent
+                                    visible: (modRow.modelData.iconFile || "").length > 0
+                                    source: visible ? "file://" + modRow.modelData.iconFile : ""
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                }
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: (modRow.modelData.iconFile || "").length === 0
+                                    name: "package"
+                                    size: 16
+                                    color: root.theme.mutedText
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modRow.modelData.name + ((modRow.modelData.version || "").length > 0 ? " " + modRow.modelData.version : "")
+                                    color: root.theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modRow.modelData.file
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 11
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+
+                            Text {
+                                visible: !modRow.modelData.enabled
+                                text: "已禁用"
+                                color: root.theme.warning
+                                font.pixelSize: 11
+                            }
+
+                            AppSwitch {
+                                palette: root.theme
+                                checked: modRow.modelData.enabled
+                                onToggled: {
+                                    if (backend.setModEnabled(modsDialog.instanceId, modRow.modelData.file, checked)) {
+                                        modsDialog.refresh()
+                                    } else {
+                                        checked = !checked
+                                    }
+                                }
+                            }
+
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: "ghost"
+                                iconName: "trash"
+                                text: ""
+                                onClicked: {
+                                    if (backend.deleteInstanceMod(modsDialog.instanceId, modRow.modelData.file)) {
+                                        modsDialog.refresh()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: Item {
+            implicitHeight: 38
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    variant: "secondary"
+                    iconName: "folder"
+                    text: "打开 Mod 目录"
+                    onClicked: backend.openInstanceModsDir(modsDialog.instanceId)
+                }
+                AppButton {
+                    palette: root.theme
+                    text: "关闭"
+                    onClicked: modsDialog.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: toolsDialog
+        property string instanceId: ""
+        property var worlds: []
+        property var shots: []
+        property var options: ({})
+        readonly property var difficultyModel: [{text: "和平", value: "peaceful"}, {text: "简单", value: "easy"}, {text: "普通", value: "normal"}, {text: "困难", value: "hard"}]
+        readonly property var gamemodeModel: [{text: "生存", value: "survival"}, {text: "创造", value: "creative"}, {text: "冒险", value: "adventure"}, {text: "旁观", value: "spectator"}]
+
+        function comboIndex(values, current) {
+            const v = String(current === undefined ? "" : current)
+            for (let i = 0; i < values.length; ++i) if (values[i].value === v) return i
+            return 0
+        }
+
+        function refresh() {
+            worlds = backend.instanceWorlds(instanceId)
+            shots = backend.instanceScreenshots(instanceId)
+            options = backend.instanceGameOptions(instanceId)
+            // ComboBox 的声明式 currentIndex 会被 model 赋值重置，改为命令式设置
+            difficultyCombo.currentIndex = comboIndex(difficultyModel, options.difficulty)
+            gamemodeCombo.currentIndex = comboIndex(gamemodeModel, options.gamemode)
+        }
+
+        function fmtSize(bytes) {
+            const v = Number(bytes) || 0
+            if (v >= 1073741824) return (v / 1073741824).toFixed(2) + " GB"
+            if (v >= 1048576) return (v / 1048576).toFixed(1) + " MB"
+            if (v >= 1024) return (v / 1024).toFixed(0) + " KB"
+            return v + " B"
+        }
+
+        function fmtTime(ms) {
+            return new Date(ms).toLocaleString(Qt.locale("zh-CN"), "yyyy-MM-dd HH:mm")
+        }
+
+        modal: true
+        anchors.centerIn: parent
+        width: 680
+        height: 640
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            Layout.maximumWidth: 100000
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 36
+                    implicitHeight: 36
+                    Layout.preferredWidth: 36
+                    Layout.preferredHeight: 36
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "hardDrive"; size: 18; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "存档 / 截图 / 配置"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: root.instanceLabel(toolsDialog.instanceId)
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+
+                ColumnLayout {
+                    width: toolsDialog.availableWidth
+                    spacing: 14
+
+                    // 存档
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "存档"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.Bold }
+                            Text { text: "(" + toolsDialog.worlds.length + ")"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            Item { Layout.fillWidth: true }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: "secondary"
+                                iconName: "folder"
+                                text: "打开存档目录"
+                                onClicked: backend.openInstanceSubDir(toolsDialog.instanceId, "saves")
+                            }
+                        }
+
+                        Text {
+                            visible: toolsDialog.worlds.length === 0
+                            text: "还没有存档"
+                            color: root.theme.mutedText
+                            font.pixelSize: 12
+                        }
+
+                        Repeater {
+                            model: toolsDialog.worlds
+                            delegate: Rectangle {
+                                id: worldRow
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 44
+                                radius: 8
+                                color: root.theme.surfaceAlt
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+                                    Icon { name: "cube"; size: 16; color: root.theme.secondaryText }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: worldRow.modelData.name
+                                            color: root.theme.text
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: toolsDialog.fmtSize(worldRow.modelData.size) + " · " + toolsDialog.fmtTime(worldRow.modelData.modified)
+                                            color: root.theme.mutedText
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                    AppButton {
+                                        palette: root.theme
+                                        compact: true
+                                        variant: "ghost"
+                                        iconName: "trash"
+                                        text: ""
+                                        onClicked: {
+                                            if (backend.deleteWorld(toolsDialog.instanceId, worldRow.modelData.name)) {
+                                                toolsDialog.refresh()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 截图
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text { text: "截图"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.Bold }
+                            Text { text: "(" + toolsDialog.shots.length + ")"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            Item { Layout.fillWidth: true }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: "secondary"
+                                iconName: "folder"
+                                text: "打开截图目录"
+                                onClicked: backend.openInstanceSubDir(toolsDialog.instanceId, "screenshots")
+                            }
+                        }
+
+                        Text {
+                            visible: toolsDialog.shots.length === 0
+                            text: "游戏内按 F2 截图后会显示在这里"
+                            color: root.theme.mutedText
+                            font.pixelSize: 12
+                        }
+
+                        Flow {
+                            visible: toolsDialog.shots.length > 0
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Repeater {
+                                model: toolsDialog.shots.slice(0, 12)
+                                delegate: Rectangle {
+                                    id: shotThumb
+                                    required property var modelData
+                                    width: 96
+                                    height: 88
+                                    radius: 8
+                                    color: root.theme.surfaceAlt
+                                    border.width: 1
+                                    border.color: root.theme.border
+
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 3
+                                        source: "file://" + backend.instanceDir(toolsDialog.instanceId) + "/screenshots/" + shotThumb.modelData.file
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: backend.openScreenshotFile(toolsDialog.instanceId, shotThumb.modelData.file)
+                                    }
+                                    Rectangle {
+                                        width: 18
+                                        height: 18
+                                        radius: 9
+                                        anchors.top: parent.top
+                                        anchors.right: parent.right
+                                        anchors.margins: 3
+                                        color: root.theme.dark ? Qt.alpha("#000000", 0.55) : Qt.alpha("#ffffff", 0.85)
+                                        Icon { anchors.centerIn: parent; name: "trash"; size: 10; color: root.theme.danger }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (backend.deleteScreenshot(toolsDialog.instanceId, shotThumb.modelData.file)) {
+                                                    toolsDialog.refresh()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 配置
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text { text: "常用游戏配置（options.txt）"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.Bold }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 18
+                            rowSpacing: 8
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "渲染距离"; color: root.theme.text; font.pixelSize: 13 }
+                                RowLayout {
+                                    spacing: 6
+                                    AppSpinBox { id: renderDistanceSpin; palette: root.theme; from: 2; to: 32; value: parseInt(toolsDialog.options.renderDistance) || 12; implicitWidth: 120 }
+                                    Text { text: "区块"; color: root.theme.mutedText; font.pixelSize: 12 }
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "模拟距离"; color: root.theme.text; font.pixelSize: 13 }
+                                RowLayout {
+                                    spacing: 6
+                                    AppSpinBox { id: simulationDistanceSpin; palette: root.theme; from: 5; to: 32; value: parseInt(toolsDialog.options.simulationDistance) || 10; implicitWidth: 120 }
+                                    Text { text: "区块"; color: root.theme.mutedText; font.pixelSize: 12 }
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "最大帧率"; color: root.theme.text; font.pixelSize: 13 }
+                                RowLayout {
+                                    spacing: 6
+                                    AppSpinBox { id: maxFpsSpin; palette: root.theme; from: 10; to: 999; value: parseInt(toolsDialog.options.maxFps) || 120; implicitWidth: 120 }
+                                    Text { text: "FPS"; color: root.theme.mutedText; font.pixelSize: 12 }
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "GUI 缩放（0=自动）"; color: root.theme.text; font.pixelSize: 13 }
+                                AppSpinBox { id: guiScaleSpin; palette: root.theme; from: 0; to: 4; value: parseInt(toolsDialog.options.guiScale) || 0; implicitWidth: 120 }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "难度"; color: root.theme.text; font.pixelSize: 13 }
+                                AppComboBox {
+                                    id: difficultyCombo
+                                    palette: root.theme
+                                    implicitWidth: 120
+                                    model: toolsDialog.difficultyModel
+                                    textRole: "text"
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Text { text: "游戏模式"; color: root.theme.text; font.pixelSize: 13 }
+                                AppComboBox {
+                                    id: gamemodeCombo
+                                    palette: root.theme
+                                    implicitWidth: 120
+                                    model: toolsDialog.gamemodeModel
+                                    textRole: "text"
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 14
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { text: "失焦自动暂停"; color: root.theme.text; font.pixelSize: 13 }
+                            }
+                            AppSwitch { id: pauseSwitch; palette: root.theme; checked: String(toolsDialog.options.pauseOnLostFocus) === "true" }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { text: "自动跳跃"; color: root.theme.text; font.pixelSize: 13 }
+                            }
+                            AppSwitch { id: autoJumpSwitch; palette: root.theme; checked: String(toolsDialog.options.autoJump) === "true" }
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: Item {
+            implicitHeight: 38
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    text: "关闭"
+                    onClicked: toolsDialog.close()
+                }
+                AppButton {
+                    palette: root.theme
+                    variant: "primary"
+                    iconName: "save"
+                    text: "保存配置"
+                    onClicked: {
+                        const ok = backend.saveInstanceGameOptions(toolsDialog.instanceId, {
+                            "renderDistance": String(renderDistanceSpin.value),
+                            "simulationDistance": String(simulationDistanceSpin.value),
+                            "maxFps": String(maxFpsSpin.value),
+                            "guiScale": String(guiScaleSpin.value),
+                            "difficulty": toolsDialog.difficultyModel[difficultyCombo.currentIndex].value,
+                            "gamemode": toolsDialog.gamemodeModel[gamemodeCombo.currentIndex].value,
+                            "pauseOnLostFocus": pauseSwitch.checked ? "true" : "false",
+                            "autoJump": autoJumpSwitch.checked ? "true" : "false"
+                        })
+                        if (ok) {
+                            toolsDialog.close()
+                            backend.notify("配置已保存，下次启动游戏生效", false)
+                        }
+                    }
                 }
             }
         }

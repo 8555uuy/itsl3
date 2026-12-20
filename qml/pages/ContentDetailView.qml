@@ -607,7 +607,7 @@ Item {
                                                         variant: "primary"
                                                         iconName: "download"
                                                         text: "安装"
-                                                        enabled: ok && !backend.contentBusy && root.selectedInstance.length > 0
+                                                        enabled: ok && root.selectedInstance.length > 0
                                                         onClicked: backend.installContentVersion(root.kind, root.projectId,
                                                                                                 modelData.id, root.title,
                                                                                                 root.selectedInstance)

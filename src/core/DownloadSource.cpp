@@ -18,6 +18,13 @@ std::string replaceHost(std::string url, const std::string& host, const std::str
 
 std::string DownloadSource::mirrorUrl(const std::string& officialUrl) {
     std::string url = officialUrl;
+    // Modrinth API / CDN：MCIM 镜像（mcimirror.top），官方失败时回退
+    if (url.find("://api.modrinth.com/") != std::string::npos) {
+        return replaceHost(url, "api.modrinth.com", "mod.mcimirror.top/modrinth");
+    }
+    if (url.find("://cdn.modrinth.com/") != std::string::npos) {
+        return replaceHost(url, "cdn.modrinth.com", "mod.mcimirror.top");
+    }
     for (const auto& host : {"launchermeta.mojang.com", "launcher.mojang.com", "piston-meta.mojang.com", "piston-data.mojang.com"}) {
         auto next = replaceHost(url, host, "bmclapi2.bangbang93.com");
         if (next != url) return next;

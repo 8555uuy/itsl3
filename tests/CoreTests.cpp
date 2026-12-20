@@ -84,6 +84,16 @@ int main() {
     expect(DownloadSource::mirrorUrl("https://maven.minecraftforge.net/net/minecraftforge/forge/x.jar")
                == "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/x.jar",
            "forge maven mirror");
+    expect(DownloadSource::mirrorUrl("https://api.modrinth.com/v2/search?query=x")
+               == "https://mod.mcimirror.top/modrinth/v2/search?query=x",
+           "modrinth api mirror keeps path and query");
+    expect(DownloadSource::mirrorUrl("https://cdn.modrinth.com/data/AANobbMI/versions/a/sodium.jar")
+               == "https://mod.mcimirror.top/data/AANobbMI/versions/a/sodium.jar",
+           "modrinth cdn mirror keeps path");
+    expect(DownloadSource::candidates("https://cdn.modrinth.com/data/a/b.jar", SourceMode::Auto).size() == 2,
+           "modrinth cdn auto fallback pair");
+    expect(DownloadSource::candidates("https://cdn.modrinth.com/data/a/b.jar", SourceMode::OfficialOnly).size() == 1,
+           "modrinth cdn official only");
 
     const auto small = DownloadScheduler::splitRanges(100, 100, 4);
     expect(small.size() == 1 && small[0].start == 0 && small[0].end == 99, "small file stays single stream");
@@ -109,6 +119,17 @@ int main() {
 
     const auto diagnoses = CrashDoctor::analyze("Exception in thread main java.lang.OutOfMemoryError: Java heap space");
     expect(diagnoses.size() == 1 && diagnoses[0].ruleId == "MEM-001", "crash rule");
+    expect(diagnoses[0].evidence.find("Java heap space") != std::string::npos, "OOM evidence prefers heap space line");
+    const auto multi = CrashDoctor::analyze(
+        "java.lang.UnsupportedClassVersionError: net/minecraft/client/Main has been compiled by a more recent version (65.0)\n"
+        "Caused by: java.io.FileNotFoundException: options.txt (Access is denied)\n"
+        "java.net.UnknownHostException: sessionserver.mojang.com");
+    expect(multi.size() >= 3, "multiple crash rules match");
+    expect(multi[0].ruleId == "JAVA-001", "class version rule");
+    bool hasNet = false;
+    for (const auto& d : multi) if (d.ruleId == "NET-002") hasNet = true;
+    expect(hasNet, "network rule matches by alias keyword");
+    expect(CrashDoctor::analyze("everything is fine").empty(), "clean log has no diagnosis");
 
     expect(DownloadScheduler::clampParallelFiles(0) == 1 && DownloadScheduler::clampParallelFiles(99) == 16, "parallel clamp");
     expect(DownloadScheduler::clampShardCount(0) == 1 && DownloadScheduler::clampShardCount(99) == 8, "shard clamp");

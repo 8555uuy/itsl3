@@ -68,6 +68,15 @@
     - 实测（Xvfb + 本地测试源 `ITSL3_FEED_BASE`）：启动后弹出公告、更新下载完成并显示“更新已准备好”；关闭公告后自动弹出更新弹窗，关闭更新后不再重复弹公告；首页公告条、设置页更新卡片显示正常。修复了公告条日期文字与徽章重叠（容器由不可见变可见时 RowLayout 不重排后加入子项，改为不用 `visible` 切换）。截图 `39-update-and-announcement-test.png` ~ `43-home-announcement-banner.png`。
     - 未覆盖：Windows 实机自动更新（重启替换 exe、程序目录不可写时的降级）、真实 GitHub 源在弱网下的表现、更新包签名校验。
 
+24. 下载源扩展、自定义背景、Mod 管理、崩溃分析增强、下载队列与实例工具箱（2026-12-20，v0.2.2-beta）：
+    - 下载源：`DownloadSource` 新增 Modrinth API（api.modrinth.com → mod.mcimirror.top/modrinth）与 CDN（cdn.modrinth.com → mod.mcimirror.top）的 MCIM 镜像映射；`Backend` 的 JSON 请求与文件下载改为多候选源（`requestJsonUrls` / `downloadFileUrls`），网络失败自动按候选顺序重试，受"下载源"设置（自动 / 直连 / 仅镜像）约束。镜像实测可达（搜索 200、CDN 302 重定向正常），并通过镜像实测重下 AppleSkin 47428 字节与原文件一致。
+    - 自定义背景：`Backend::setWallpaper / clearWallpaper` 把所选图片复制到数据目录 `cache/wallpaper.*`；Main.qml 最底层绘制 Image（PreserveAspectCrop）+ 主题色遮罩（透明度可调 15%-90%），侧栏在设置背景后自动半透明（0.86），卡片保持不透明。设置页外观卡片新增"选择图片 / 清除"与遮罩滑块。实测截图 46。
+    - Mod 管理：`Backend::instanceMods` 解析 jar 内 `fabric.mod.json` / `META-INF/mods.toml` / `mcmod.info` 的名称、版本、图标（图标提取到 `cache/modicons` 缓存；Forge 的 `${file.jarVersion}` 占位符从 MANIFEST.MF `Implementation-Version` 解析）；`setModEnabled`（`.disabled` 后缀改名，修复了 QFile::rename 相对路径解析到进程工作目录的缺陷）、`deleteInstanceMod`、`openInstanceModsDir`。实例页"更多"菜单新增"管理 Mod"对话框：搜索、启用禁用开关、删除、打开 Mod 目录。实测 AppleSkin 显示图标 + 版本 2.5.1+mc1.20.1，禁用 / 启用重命名正确。
+    - 崩溃分析增强：`CrashDoctor` 规则从 8 条扩到 19 条（Java 版本过低 / class file version、JVM 内存分配失败、Mixin / Mod 解析与加载失败、文件权限与磁盘满、显卡 / OpenAL、网络域名与连接、正版会话与凭据、路径字符等），单规则支持多关键字别名，OOM 优先取 `Java heap space` 证据行；单元测试覆盖多规则命中与证据行选择。
+    - 下载队列：新增 `QueuedContent` 队列，Mod / 光影 / 指定版本安装入口全部改为"校验 → 忙碌则入队"，`finishContentTask` 后自动开始下一个（QTimer 错峰），下载页新增"下载队列"卡片显示当前状态与排队项、支持单个移除；同时修复 NeoForge 1.20.1 实例挑选 Mod 版本时未按 Forge 47.x 兼容映射的问题（此前 NeoForge 实例装 Mod 一律报"未找到适配版本"）。实测两个 Mod 连装：第一个完成自动开始第二个。
+    - 实例工具箱：`instanceWorlds / deleteWorld / instanceScreenshots / deleteScreenshot / openScreenshotFile / openInstanceSubDir（白名单子目录）/ instanceGameOptions / saveInstanceGameOptions`；实例页新增"存档 / 截图 / 配置"对话框（存档列表含大小与时间、截图缩略图网格、options.txt 八项常用配置：渲染距离 / 模拟距离 / 最大帧率 / GUI 缩放 / 难度 / 游戏模式 / 失焦暂停 / 自动跳跃；保存时未涉及键原样保留）。修复 ComboBox 声明式 currentIndex 被 model 赋值重置导致难度回显错误的问题。实测 TestWorld 显示 512 KB、截图缩略图渲染、配置读写一致（`lang:zh_cn` 等其余键保留）。
+    - 未覆盖：MCIM 镜像在真实弱网下的命中率、Windows 实机的背景渲染性能、大量截图时的工具箱加载速度、整合包安装入队的整包流程实测。
+
 ## 下一迭代优先级
 
 1. Windows 实机验收：本轮的 MinGW 交叉编译 exe、下载中心（Mod / 光影 / 整合包完整安装）、实例设置、数据目录回退与写入错误详情，以及 1.20.1 原版与 Forge / Fabric 启动、外置登录（含 DPAPI 令牌加密）、QML 布局、便携模式。

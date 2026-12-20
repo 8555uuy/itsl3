@@ -123,3 +123,13 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 截图：`39-update-and-announcement-test.png`、`40-home-announcement-test.png`、`41-dialog-queue.png`、`42-update-dialog-after-announcement.png`、`43-home-announcement-banner.png`。
 - 未在沙箱验证：Windows 实机的重启替换 exe、程序目录不可写降级、真实 GitHub 源的弱网表现。
 - Windows 布局修正：Wine（Windows 风格滚动条）实测公告弹窗出现横向滚动条，原因是滚动区子项用 `Layout` 边距 + `width: availableWidth` 在滚动条占位后溢出；改为外层 `Item` 用 anchors 留边距并禁用横向滚动条，复测弹窗无横向滚动条、卡片边距正常（截图 `45-windows-announcement-fixed.png`）。
+
+## 下载源 / 背景 / Mod 管理 / 崩溃增强 / 队列 / 工具箱（2026-12-20，v0.2.2-beta）
+
+- 构建与测试：Linux Release 编译通过，`itsl3_core_tests`（新增 Modrinth 镜像 URL 映射、CrashDoctor 多规则 / 别名关键字 / 证据行用例）与 `itsl3_app_tests` 全部通过（2/2）。
+- MCIM 镜像实测：`mod.mcimirror.top/modrinth/v2/project/AANobbMI` 返回 200；CDN 路径 302 重定向正常；经镜像下载 AppleSkin 47428 字节，SHA-1 与官方一致。
+- 自定义背景：写入 `ui/wallpaper` 设置后主窗口铺满背景图、侧栏半透明、卡片不透明（截图 46-wallpaper.png）；"背景遮罩"滑块写 `ui/wallpaperTint`。
+- Mod 管理：NeoForge Test 实例"更多"→"管理 Mod"显示 AppleSkin 图标 + 版本 2.5.1+mc1.20.1；开关切换 `.jar` ↔ `.jar.disabled` 重命名成功（修复 QFile::rename 相对路径缺陷后实测）；删除按钮实测（误点后经镜像恢复）。
+- 下载队列：下载页 Mod 连装两个任务，第一个完成后自动开始第二个；队列卡片可见"排队中"项与移除按钮；第二个任务因 Lunge Fix 不支持 1.20.1 而正确失败。修复 NeoForge 1.20.1 实例装 Mod 的版本挑选（按 Forge 兼容映射）后 AppleSkin 安装成功。
+- 工具箱：TestWorld 存档（512 KB）与截图缩略图正常显示；options.txt 八项配置读写一致，未涉及的 `lang:zh_cn` 保留；难度 / 游戏模式下拉回显修复（截图 47-toolbox.png）。
+- 已知待验收：Windows 实机背景性能与工具箱布局、MCIM 在弱网下的命中率、整合包入队后的完整安装流程。

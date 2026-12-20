@@ -451,6 +451,89 @@ Item {
                     }
                 }
 
+                // 下载队列：当前内容任务 + 排队中的安装
+                AppCard {
+                    visible: (backend.contentQueue || []).length > 0 || backend.contentBusy
+                    Layout.fillWidth: true
+                    palette: root.theme
+                    padding: 14
+
+                    ColumnLayout {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Rectangle {
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                radius: 8
+                                color: root.theme.accentSoft
+                                Icon { anchors.centerIn: parent; name: "download"; size: 16; color: root.theme.accentText }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { text: "下载队列"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.Bold }
+                                Text {
+                                    text: backend.contentBusy ? backend.contentStatus : "当前没有进行中的内容任务"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: backend.contentQueue || []
+                            delegate: Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 40
+                                radius: 8
+                                color: root.theme.surfaceAlt
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+                                    Icon {
+                                        name: modelData.kind === "modpack" ? "cube" : "package"
+                                        size: 15
+                                        color: root.theme.secondaryText
+                                    }
+                                    Text {
+                                        text: modelData.title + ((modelData.instanceId || "").length > 0 ? " → " + modelData.instanceId : "")
+                                        color: root.theme.text
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: "排队中"
+                                        color: root.theme.mutedText
+                                        font.pixelSize: 12
+                                    }
+                                    AppButton {
+                                        palette: root.theme
+                                        compact: true
+                                        variant: "ghost"
+                                        iconName: "close"
+                                        text: ""
+                                        onClicked: backend.cancelQueuedContent(index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 版本列表
                 AppCard {
                     Layout.fillWidth: true

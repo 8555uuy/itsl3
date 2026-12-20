@@ -3,6 +3,7 @@
 #include "UpdateFeed.h"
 #include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
+#include "itsl3/DownloadSource.h"
 #include "itsl3/JavaRecommendation.h"
 #include "itsl3/ZipArchive.h"
 #include <QCoreApplication>
@@ -38,7 +39,7 @@
 #include <QUuid>
 
 namespace {
-const char* kUserAgent = "itsl3/0.2.1 (modrinth content; contact: local)";
+const char* kUserAgent = "itsl3/0.2.2 (modrinth content; contact: local)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -68,6 +69,8 @@ QString fileErrorText(const QString& action, const QString& path, const QString&
 }
 
 QJsonObject pickContentVersion(const QJsonArray& versions, const QString& game, const QString& loader, bool requireLoader) {
+    // NeoForge 1.20.1 就是 Forge 47.x，可用 Forge Mod；其余 NeoForge 版本用 neoforge 标签
+    const QString effectiveLoader = (loader == "neoforge" && game == "1.20.1") ? "forge" : loader;
     QJsonObject fallback;
     for (const auto& value : versions) {
         const auto version = value.toObject();
@@ -83,7 +86,7 @@ QJsonObject pickContentVersion(const QJsonArray& versions, const QString& game, 
             bool loaderOk = false;
             for (const auto& l : version.value("loaders").toArray()) {
                 const QString name = l.toString().toLower();
-                if (name == loader || (loader == "quilt" && name == "fabric")) {
+                if (name == effectiveLoader || (effectiveLoader == "quilt" && name == "fabric")) {
                     loaderOk = true;
                     break;
                 }
@@ -531,6 +534,337 @@ bool Backend::instanceExists(const QString& id) const {
     return false;
 }
 
+namespace {
+
+// 校验 Mod 文件名：仅允许 jar / jar.disabled，且不含路径成分
+QString validModFileName(const QString& fileName) {
+    const QString name = fileName.trimmed();
+    if (name.isEmpty() || name.startsWith(".") || name.contains('/') || name.contains('\\')) return QString();
+    if (!name.endsWith(".jar") && !name.endsWith(".jar.disabled")) return QString();
+    if (name.contains("..")) return QString();
+    return name;
+}
+
+QVariantMap parseModMetadata(const QString& jarPath) {
+    QVariantMap meta;
+    const QString tmp = AppPaths::dataRoot() + "/cache/modmeta";
+    QDir().mkpath(tmp);
+    const std::string zip = jarPath.toStdString();
+    std::string error;
+    bool fabric = false;
+    const auto entryNames = itsl3::ZipArchive::entries(zip, &error);
+    for (const auto& entry : entryNames) {
+        if (entry == "fabric.mod.json") { fabric = true; break; }
+    }
+    QString entryName = fabric ? "fabric.mod.json" : "META-INF/mods.toml";
+    QFile::remove(tmp + "/" + entryName);
+    if (!itsl3::ZipArchive::extractEntry(zip, entryName.toStdString(), tmp.toStdString(), &error)) {
+        entryName = "mcmod.info";
+        QFile::remove(tmp + "/" + entryName);
+        if (!itsl3::ZipArchive::extractEntry(zip, entryName.toStdString(), tmp.toStdString(), &error)) {
+            return meta;
+        }
+    }
+    QFile metaFile(tmp + "/" + entryName);
+    if (!metaFile.open(QIODevice::ReadOnly)) return meta;
+    const QByteArray data = metaFile.readAll();
+    metaFile.close();
+
+    if (fabric) {
+        const auto document = QJsonDocument::fromJson(data);
+        if (!document.isObject()) return meta;
+        const auto object = document.object();
+        meta["name"] = object.value("name").toString(object.value("id").toString());
+        meta["version"] = object.value("version").toString();
+        meta["description"] = object.value("description").toString();
+        meta["iconEntry"] = object.value("icon").toString();
+        return meta;
+    }
+    // mods.toml / mcmod.info：抽最常用的两个字段
+    const QString text = QString::fromUtf8(data);
+    if (entryName == "META-INF/mods.toml") {
+        static const QRegularExpression namePattern("\"?displayName\"?\\s*=\\s*\"([^\"]+)\"");
+        static const QRegularExpression idPattern("\"?modId\"?\\s*=\\s*\"([^\"]+)\"");
+        static const QRegularExpression versionPattern("\"?version\"?\\s*=\\s*\"([^\"]+)\"");
+        static const QRegularExpression logoPattern("\"?logoFile\"?\\s*=\\s*\"([^\"]+)\"");
+        const auto match = namePattern.match(text);
+        const auto idMatch = idPattern.match(text);
+        const auto versionMatch = versionPattern.match(text);
+        const auto logoMatch = logoPattern.match(text);
+        QString version = versionMatch.hasMatch() ? versionMatch.captured(1) : QString();
+        // Forge 的 ${file.jarVersion} 占位符需要从 MANIFEST.MF 的 Implementation-Version 取值
+        if (version.contains("${")) {
+            QFile manifest(tmp + "/META-INF/MANIFEST.MF");
+            QFile::remove(tmp + "/META-INF/MANIFEST.MF");
+            if (itsl3::ZipArchive::extractEntry(zip, "META-INF/MANIFEST.MF", tmp.toStdString(), &error)) {
+                if (manifest.open(QIODevice::ReadOnly)) {
+                    static const QRegularExpression implVersion("^Implementation-Version:\\s*(.+)$",
+                                                                QRegularExpression::MultilineOption);
+                    const auto implMatch = implVersion.match(QString::fromUtf8(manifest.readAll()));
+                    manifest.close();
+                    if (implMatch.hasMatch()) version = implMatch.captured(1).trimmed();
+                }
+            }
+        }
+        if (version.contains("${")) version.clear();
+        meta["name"] = match.hasMatch() ? match.captured(1) : (idMatch.hasMatch() ? idMatch.captured(1) : QString());
+        meta["version"] = version;
+        meta["iconEntry"] = logoMatch.hasMatch() ? logoMatch.captured(1) : QString();
+        return meta;
+    }
+    const auto document = QJsonDocument::fromJson(data);
+    if (document.isArray() && document.array().size() > 0) {
+        const auto mod = document.array().first().toObject();
+        meta["name"] = mod.value("name").toString();
+        meta["version"] = mod.value("version").toString();
+        meta["iconEntry"] = mod.value("logoFile").toString();
+    }
+    return meta;
+}
+
+QString extractModIcon(const QString& jarPath, const QString& iconEntry, const QString& fileName) {
+    if (iconEntry.trimmed().isEmpty()) return QString();
+    const QString iconsDir = AppPaths::dataRoot() + "/cache/modicons";
+    QDir().mkpath(iconsDir);
+    const QString cacheKey = QString::fromLatin1(
+        QCryptographicHash::hash((jarPath + "|" + iconEntry).toUtf8(), QCryptographicHash::Md5).toHex());
+    const QString cached = iconsDir + "/" + cacheKey + ".png";
+    if (QFile::exists(cached)) return cached;
+    const QString tmp = AppPaths::dataRoot() + "/cache/modmeta";
+    const QString extracted = tmp + "/" + iconEntry;
+    QFile::remove(extracted);
+    std::string error;
+    if (!itsl3::ZipArchive::extractEntry(jarPath.toStdString(), iconEntry.toStdString(), tmp.toStdString(), &error)) {
+        return QString();
+    }
+    if (!QFile::rename(extracted, cached)) {
+        QFile::remove(extracted);
+        return QString();
+    }
+    return cached;
+}
+
+} // namespace
+
+QVariantList Backend::instanceMods(const QString& id) {
+    QVariantList list;
+    if (!instanceExists(id)) return list;
+    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    QDirIterator it(dir, {"*.jar", "*.jar.disabled"}, QDir::Files);
+    while (it.hasNext()) {
+        it.next();
+        const QFileInfo info = it.fileInfo();
+        QVariantMap item;
+        item["file"] = info.fileName();
+        item["enabled"] = info.suffix() == "jar";
+        item["size"] = info.size();
+        item["modified"] = info.lastModified().toMSecsSinceEpoch();
+        const auto meta = parseModMetadata(info.absoluteFilePath());
+        item["name"] = meta.value("name").toString().isEmpty() ? info.completeBaseName() : meta.value("name").toString();
+        item["version"] = meta.value("version").toString();
+        item["description"] = meta.value("description").toString();
+        item["iconFile"] = extractModIcon(info.absoluteFilePath(), meta.value("iconEntry").toString(), info.fileName());
+        list.push_back(item);
+    }
+    std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
+        const auto x = a.toMap();
+        const auto y = b.toMap();
+        if (x.value("enabled").toBool() != y.value("enabled").toBool()) {
+            return x.value("enabled").toBool();
+        }
+        return x.value("name").toString().compare(y.value("name").toString(), Qt::CaseInsensitive) < 0;
+    });
+    return list;
+}
+
+bool Backend::setModEnabled(const QString& id, const QString& fileName, bool enabled) {
+    const QString name = validModFileName(fileName);
+    if (!instanceExists(id) || name.isEmpty()) return false;
+    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    QFile file(dir + "/" + name);
+    const QString target = enabled ? name.left(name.size() - QString(".disabled").size())
+                                   : name + ".disabled";
+    if (QFile::exists(dir + "/" + target)) {
+        emit notice("已存在同名 Mod：" + target, true);
+        return false;
+    }
+    // QFile::rename 的目标必须是绝对路径（相对路径会解析到进程工作目录）
+    if (!file.rename(dir + "/" + target)) {
+        emit notice("无法修改 Mod 状态：" + file.errorString(), true);
+        return false;
+    }
+    return true;
+}
+
+bool Backend::deleteInstanceMod(const QString& id, const QString& fileName) {
+    const QString name = validModFileName(fileName);
+    if (!instanceExists(id) || name.isEmpty()) return false;
+    if (!QFile::remove(AppPaths::instanceDir(id) + "/mods/" + name)) {
+        emit notice("删除 Mod 失败（文件可能被游戏占用）", true);
+        return false;
+    }
+    return true;
+}
+
+bool Backend::openInstanceModsDir(const QString& id) {
+    if (!instanceExists(id)) return false;
+    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    QDir().mkpath(dir);
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
+bool Backend::openInstanceSubDir(const QString& id, const QString& sub) {
+    if (!instanceExists(id)) return false;
+    // 只允许实例目录下已知的一级子目录，避免任意路径打开
+    static const QSet<QString> allowed = {"saves", "screenshots", "resourcepacks", "shaderpacks",
+                                          "config", "logs", "crash-reports", "options"};
+    if (!allowed.contains(sub)) return false;
+    const QString dir = AppPaths::instanceDir(id) + "/" + sub;
+    QDir().mkpath(dir);
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
+QVariantList Backend::instanceWorlds(const QString& id) {
+    QVariantList list;
+    if (!instanceExists(id)) return list;
+    const QString savesDir = AppPaths::instanceDir(id) + "/saves";
+    QDirIterator it(savesDir, QDir::Dirs | QDir::NoDotAndDotDot);
+    while (it.hasNext()) {
+        it.next();
+        const QFileInfo info = it.fileInfo();
+        // 存档必须包含 level.dat 才有效
+        if (!QFile::exists(it.filePath() + "/level.dat")) continue;
+        // 目录大小：递归累加文件字节数
+        qint64 total = 0;
+        QDirIterator sizeIt(info.absoluteFilePath(), QDir::Files, QDirIterator::Subdirectories);
+        while (sizeIt.hasNext()) { sizeIt.next(); total += sizeIt.fileInfo().size(); }
+        QVariantMap item;
+        item["name"] = info.fileName();
+        item["size"] = total;
+        item["modified"] = info.lastModified().toMSecsSinceEpoch();
+        list.push_back(item);
+    }
+    std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap().value("modified").toLongLong() > b.toMap().value("modified").toLongLong();
+    });
+    return list;
+}
+
+bool Backend::deleteWorld(const QString& id, const QString& worldName) {
+    if (!instanceExists(id) || worldName.trimmed().isEmpty() || worldName.contains("..")
+        || worldName.contains('/') || worldName.contains('\\')) {
+        return false;
+    }
+    const QString path = AppPaths::instanceDir(id) + "/saves/" + worldName;
+    if (!QDir(path).exists()) return false;
+    if (!QDir(path).removeRecursively()) {
+        emit notice("删除存档失败（目录可能被占用）", true);
+        return false;
+    }
+    emit notice("存档已删除：" + worldName, false);
+    return true;
+}
+
+QVariantList Backend::instanceScreenshots(const QString& id) {
+    QVariantList list;
+    if (!instanceExists(id)) return list;
+    const QString dir = AppPaths::instanceDir(id) + "/screenshots";
+    QDirIterator it(dir, {"*.png", "*.jpg", "*.jpeg"}, QDir::Files);
+    while (it.hasNext()) {
+        it.next();
+        const QFileInfo info = it.fileInfo();
+        QVariantMap item;
+        item["file"] = info.fileName();
+        item["size"] = info.size();
+        item["modified"] = info.lastModified().toMSecsSinceEpoch();
+        list.push_back(item);
+    }
+    std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap().value("modified").toLongLong() > b.toMap().value("modified").toLongLong();
+    });
+    return list;
+}
+
+bool Backend::deleteScreenshot(const QString& id, const QString& fileName) {
+    if (!instanceExists(id) || fileName.contains("..") || fileName.contains('/') || fileName.contains('\\')) {
+        return false;
+    }
+    return QFile::remove(AppPaths::instanceDir(id) + "/screenshots/" + fileName);
+}
+
+bool Backend::openScreenshotFile(const QString& id, const QString& fileName) {
+    if (!instanceExists(id) || fileName.contains("..") || fileName.contains('/') || fileName.contains('\\')) {
+        return false;
+    }
+    const QString path = AppPaths::instanceDir(id) + "/screenshots/" + fileName;
+    if (!QFile::exists(path)) return false;
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+// options.txt 的常用可调项；其余项保持原样不动
+QVariantMap Backend::instanceGameOptions(const QString& id) {
+    QVariantMap options;
+    if (!instanceExists(id)) return options;
+    QFile file(AppPaths::instanceDir(id) + "/options.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return options;
+    QSet<QString> wanted = {"renderDistance", "simulationDistance", "maxFps", "guiScale",
+                            "difficulty", "gamemode", "pauseOnLostFocus", "autoJump"};
+    QTextStream in(&file);
+    QString line;
+    while (in.readLineInto(&line)) {
+        const int colon = line.indexOf(':');
+        if (colon <= 0) continue;
+        const QString key = line.left(colon);
+        if (!wanted.contains(key)) continue;
+        options[key] = line.mid(colon + 1);
+        wanted.remove(key);
+    }
+    file.close();
+    // 未写入的键给出默认值（与原版一致）
+    if (options.value("renderDistance").isNull()) options["renderDistance"] = "12";
+    if (options.value("simulationDistance").isNull()) options["simulationDistance"] = "10";
+    if (options.value("maxFps").isNull()) options["maxFps"] = "120";
+    if (options.value("guiScale").isNull()) options["guiScale"] = "0";
+    if (options.value("difficulty").isNull()) options["difficulty"] = "normal";
+    if (options.value("gamemode").isNull()) options["gamemode"] = "survival";
+    if (options.value("pauseOnLostFocus").isNull()) options["pauseOnLostFocus"] = "true";
+    if (options.value("autoJump").isNull()) options["autoJump"] = "false";
+    return options;
+}
+
+bool Backend::saveInstanceGameOptions(const QString& id, const QVariantMap& options) {
+    if (!instanceExists(id)) return false;
+    const QString path = AppPaths::instanceDir(id) + "/options.txt";
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    QStringList lines;
+    QTextStream in(&file);
+    QString line;
+    QSet<QString> seen;
+    while (in.readLineInto(&line)) {
+        const int colon = line.indexOf(':');
+        if (colon > 0 && options.contains(line.left(colon))) {
+            const QString key = line.left(colon);
+            lines << key + ":" + options.value(key).toString();
+            seen.insert(key);
+        } else {
+            lines << line;
+        }
+    }
+    file.close();
+    for (auto it = options.constBegin(); it != options.constEnd(); ++it) {
+        if (!seen.contains(it.key())) lines << it.key() + ":" + it.value().toString();
+    }
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        emit notice("无法写入 options.txt：" + file.errorString(), true);
+        return false;
+    }
+    file.write(lines.join('\n').toUtf8());
+    if (!lines.isEmpty()) file.write("\n");
+    file.close();
+    return true;
+}
+
 Backend::InstanceInfo Backend::instanceInfo(const QString& instanceId) const {
     InstanceInfo info;
     const QSettings ini(AppPaths::instanceConfigPath(instanceId), QSettings::IniFormat);
@@ -592,6 +926,40 @@ QString Backend::instanceSummary(const QString& id) const {
 // ---------------------------------------------------------------------------
 // 账号与启动
 // ---------------------------------------------------------------------------
+
+bool Backend::setWallpaper(const QString& path) {
+    const QFileInfo info(path);
+    if (!info.exists()) {
+        emit notice("所选背景文件不存在", true);
+        return false;
+    }
+    const QStringList allowed = {"png", "jpg", "jpeg", "webp", "bmp"};
+    const QString suffix = info.suffix().toLower();
+    if (!allowed.contains(suffix)) {
+        emit notice("背景仅支持 PNG / JPG / WebP / BMP 图片", true);
+        return false;
+    }
+    QDir cache(AppPaths::dataRoot() + "/cache");
+    if (!cache.mkpath(".")) {
+        emit notice("无法创建缓存目录：" + cache.absolutePath(), true);
+        return false;
+    }
+    for (const QString& ext : allowed) QFile::remove(cache.filePath("wallpaper." + ext));
+    const QString target = cache.filePath("wallpaper." + (suffix == "jpeg" ? "jpg" : suffix));
+    if (!QFile::copy(path, target)) {
+        emit notice("复制背景图片失败（目标：" + target + "）", true);
+        return false;
+    }
+    setSetting("ui/wallpaper", target);
+    emit notice("背景图片已更新", false);
+    return true;
+}
+
+void Backend::clearWallpaper() {
+    const QDir cache(AppPaths::dataRoot() + "/cache");
+    for (const QString& ext : {"png", "jpg", "jpeg", "webp", "bmp"}) QFile::remove(cache.filePath("wallpaper." + ext));
+    setSetting("ui/wallpaper", "");
+}
 
 void Backend::addOfflineAccount(const QString& name) {
     QString error;
@@ -698,6 +1066,14 @@ void Backend::requestAuth(const QByteArray& method, const QUrl& url, const QByte
 
 void Backend::copyText(const QString& text) {
     if (auto* clipboard = QGuiApplication::clipboard()) clipboard->setText(text);
+}
+
+void Backend::notify(const QString& message, bool error) {
+    emit notice(message, error);
+}
+
+QString Backend::instanceDir(const QString& id) const {
+    return AppPaths::instanceDir(id);
 }
 
 void Backend::finishMicrosoftError(const QString& message) {
@@ -1194,20 +1570,117 @@ void Backend::finishContentTask(bool ok, const QString& message) {
     setContentBusy(false);
     setContentStatus(message);
     emit notice(message, !ok);
+    emit contentQueueChanged();
+    // 当前任务结束后自动开始队列中的下一个（错开一点时间让界面完成刷新）
+    if (!m_contentQueue.isEmpty()) QTimer::singleShot(300, this, [this]() { startQueuedContent(); });
+}
+
+QVariantList Backend::contentQueueForUi() const {
+    QVariantList list;
+    for (const auto& item : m_contentQueue) {
+        list.push_back(QVariantMap{
+            {"kind", item.kind},
+            {"title", item.title},
+            {"instanceId", item.instanceId},
+            {"projectId", item.projectId},
+        });
+    }
+    return list;
+}
+
+void Backend::enqueueContent(const QueuedContent& item) {
+    m_contentQueue.push_back(item);
+    emit contentQueueChanged();
+    emit notice(QString("已加入下载队列（第 %1 位）：%2").arg(m_contentQueue.size()).arg(item.title), false);
+    if (!m_contentBusy) QTimer::singleShot(200, this, [this]() { startQueuedContent(); });
+}
+
+void Backend::startQueuedContent() {
+    if (m_contentBusy || m_contentQueue.isEmpty()) return;
+    const auto item = m_contentQueue.takeFirst();
+    emit contentQueueChanged();
+    dispatchContent(item);
+}
+
+void Backend::cancelQueuedContent(int index) {
+    if (index < 0 || index >= m_contentQueue.size()) return;
+    const auto item = m_contentQueue.takeAt(index);
+    emit contentQueueChanged();
+    emit notice("已从队列移除：" + item.title, false);
+}
+
+void Backend::dispatchContent(const QueuedContent& item) {
+    if (m_contentBusy) {
+        enqueueContent(item);
+        return;
+    }
+    if (item.kind == "modpack") {
+        installModpack(item.projectId, item.title, item.slug);
+        return;
+    }
+    if (!instanceExists(item.instanceId)) {
+        emit notice("请先在下载页选择目标实例，再点击安装", true);
+        return;
+    }
+    const auto info = instanceInfo(item.instanceId);
+    if (info.gameVersion.isEmpty()) {
+        emit notice("无法识别实例 " + item.instanceId + " 的游戏版本", true);
+        return;
+    }
+    if (item.kind == "mod" && info.loader != "fabric" && info.loader != "quilt" && info.loader != "forge"
+        && info.loader != "neoforge") {
+        emit notice("原版实例无法安装 Mod，请先给该版本安装 Fabric / Quilt / Forge / NeoForge 加载器", true);
+        return;
+    }
+    if (item.kind != "mod" && item.kind != "shader") return;
+    const QString kindLabel = item.kind == "shader" ? "光影" : "Mod";
+    if (!item.versionId.isEmpty()) {
+        startContentTask("正在下载指定版本 " + kindLabel + "： " + item.title + "…");
+    } else {
+        startContentTask("正在查找适配实例的 " + kindLabel + " 版本…");
+    }
+    const ContentTarget target{item.kind, item.instanceId, info.gameVersion, info.loader, item.title};
+    auto seen = QSharedPointer<QSet<QString>>::create();
+    installContentProject(item.projectId, item.versionId, target, seen,
+                          [this, title = item.title, instanceId = item.instanceId, kind = item.kind](bool ok, const QString& error) {
+        const QString label = kind == "shader" ? "光影" : "Mod";
+        finishContentTask(ok, ok ? QString("已安装%1：%2 → 实例 %3").arg(label, title, instanceId)
+                                 : label + "安装失败：" + error);
+    });
 }
 
 void Backend::requestJson(const QString& url, std::function<void(const QJsonDocument&, const QString&)> done) {
-    QNetworkRequest request{QUrl(url)};
+    requestJsonUrls({url}, 0, done);
+}
+
+QStringList Backend::urlCandidates(const QString& officialUrl) const {
+    const auto list = itsl3::DownloadSource::candidates(officialUrl.toStdString(), m_repository.sourceMode());
+    QStringList urls;
+    for (const auto& item : list) urls << QString::fromStdString(item);
+    return urls;
+}
+
+void Backend::requestJsonUrls(const QStringList& urls, int index,
+                              std::function<void(const QJsonDocument&, const QString&)> done) {
+    if (index >= urls.size()) {
+        done({}, "所有下载源均请求失败");
+        return;
+    }
+    QNetworkRequest request{QUrl(urls[index])};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
     request.setTransferTimeout(30000);
     auto* reply = m_network.get(request);
-    connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, urls, index, done]() {
         const auto data = reply->readAll();
         const auto error = reply->error();
         const auto errorText = reply->errorString();
         reply->deleteLater();
         if (error != QNetworkReply::NoError) {
+            if (index + 1 < urls.size()) {
+                requestJsonUrls(urls, index + 1, done);
+                return;
+            }
             done({}, errorText);
             return;
         }
@@ -1223,6 +1696,15 @@ void Backend::requestJson(const QString& url, std::function<void(const QJsonDocu
 
 void Backend::downloadFile(const QString& url, const QString& target, const QString& sha1,
                            std::function<void(bool, const QString&)> done) {
+    downloadFileUrls(urlCandidates(url), 0, target, sha1, done);
+}
+
+void Backend::downloadFileUrls(const QStringList& urls, int index, const QString& target, const QString& sha1,
+                               std::function<void(bool, const QString&)> done) {
+    if (index >= urls.size()) {
+        done(false, "所有下载源均下载失败");
+        return;
+    }
     if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
         done(false, fileErrorText("无法创建目录", QFileInfo(target).absolutePath(), QString()));
         return;
@@ -1236,6 +1718,7 @@ void Backend::downloadFile(const QString& url, const QString& target, const QStr
         done(false, fileErrorText("无法写入", part, detail));
         return;
     }
+    const QString url = urls[index];
     QNetworkRequest request{QUrl(url)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
@@ -1244,7 +1727,7 @@ void Backend::downloadFile(const QString& url, const QString& target, const QStr
     connect(reply, &QNetworkReply::readyRead, this, [file, reply]() {
         file->write(reply->readAll());
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, file, part, target, sha1, done]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, file, part, target, sha1, urls, index, done]() {
         const auto error = reply->error();
         const QString errorText = reply->errorString();
         const auto rest = reply->readAll();
@@ -1254,6 +1737,10 @@ void Backend::downloadFile(const QString& url, const QString& target, const QStr
         file->deleteLater();
         if (error != QNetworkReply::NoError) {
             QFile::remove(part);
+            if (index + 1 < urls.size()) {
+                downloadFileUrls(urls, index + 1, target, sha1, done);
+                return;
+            }
             done(false, "下载失败：" + errorText);
             return;
         }
@@ -1297,7 +1784,7 @@ void Backend::searchContentInternal(const QString& kind, const QString& query) {
     parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
     url.setQuery(parameters);
     setStatus("正在搜索 Modrinth（" + kind + "）…");
-    requestJson(url.toString(), [this, kind](const QJsonDocument& document, const QString& error) {
+    requestJsonUrls(urlCandidates(url.toString()), 0, [this, kind](const QJsonDocument& document, const QString& error) {
         if (!error.isEmpty()) {
             emit notice("Modrinth 搜索失败：" + error, true);
             setStatus("Mod 搜索失败");
@@ -1354,7 +1841,7 @@ void Backend::openContentDetail(const QString& kind, const QString& projectId) {
     };
 
     const QString safeId = QString::fromLatin1(QUrl::toPercentEncoding(id));
-    requestJson("https://api.modrinth.com/v2/project/" + safeId,
+    requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + safeId), 0,
                 [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
         if (generation != m_contentDetailGeneration) return;
         if (!error.isEmpty() || !document.isObject()) {
@@ -1389,7 +1876,7 @@ void Backend::openContentDetail(const QString& kind, const QString& projectId) {
         finishPart();
     });
 
-    requestJson("https://api.modrinth.com/v2/project/" + safeId + "/version",
+    requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + safeId + "/version"), 0,
                 [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
         if (generation != m_contentDetailGeneration) return;
         if (!error.isEmpty() || !document.isArray()) {
@@ -1441,40 +1928,10 @@ void Backend::closeContentDetail() {
 void Backend::installContentVersion(const QString& kind, const QString& projectId, const QString& versionId,
                                     const QString& title, const QString& instanceId) {
     if (kind == "modpack") {
-        installModpack(projectId, title, QString());
+        enqueueContent({"modpack", projectId, QString(), title, instanceId, QString()});
         return;
     }
-    if (m_contentBusy) {
-        emit notice("已有内容安装任务正在运行，请等待完成", true);
-        return;
-    }
-    if (!instanceExists(instanceId)) {
-        emit notice("请先在下载页选择目标实例，再点击安装", true);
-        return;
-    }
-    if (versionId.trimmed().isEmpty()) {
-        emit notice("缺少要安装的版本信息", true);
-        return;
-    }
-    const auto info = instanceInfo(instanceId);
-    if (info.gameVersion.isEmpty()) {
-        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
-        return;
-    }
-    if (kind == "mod" && info.loader != "fabric" && info.loader != "quilt" && info.loader != "forge"
-        && info.loader != "neoforge") {
-        emit notice("原版实例无法安装 Mod，请先给该版本安装 Fabric / Quilt / Forge / NeoForge 加载器", true);
-        return;
-    }
-    const QString label = kind == "shader" ? "光影" : "Mod";
-    startContentTask("正在下载指定版本 " + label + "： " + title + "…");
-    const ContentTarget target{kind, instanceId, info.gameVersion, info.loader, title};
-    auto seen = QSharedPointer<QSet<QString>>::create();
-    installContentProject(projectId, versionId, target, seen,
-                          [this, label, title, instanceId](bool ok, const QString& error) {
-        finishContentTask(ok, ok ? QString("已安装%1：%2 → 实例 %3").arg(label, title, instanceId)
-                                 : QString("%1安装失败：").arg(label) + error);
-    });
+    enqueueContent({kind, projectId, versionId, title, instanceId, QString()});
 }
 
 void Backend::installContentProject(const QString& projectId, const QString& forcedVersionId,
@@ -1536,12 +1993,12 @@ void Backend::installContentProject(const QString& projectId, const QString& for
         onVersion(picked);
     };
     if (!forcedVersionId.isEmpty()) {
-        requestJson("https://api.modrinth.com/v2/version/" + forcedVersionId,
+        requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/version/" + forcedVersionId), 0,
                     [handleFetch, projectId, forcedVersionId](const QJsonDocument& doc, const QString& error) {
                         handleFetch(doc, error, false, projectId, forcedVersionId);
                     });
     } else {
-        requestJson("https://api.modrinth.com/v2/project/" + projectId + "/version",
+        requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + projectId + "/version"), 0,
                     [handleFetch, projectId](const QJsonDocument& doc, const QString& error) {
                         handleFetch(doc, error, true, projectId, {});
                     });
@@ -1598,53 +2055,11 @@ void Backend::downloadContentFile(const QJsonObject& version, const ContentTarge
 }
 
 void Backend::installMod(const QString& projectId, const QString& title, const QString& instanceId) {
-    if (m_contentBusy) {
-        emit notice("已有内容安装任务正在运行，请等待完成", true);
-        return;
-    }
-    if (!instanceExists(instanceId)) {
-        emit notice("请先在下载页下方选择目标实例，再点击安装", true);
-        return;
-    }
-    const auto info = instanceInfo(instanceId);
-    if (info.gameVersion.isEmpty()) {
-        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
-        return;
-    }
-    if (info.loader != "fabric" && info.loader != "quilt" && info.loader != "forge" && info.loader != "neoforge") {
-        emit notice("原版实例无法安装 Mod，请先给该版本安装 Fabric / Quilt / Forge / NeoForge 加载器", true);
-        return;
-    }
-    startContentTask("正在查找适配实例的 Mod 版本…");
-    const ContentTarget target{"mod", instanceId, info.gameVersion, info.loader, title};
-    auto seen = QSharedPointer<QSet<QString>>::create();
-    installContentProject(projectId, {}, target, seen, [this, title, instanceId](bool ok, const QString& error) {
-        finishContentTask(ok, ok ? QString("已安装 Mod：%1 → 实例 %2").arg(title, instanceId)
-                                 : "Mod 安装失败：" + error);
-    });
+    enqueueContent({"mod", projectId, QString(), title, instanceId, QString()});
 }
 
 void Backend::installShader(const QString& projectId, const QString& title, const QString& instanceId) {
-    if (m_contentBusy) {
-        emit notice("已有内容安装任务正在运行，请等待完成", true);
-        return;
-    }
-    if (!instanceExists(instanceId)) {
-        emit notice("请先在下载页下方选择目标实例，再点击安装", true);
-        return;
-    }
-    const auto info = instanceInfo(instanceId);
-    if (info.gameVersion.isEmpty()) {
-        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
-        return;
-    }
-    startContentTask("正在查找适配实例的光影版本…");
-    const ContentTarget target{"shader", instanceId, info.gameVersion, info.loader, title};
-    auto seen = QSharedPointer<QSet<QString>>::create();
-    installContentProject(projectId, {}, target, seen, [this, title, instanceId](bool ok, const QString& error) {
-        finishContentTask(ok, ok ? QString("已安装光影：%1 → 实例 %2（需要 Iris 或 OptiFine 加载）").arg(title, instanceId)
-                                 : "光影安装失败：" + error);
-    });
+    enqueueContent({"shader", projectId, QString(), title, instanceId, QString()});
 }
 
 void Backend::resolveVersionUrl(const QString& gameVersion,
@@ -1695,7 +2110,7 @@ void Backend::installModpack(const QString& projectId, const QString& title, con
         return;
     }
     startContentTask("正在获取整合包信息…");
-    requestJson("https://api.modrinth.com/v2/project/" + projectId + "/version",
+    requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + projectId + "/version"), 0,
                 [this, projectId, title, slug](const QJsonDocument& document, const QString& error) {
         if (!error.isEmpty() || !document.isArray()) {
             finishContentTask(false, "整合包版本获取失败：" + error);
