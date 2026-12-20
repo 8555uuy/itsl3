@@ -122,3 +122,4 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 设置页：“更新与公告”卡片显示当前版本、状态、已就绪的更新卡、自动检查 / 自动下载开关、公告查看与刷新按钮、说明文案。
 - 截图：`39-update-and-announcement-test.png`、`40-home-announcement-test.png`、`41-dialog-queue.png`、`42-update-dialog-after-announcement.png`、`43-home-announcement-banner.png`。
 - 未在沙箱验证：Windows 实机的重启替换 exe、程序目录不可写降级、真实 GitHub 源的弱网表现。
+- Windows 布局修正：Wine（Windows 风格滚动条）实测公告弹窗出现横向滚动条，原因是滚动区子项用 `Layout` 边距 + `width: availableWidth` 在滚动条占位后溢出；改为外层 `Item` 用 anchors 留边距并禁用横向滚动条，复测弹窗无横向滚动条、卡片边距正常（截图 `45-windows-announcement-fixed.png`）。
