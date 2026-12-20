@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "core-release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-core",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ITSL3_BUILD_APP": "OFF",
+        "ITSL3_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-msvc",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build-windows",
+      "architecture": "x64",
+      "cacheVariables": {
+        "ITSL3_BUILD_APP": "ON",
+        "ITSL3_BUILD_TESTS": "ON"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+#pragma once
+#include <string>
+#include <vector>
+
+namespace itsl3 {
+
+/// 内置 ZIP 解压（基于 miniz，不依赖系统 tar/unzip）：
+/// 支持 stored / deflate 等 ZIP 2.0 常见压缩方式，校验 CRC32；
+/// 拒绝绝对路径、盘符与 ".." 越界条目，避免解压到目标目录之外。
+class ZipArchive {
+public:
+    /// 列出压缩包内的全部条目名（目录条目以 '/' 结尾）。
+    static std::vector<std::string> entries(const std::string& zipPath, std::string* error = nullptr);
+
+    /// 解压全部文件到 destDir；返回成功解压的文件数，打不开压缩包时返回 -1。
+    /// 单个损坏条目会跳过并计入 error，不会中断其余条目。
+    static int extractAll(const std::string& zipPath, const std::string& destDir, std::string* error = nullptr);
+
+    /// 把单个条目解压到 destDir 下的同名相对路径（安全校验同 extractAll）。
+    static bool extractEntry(const std::string& zipPath, const std::string& entryName,
+                             const std::string& destDir, std::string* error = nullptr);
+
+    /// 条目名是否安全（相对路径、不含盘符、不以 '/' 或 '\\' 开头、无 ".." 段）。
+    static bool isSafeEntryName(const std::string& name);
+};
+
+} // namespace itsl3

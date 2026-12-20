@@ -1,0 +1,1929 @@
+#include "Backend.h"
+#include "InstanceFiles.h"
+#include "itsl3/CrashDoctor.h"
+#include "itsl3/JavaRecommendation.h"
+#include "itsl3/ZipArchive.h"
+#include <QClipboard>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPainter>
+#include <QPainterPath>
+#include <QImage>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSettings>
+#include <QSharedPointer>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QStringList>
+#include <QSysInfo>
+#include <QTimer>
+#include <QUrlQuery>
+#include <QUuid>
+
+namespace {
+const char* kUserAgent = "itsl3/0.2.0 (modrinth content; contact: local)";
+
+QString sanitizeFileName(const QString& raw) {
+    QString name = QFileInfo(raw).fileName();
+    name.replace(QRegularExpression("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_");
+    name = name.trimmed();
+    if (name.isEmpty() || name == "." || name == "..") return "file";
+    return name;
+}
+
+QString sanitizeInstanceId(const QString& raw) {
+    QString out;
+    for (const QChar ch : raw.trimmed().toLower()) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') out += ch;
+        else if (!out.endsWith('-')) out += '-';
+    }
+    while (out.startsWith('-')) out.remove(0, 1);
+    while (out.endsWith('-')) out.chop(1);
+    if (out.isEmpty()) out = "modpack";
+    return out.left(48);
+}
+
+QString fileErrorText(const QString& action, const QString& path, const QString& detail) {
+    const QStorageInfo info(QFileInfo(path).absolutePath());
+    const QString space = info.isValid() ? QString("，该磁盘剩余 %1 MiB").arg(info.bytesAvailable() / (1024 * 1024)) : QString();
+    return action + "：" + path + (detail.isEmpty() ? QString() : "（" + detail + "）") + space;
+}
+
+QJsonObject pickContentVersion(const QJsonArray& versions, const QString& game, const QString& loader, bool requireLoader) {
+    QJsonObject fallback;
+    for (const auto& value : versions) {
+        const auto version = value.toObject();
+        bool gameOk = false;
+        for (const auto& g : version.value("game_versions").toArray()) {
+            if (g.toString() == game) {
+                gameOk = true;
+                break;
+            }
+        }
+        if (!gameOk) continue;
+        if (requireLoader) {
+            bool loaderOk = false;
+            for (const auto& l : version.value("loaders").toArray()) {
+                const QString name = l.toString().toLower();
+                if (name == loader || (loader == "quilt" && name == "fabric")) {
+                    loaderOk = true;
+                    break;
+                }
+            }
+            if (!loaderOk) continue;
+        }
+        if (version.value("version_type").toString() == "release") return version;
+        if (fallback.isEmpty()) fallback = version;
+    }
+    return fallback;
+}
+
+const char* kMsClientId = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
+const char* kMsScope = "XboxLive.signin offline_access";
+const char* kMsDeviceCodeUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+const char* kMsTokenUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+
+QList<QPair<QByteArray, QByteArray>> formHeaders() {
+    return {{"Content-Type", "application/x-www-form-urlencoded"}, {"Accept", "application/json"}};
+}
+
+QList<QPair<QByteArray, QByteArray>> jsonHeaders() {
+    return {{"Content-Type", "application/json"}, {"Accept", "application/json"}};
+}
+
+QByteArray formEncode(const QList<QPair<QByteArray, QByteArray>>& pairs) {
+    QByteArray out;
+    for (const auto& pair : pairs) {
+        if (!out.isEmpty()) out += '&';
+        // application/x-www-form-urlencoded：空格编码为 +
+        out += pair.first.toPercentEncoding() + '=' + pair.second.toPercentEncoding().replace("%20", "+");
+    }
+    return out;
+}
+
+QString xuiUhs(const QJsonObject& json) {
+    const auto xui = json.value("DisplayClaims").toObject().value("xui").toArray();
+    return xui.isEmpty() ? QString() : xui.first().toObject().value("uhs").toString();
+}
+
+QString xboxErrorText(qint64 xerr) {
+    switch (xerr) {
+    case 2148916233LL: return "该微软账号还没有 Xbox 档案，请先登录 xbox.com 创建";
+    case 2148916235LL: return "该微软账号所在地区无法使用 Xbox Live";
+    case 2148916236LL:
+    case 2148916237LL: return "该微软账号需要完成成人验证后才能登录";
+    case 2148916238LL: return "该微软账号是未成年人账号，需要加入微软家庭组后才能登录";
+    default: return {};
+    }
+}
+
+int copyDirectory(const QString& from, const QString& to) {
+    if (from.isEmpty() || !QDir(from).exists()) return 0;
+    int count = 0;
+    QDirIterator it(from, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString source = it.next();
+        const QString relative = QDir(from).relativeFilePath(source);
+        const QString target = to + "/" + relative;
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        QFile::remove(target);
+        if (QFile::copy(source, target)) ++count;
+    }
+    return count;
+}
+} // namespace
+
+Backend::Backend(QObject* parent) : QObject(parent) {
+    AppPaths::ensureDirectories();
+    connect(&m_repository, &VersionRepository::statusChanged, this, [this]() { setStatus(m_repository.status()); });
+    connect(&m_repository, &VersionRepository::installFinished, this, [this](bool success, const QString& message) {
+        emit notice(message, !success);
+        onRepositoryInstallFinished(success, message);
+    });
+    connect(&m_launcher, &GameLauncher::gameStarted, this, [this](const QString& id, const QString& log) {
+        setStatus(id + " 已启动");
+        emit notice("游戏进程已启动。日志：" + log, false);
+    });
+    connect(&m_launcher, &GameLauncher::startFailed, this, [this](const QString& message) {
+        setStatus(message);
+        emit notice(message, true);
+    });
+    m_repository.setDownloadOptions(setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
+                                    setting("download/shardCount", itsl3::DownloadScheduler::kDefaultShardCount).toInt());
+    connect(this, &Backend::accountsChanged, this, &Backend::prefetchAvatars);
+    prefetchAvatars();
+    m_msState = {{"active", false}, {"userCode", ""}, {"verificationUri", ""}, {"message", ""}, {"error", ""}};
+    m_msTimer = new QTimer(this);
+    m_msTimer->setSingleShot(true);
+    connect(m_msTimer, &QTimer::timeout, this, &Backend::pollMicrosoftToken);
+
+    connect(&m_java, &JavaManager::changed, this, &Backend::javaListChanged);
+    connect(&m_java, &JavaManager::scanningChanged, this, &Backend::javaScanningChanged);
+    connect(&m_java, &JavaManager::downloadingChanged, this, &Backend::javaDownloadingChanged);
+    connect(&m_java, &JavaManager::progressChanged, this, &Backend::javaProgressChanged);
+    connect(&m_java, &JavaManager::statusChanged, this, &Backend::javaStatusChanged);
+    connect(&m_java, &JavaManager::scanFinished, this, [this]() {
+        if (m_waitScanVersionId.isEmpty()) return;
+        const QString id = m_waitScanVersionId;
+        m_waitScanVersionId.clear();
+        launch(id);
+    });
+    connect(&m_java, &JavaManager::downloadFinished, this, [this](bool ok, const QString& path, const QString& error) {
+        if (!ok) {
+            m_pendingLaunchVersionId.clear();
+            const QString message = "Java 运行时下载失败：" + error;
+            setStatus(message);
+            emit notice(message, true);
+            return;
+        }
+        emit notice("Java 运行时已就绪：" + path, false);
+        if (m_pendingLaunchVersionId.isEmpty()) {
+            setStatus("Java 运行时已就绪，启动时将自动使用");
+            return;
+        }
+        const QString id = m_pendingLaunchVersionId;
+        m_pendingLaunchVersionId.clear();
+        launch(id);
+    });
+    connect(&m_repair, &GameRepair::runningChanged, this, &Backend::repairChanged);
+    connect(&m_repair, &GameRepair::progressChanged, this, &Backend::repairChanged);
+    connect(&m_repair, &GameRepair::statusChanged, this, &Backend::repairChanged);
+    connect(&m_repair, &GameRepair::reportChanged, this, &Backend::repairChanged);
+    connect(&m_repair, &GameRepair::finished, this, [this](bool ok, const QString& message) {
+        setStatus(message);
+        const int failed = m_repair.report().value("failed").toInt();
+        emit notice(message, !ok || failed > 0);
+    });
+    QTimer::singleShot(0, this, [this]() { m_java.scan(); });
+}
+
+void Backend::prefetchAvatars() {
+    for (const auto& value : m_accounts.accounts()) {
+        const auto account = value.toMap();
+        const QString url = account.value("avatarUrl").toString();
+        const QString kind = account.value("avatarKind", QStringLiteral("circle")).toString();
+        if (url.isEmpty() || m_avatarFetched.contains(url) || m_avatarPending.contains(url)) continue;
+        m_avatarPending.insert(url);
+        QNetworkRequest request{QUrl(url)};
+        request.setHeader(QNetworkRequest::UserAgentHeader, "itsl3/0.2.0");
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        auto* reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, kind]() {
+            m_avatarPending.remove(url);
+            m_avatarFetched.insert(url);
+            const auto data = reply->readAll();
+            const bool ok = reply->error() == QNetworkReply::NoError;
+            reply->deleteLater();
+            if (!ok) return;
+            QImage source;
+            if (!source.loadFromData(data)) return;
+            // 裁成 128px 圆形 PNG，供 QML Image 直接显示：正版皮肤取 8×8 头部区域，皮肤站头像居中裁切
+            constexpr int kSize = 128;
+            QImage canvas(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
+            canvas.fill(Qt::transparent);
+            QPainter painter(&canvas);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            QPainterPath clip;
+            clip.addEllipse(QRectF(0, 0, kSize, kSize));
+            painter.setClipPath(clip);
+            if (kind == "skin-head" && source.width() >= 16 && source.height() >= 16) {
+                const QImage head = source.copy(8, 8, 8, 8).scaled(kSize, kSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+                painter.drawImage(0, 0, head);
+            } else {
+                const QImage scaled = source.scaled(kSize, kSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                painter.drawImage(QPoint((kSize - scaled.width()) / 2, (kSize - scaled.height()) / 2), scaled);
+            }
+            painter.end();
+            const QString path = AccountStore::avatarCachePath(url);
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            if (canvas.save(path, "PNG")) emit accountsChanged();
+        });
+    }
+}
+
+QVariant Backend::setting(const QString& key, const QVariant& fallback) const {
+    const QVariant value = QSettings(AppPaths::settingsFile(), QSettings::IniFormat).value(key, fallback);
+    // INI 文件里的布尔值读出后可能是字符串 "true"/"false"，
+    // 直接绑定到 QML bool 属性时非空字符串会被当成 true，这里统一按 fallback 类型归一化。
+    if (fallback.typeId() == QMetaType::Bool) {
+        const QString text = value.toString().trimmed().toLower();
+        return text == "true" || text == "1" || text == "yes";
+    }
+    if (fallback.typeId() == QMetaType::Int) {
+        bool ok = false;
+        const int parsed = value.toInt(&ok);
+        return ok ? QVariant(parsed) : fallback;
+    }
+    return value;
+}
+
+void Backend::setSetting(const QString& key, const QVariant& value) {
+    QSettings settings(AppPaths::settingsFile(), QSettings::IniFormat);
+    settings.setValue(key, value);
+    settings.sync();
+    if (key == "download/source") {
+        m_repository.setSourceMode(static_cast<itsl3::SourceMode>(value.toInt()));
+    }
+    if (key == "download/parallelFiles" || key == "download/shardCount") {
+        m_repository.setDownloadOptions(
+            setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
+            setting("download/shardCount", itsl3::DownloadScheduler::kDefaultShardCount).toInt());
+    }
+    emit settingsChanged();
+}
+
+void Backend::setStatus(const QString& value) {
+    if (m_status == value) return;
+    m_status = value;
+    emit statusChanged();
+}
+
+// ---------------------------------------------------------------------------
+// 数据目录
+// ---------------------------------------------------------------------------
+
+void Backend::setCustomDataRoot(const QString& path) {
+    QString error;
+    if (!AppPaths::setCustomDataRoot(path, &error)) {
+        emit notice(error, true);
+        return;
+    }
+    emit settingsChanged();
+    emit notice(path.trimmed().isEmpty() ? "已恢复默认数据目录，重启启动器后生效"
+                                         : "数据目录已设为：" + AppPaths::customDataRoot() + "，重启启动器后生效",
+                false);
+}
+
+QString Backend::customDataRoot() const {
+    return AppPaths::customDataRoot();
+}
+
+QString Backend::defaultDataRoot() const {
+    return AppPaths::defaultDataRoot();
+}
+
+// ---------------------------------------------------------------------------
+// 实例设置
+// ---------------------------------------------------------------------------
+
+QVariantMap Backend::instanceConfig(const QString& id) const {
+    const QSettings settings(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    return QVariantMap{
+        {"name", settings.value("instance/name").toString()},
+        {"javaPath", settings.value("launch/javaPath").toString()},
+        {"memoryMb", settings.value("launch/memoryMb", 0).toInt()},
+        {"width", settings.value("launch/width", 0).toInt()},
+        {"height", settings.value("launch/height", 0).toInt()}
+    };
+}
+
+bool Backend::saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
+                                 int memoryMb, int width, int height) {
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    if (!QDir().mkpath(AppPaths::instanceDir(id))) {
+        emit notice(fileErrorText("无法创建实例目录", AppPaths::instanceDir(id), QString()), true);
+        return false;
+    }
+    QSettings settings(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    const auto putOrRemove = [&settings](const QString& key, const QVariant& value, bool keep) {
+        if (keep) settings.setValue(key, value);
+        else settings.remove(key);
+    };
+    putOrRemove("instance/name", name.trimmed(), !name.trimmed().isEmpty());
+    putOrRemove("launch/javaPath", javaPath.trimmed(), !javaPath.trimmed().isEmpty());
+    putOrRemove("launch/memoryMb", memoryMb, memoryMb > 0);
+    putOrRemove("launch/width", width, width > 0);
+    putOrRemove("launch/height", height, height > 0);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit notice("无法写入实例设置：" + AppPaths::instanceConfigPath(id), true);
+        return false;
+    }
+    m_repository.refreshInstalled();
+    emit notice("实例设置已保存：" + (name.trimmed().isEmpty() ? id : name.trimmed()), false);
+    return true;
+}
+
+QStringList Backend::dependentInstances(const QString& id) const {
+    QStringList dependents;
+    for (const auto& value : m_repository.installed()) {
+        const QString other = value.toMap().value("id").toString();
+        if (other.isEmpty() || other == id) continue;
+        QFile file(AppPaths::versionsDir() + "/" + other + "/" + other + ".json");
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        if (json.value("inheritsFrom").toString() == id) dependents << other;
+    }
+    return dependents;
+}
+
+QString Backend::renameInstance(const QString& id, const QString& newId) {
+    if (m_repository.busy()) {
+        emit notice("当前有下载或安装任务进行中，请等待完成后再重命名实例", true);
+        return {};
+    }
+    if (m_repair.running()) {
+        emit notice("文件校验进行中，请等待完成后再重命名实例", true);
+        return {};
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return {};
+    }
+    QString error;
+    if (!InstanceFiles::renameInstance(dataRoot(), id, newId, &error)) {
+        setStatus("重命名失败：" + error);
+        emit notice("重命名失败：" + error, true);
+        return {};
+    }
+    const QString renamed = newId.trimmed();
+    if (m_pendingLaunchVersionId == id) m_pendingLaunchVersionId = renamed;
+    if (m_waitScanVersionId == id) m_waitScanVersionId = renamed;
+    m_repository.refreshInstalled();
+    const QString message = "实例已重命名为：" + renamed;
+    setStatus(message);
+    emit notice(message, false);
+    return renamed;
+}
+
+QString Backend::copyInstance(const QString& id) {
+    if (m_repository.busy()) {
+        emit notice("当前有下载或安装任务进行中，请等待完成后再复制实例", true);
+        return {};
+    }
+    if (m_repair.running()) {
+        emit notice("文件校验进行中，请等待完成后再复制实例", true);
+        return {};
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return {};
+    }
+    QString newId;
+    QString error;
+    if (!InstanceFiles::copyInstance(dataRoot(), id, &newId, &error)) {
+        setStatus("复制实例失败：" + error);
+        emit notice("复制实例失败：" + error, true);
+        return {};
+    }
+    m_repository.refreshInstalled();
+    const QString message = "已复制实例：" + newId + "（可在“设置”中继续调整）";
+    setStatus(message);
+    emit notice(message, false);
+    return newId;
+}
+
+bool Backend::deleteInstance(const QString& id) {
+    if (m_repository.busy()) {
+        emit notice("当前有下载或安装任务进行中，请等待完成后再删除实例", true);
+        return false;
+    }
+    if (m_repair.running()) {
+        emit notice("文件校验进行中，请等待完成后再删除实例", true);
+        return false;
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    const QStringList dependents = dependentInstances(id);
+    if (!dependents.isEmpty()) {
+        emit notice(QString("无法删除 %1：有 %2 个加载器实例继承它（%3），请先删除它们")
+                        .arg(id).arg(dependents.size()).arg(dependents.join("、")), true);
+        return false;
+    }
+    QString error;
+    if (!InstanceFiles::removeInstance(dataRoot(), id, &error)) {
+        setStatus("删除实例失败：" + error);
+        emit notice("删除实例失败：" + error, true);
+        return false;
+    }
+    if (m_pendingLaunchVersionId == id) m_pendingLaunchVersionId.clear();
+    if (m_waitScanVersionId == id) m_waitScanVersionId.clear();
+    m_repository.refreshInstalled();
+    const QString message = "实例已删除：" + id;
+    setStatus(message);
+    emit notice(message, false);
+    return true;
+}
+
+void Backend::toggleFavorite(const QString& id) {
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return;
+    }
+    if (!QDir().mkpath(AppPaths::instanceDir(id))) {
+        emit notice(fileErrorText("无法创建实例目录", AppPaths::instanceDir(id), QString()), true);
+        return;
+    }
+    QSettings settings(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    const bool favorite = !settings.value("instance/favorite", false).toBool();
+    if (favorite) settings.setValue("instance/favorite", true);
+    else settings.remove("instance/favorite");
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit notice("无法写入实例设置：" + AppPaths::instanceConfigPath(id), true);
+        return;
+    }
+    m_repository.refreshInstalled();
+    emit notice(favorite ? "已收藏：" + id : "已取消收藏：" + id, false);
+}
+
+void Backend::repairInstance(const QString& id) {
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return;
+    }
+    if (m_repair.running()) {
+        emit notice("已有文件校验任务正在进行，请等待完成", true);
+        return;
+    }
+    if (m_repository.busy()) {
+        emit notice("当前有下载或安装任务进行中，请等待完成后再校验文件", true);
+        return;
+    }
+    m_repair.start(id, m_repository.sourceMode());
+}
+
+void Backend::dismissRepair() {
+    m_repair.dismiss();
+}
+
+bool Backend::instanceExists(const QString& id) const {
+    for (const auto& value : m_repository.installed()) {
+        if (value.toMap().value("id").toString() == id) return true;
+    }
+    return false;
+}
+
+Backend::InstanceInfo Backend::instanceInfo(const QString& instanceId) const {
+    InstanceInfo info;
+    const QSettings ini(AppPaths::instanceConfigPath(instanceId), QSettings::IniFormat);
+    info.gameVersion = ini.value("pack/gameVersion").toString().trimmed();
+    info.loader = ini.value("pack/loader").toString().trimmed().toLower();
+    if (!info.gameVersion.isEmpty() && !info.loader.isEmpty()) return info;
+
+    QString current = instanceId;
+    QString root = instanceId;
+    QJsonObject first;
+    bool firstSeen = false;
+    QSet<QString> seen;
+    for (int depth = 0; depth < 10 && !current.isEmpty() && !seen.contains(current); ++depth) {
+        seen.insert(current);
+        QFile file(AppPaths::versionsDir() + "/" + current + "/" + current + ".json");
+        if (!file.open(QIODevice::ReadOnly)) break;
+        const auto json = QJsonDocument::fromJson(file.readAll()).object();
+        if (!firstSeen) {
+            first = json;
+            firstSeen = true;
+        }
+        root = current;
+        const QString parent = json.value("inheritsFrom").toString();
+        if (parent.isEmpty()) break;
+        current = parent;
+    }
+    if (info.gameVersion.isEmpty()) info.gameVersion = root;
+    if (info.loader.isEmpty()) {
+        const QString idLower = instanceId.toLower();
+        const QString mainClass = first.value("mainClass").toString().toLower();
+        bool neoLibrary = false;
+        for (const auto& library : first.value("libraries").toArray()) {
+            if (library.toObject().value("name").toString().contains("neoforged", Qt::CaseInsensitive)) {
+                neoLibrary = true;
+                break;
+            }
+        }
+        if (idLower.contains("fabric") || mainClass.contains("fabricmc")) info.loader = "fabric";
+        else if (idLower.contains("quilt") || mainClass.contains("quiltmc")) info.loader = "quilt";
+        else if (idLower.contains("neoforge") || mainClass.contains("neoforge") || neoLibrary) info.loader = "neoforge";
+        else if (idLower.contains("forge") || mainClass.contains("bootstraplauncher")) info.loader = "forge";
+        else info.loader = "vanilla";
+    }
+    return info;
+}
+
+QString Backend::instanceSummary(const QString& id) const {
+    if (id.isEmpty()) return "尚未选择实例";
+    const auto info = instanceInfo(id);
+    QString loader = info.loader;
+    if (loader == "vanilla") loader = "原版";
+    else if (loader == "fabric") loader = "Fabric";
+    else if (loader == "quilt") loader = "Quilt";
+    else if (loader == "forge") loader = "Forge";
+    else if (loader == "neoforge") loader = "NeoForge";
+    return QString("MC %1 · %2").arg(info.gameVersion.isEmpty() ? "?" : info.gameVersion, loader);
+}
+
+// ---------------------------------------------------------------------------
+// 账号与启动
+// ---------------------------------------------------------------------------
+
+void Backend::addOfflineAccount(const QString& name) {
+    QString error;
+    const auto account = m_accounts.addOffline(name.trimmed(), &error);
+    if (account.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    emit accountsChanged();
+    emit notice("离线账号已创建", false);
+}
+
+void Backend::selectAccount(const QString& id) {
+    m_accounts.setCurrent(id);
+    emit accountsChanged();
+}
+
+void Backend::removeAccount(const QString& id) {
+    m_accounts.remove(id);
+    emit accountsChanged();
+}
+
+void Backend::authenticateExternal(const QString& server, const QString& username,
+                                   const QString& password, const QString& authlibPath) {
+    if (server.isEmpty() || username.isEmpty() || password.isEmpty()) {
+        emit notice("皮肤站地址、用户名和密码不能为空", true);
+        return;
+    }
+    if (!QFile::exists(authlibPath)) {
+        emit notice("请选择有效的 authlib-injector.jar；密码不会写入磁盘", true);
+        return;
+    }
+    QString base = server.trimmed();
+    while (base.endsWith('/')) base.chop(1);
+    QUrl url(base + "/authserver/authenticate");
+    if (!url.isValid() || url.scheme().isEmpty()) {
+        emit notice("皮肤站地址格式不正确", true);
+        return;
+    }
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setHeader(QNetworkRequest::UserAgentHeader, "itsl3/0.1.0");
+    const QJsonObject body{
+        {"agent", QJsonObject{{"name", "Minecraft"}, {"version", 1}}},
+        {"username", username}, {"password", password}, {"requestUser", true},
+        {"clientToken", QUuid::createUuid().toString(QUuid::WithoutBraces)}
+    };
+    setStatus("正在登录外置账号…");
+    auto* reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, base, authlibPath]() {
+        const auto data = reply->readAll();
+        const auto error = reply->error();
+        const auto errorText = reply->errorString();
+        reply->deleteLater();
+        if (error != QNetworkReply::NoError) {
+            const auto apiMessage = QJsonDocument::fromJson(data).object().value("errorMessage").toString();
+            emit notice("外置登录失败：" + (apiMessage.isEmpty() ? errorText : apiMessage), true);
+            setStatus("外置登录失败");
+            return;
+        }
+        const auto root = QJsonDocument::fromJson(data).object();
+        auto profile = root.value("selectedProfile").toObject();
+        if (profile.isEmpty()) {
+            const auto profiles = root.value("availableProfiles").toArray();
+            if (!profiles.isEmpty()) profile = profiles.first().toObject();
+        }
+        const auto token = root.value("accessToken").toString();
+        if (profile.isEmpty() || token.isEmpty()) {
+            emit notice("皮肤站未返回角色或访问令牌", true);
+            return;
+        }
+        m_accounts.addExternal(profile.value("name").toString(), profile.value("id").toString(),
+                               token, base, authlibPath);
+        emit accountsChanged();
+        setStatus("外置账号登录成功");
+        emit notice("外置账号登录成功，密码未保存", false);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 微软正版登录（OAuth 2.0 设备码 → Xbox Live → XSTS → Minecraft 服务）
+// ---------------------------------------------------------------------------
+
+void Backend::requestAuth(const QByteArray& method, const QUrl& url, const QByteArray& body,
+                          const QList<QPair<QByteArray, QByteArray>>& headers,
+                          std::function<void(const QJsonObject&, int, const QString&)> done) {
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, "itsl3/0.2.0");
+    request.setTransferTimeout(20000);
+    for (const auto& header : headers) request.setRawHeader(header.first, header.second);
+    QNetworkReply* reply = method == "POST" ? m_network.post(request, body) : m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+        const auto data = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString transportError = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
+        reply->deleteLater();
+        QJsonObject json;
+        const auto document = QJsonDocument::fromJson(data);
+        if (document.isObject()) json = document.object();
+        done(json, status, transportError);
+    });
+}
+
+void Backend::copyText(const QString& text) {
+    if (auto* clipboard = QGuiApplication::clipboard()) clipboard->setText(text);
+}
+
+void Backend::finishMicrosoftError(const QString& message) {
+    ++m_msGeneration;
+    if (m_msTimer) m_msTimer->stop();
+    m_msDeviceCode.clear();
+    m_msState = {{"active", false}, {"userCode", ""}, {"verificationUri", ""}, {"message", ""}, {"error", message}};
+    emit microsoftLoginChanged();
+    setStatus("微软登录未完成");
+    emit notice(message, true);
+}
+
+void Backend::startMicrosoftLogin() {
+    if (m_msState.value("active").toBool()) return;
+    ++m_msGeneration;
+    const int generation = m_msGeneration;
+    if (m_msTimer) m_msTimer->stop();
+    m_msDeviceCode.clear();
+    m_msState = {{"active", true}, {"userCode", ""}, {"verificationUri", ""}, {"message", "正在向微软请求设备码…"}, {"error", ""}};
+    emit microsoftLoginChanged();
+    setStatus("正在请求微软登录验证码…");
+    const QByteArray body = formEncode({{"client_id", kMsClientId}, {"scope", kMsScope}});
+    requestAuth("POST", QUrl(kMsDeviceCodeUrl), body, formHeaders(),
+        [this, generation](const QJsonObject& json, int status, const QString& transportError) {
+            if (generation != m_msGeneration) return;
+            const QString code = json.value("user_code").toString();
+            if (status < 200 || status >= 300 || code.isEmpty()) {
+                QString detail = json.value("error_description").toString();
+                if (detail.isEmpty()) detail = json.value("error").toString();
+                if (detail.isEmpty()) detail = transportError.isEmpty() ? "HTTP " + QString::number(status) : transportError;
+                finishMicrosoftError("获取微软登录验证码失败：" + detail);
+                return;
+            }
+            m_msDeviceCode = json.value("device_code").toString();
+            m_msInterval = qMax(1, json.value("interval").toInt(5));
+            m_msExpiresAt = QDateTime::currentMSecsSinceEpoch()
+                + qMax(60, json.value("expires_in").toInt(900)) * 1000LL;
+            m_msState = {
+                {"active", true},
+                {"userCode", code},
+                {"verificationUri", json.value("verification_uri").toString("https://www.microsoft.com/link")},
+                {"message", "在浏览器完成微软登录后会自动继续"},
+                {"error", ""}
+            };
+            emit microsoftLoginChanged();
+            setStatus("等待完成微软登录验证…");
+            if (m_msTimer) m_msTimer->start(m_msInterval * 1000);
+        });
+}
+
+void Backend::cancelMicrosoftLogin() {
+    if (!m_msState.value("active").toBool()) {
+        if (!m_msState.value("error").toString().isEmpty()) {
+            m_msState["error"] = "";
+            emit microsoftLoginChanged();
+        }
+        return;
+    }
+    ++m_msGeneration;
+    if (m_msTimer) m_msTimer->stop();
+    m_msDeviceCode.clear();
+    m_msState = {{"active", false}, {"userCode", ""}, {"verificationUri", ""}, {"message", ""}, {"error", ""}};
+    emit microsoftLoginChanged();
+    setStatus("已取消微软登录");
+}
+
+void Backend::pollMicrosoftToken() {
+    if (!m_msState.value("active").toBool() || m_msDeviceCode.isEmpty()) return;
+    if (QDateTime::currentMSecsSinceEpoch() >= m_msExpiresAt) {
+        finishMicrosoftError("微软登录验证码已过期，请重新开始");
+        return;
+    }
+    const int generation = m_msGeneration;
+    const QByteArray body = formEncode({
+        {"grant_type", "urn:ietf:params:oauth:grant-type:device_code"},
+        {"client_id", kMsClientId},
+        {"device_code", m_msDeviceCode.toUtf8()}
+    });
+    requestAuth("POST", QUrl(kMsTokenUrl), body, formHeaders(),
+        [this, generation](const QJsonObject& json, int status, const QString& transportError) {
+            if (generation != m_msGeneration) return;
+            const QString accessToken = json.value("access_token").toString();
+            if (status >= 200 && status < 300 && !accessToken.isEmpty()) {
+                if (m_msTimer) m_msTimer->stop();
+                const QString refreshToken = json.value("refresh_token").toString();
+                m_msState["message"] = "登录成功，正在验证 Xbox 与 Minecraft 档案…";
+                emit microsoftLoginChanged();
+                msStepXbox(accessToken, refreshToken, QString(), generation, true,
+                    [this, generation](bool ok, const QString& error, const QJsonObject& account) {
+                        if (generation != m_msGeneration) return;
+                        if (!ok) {
+                            finishMicrosoftError(error);
+                            return;
+                        }
+                        m_msDeviceCode.clear();
+                        m_msState = {{"active", false}, {"userCode", ""}, {"verificationUri", ""}, {"message", ""}, {"error", ""}};
+                        emit microsoftLoginChanged();
+                        setStatus("微软正版账号登录成功");
+                        emit notice("微软正版账号登录成功：" + account.value("name").toString(), false);
+                    });
+                return;
+            }
+            const QString error = json.value("error").toString();
+            if (error == "authorization_pending") {
+                if (m_msTimer) m_msTimer->start(m_msInterval * 1000);
+                return;
+            }
+            if (error == "slow_down") {
+                m_msInterval += 5;
+                if (m_msTimer) m_msTimer->start(m_msInterval * 1000);
+                return;
+            }
+            if (error == "expired_token") {
+                finishMicrosoftError("微软登录验证码已过期，请重新开始");
+                return;
+            }
+            if (error == "access_denied" || error == "authorization_declined") {
+                finishMicrosoftError("已取消微软登录授权");
+                return;
+            }
+            QString detail = json.value("error_description").toString();
+            if (detail.isEmpty()) detail = error.isEmpty() ? transportError : error;
+            if (detail.isEmpty()) detail = "HTTP " + QString::number(status);
+            finishMicrosoftError("微软登录失败：" + detail);
+        });
+}
+
+void Backend::refreshMicrosoftAccount(const QString& accountId, MsAuthDone done) {
+    const QJsonObject account = m_accounts.byId(accountId);
+    const QString refreshToken = account.value("refreshToken").toString();
+    if (account.isEmpty() || account.value("type").toString() != "microsoft") {
+        done(false, "微软账号不存在", QJsonObject());
+        return;
+    }
+    if (refreshToken.isEmpty()) {
+        done(false, "缺少刷新令牌，请重新登录", QJsonObject());
+        return;
+    }
+    const QByteArray body = formEncode({
+        {"client_id", kMsClientId},
+        {"grant_type", "refresh_token"},
+        {"refresh_token", refreshToken.toUtf8()},
+        {"scope", kMsScope}
+    });
+    requestAuth("POST", QUrl(kMsTokenUrl), body, formHeaders(),
+        [this, accountId, refreshToken, done](const QJsonObject& json, int status, const QString& transportError) {
+            const QString accessToken = json.value("access_token").toString();
+            if (status < 200 || status >= 300 || accessToken.isEmpty()) {
+                const QString error = json.value("error").toString();
+                QString detail = error == "invalid_grant" ? "登录凭据已过期，请重新登录" : error;
+                if (detail.isEmpty()) detail = transportError.isEmpty() ? "HTTP " + QString::number(status) : transportError;
+                done(false, detail, QJsonObject());
+                return;
+            }
+            const QString newRefresh = json.value("refresh_token").toString(refreshToken);
+            msStepXbox(accessToken, newRefresh, accountId, 0, false, done);
+        });
+}
+
+void Backend::msStepXbox(const QString& msAccess, const QString& msRefresh, const QString& existingId,
+                         int generation, bool interactive, MsAuthDone done) {
+    if (interactive && generation != m_msGeneration) return;
+    const QJsonObject payload{
+        {"Properties", QJsonObject{
+            {"AuthMethod", "RPS"},
+            {"SiteName", "user.auth.xboxlive.com"},
+            {"RpsTicket", "d=" + msAccess}
+        }},
+        {"RelyingParty", "http://auth.xboxlive.com"},
+        {"TokenType", "JWT"}
+    };
+    auto headers = jsonHeaders();
+    headers.append(QPair<QByteArray, QByteArray>{"x-xbl-contract-version", "1"});
+    requestAuth("POST", QUrl("https://user.auth.xboxlive.com/user/authenticate"),
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), headers,
+        [this, msRefresh, existingId, generation, interactive, done](const QJsonObject& json, int status, const QString& transportError) {
+            if (interactive && generation != m_msGeneration) return;
+            const QString token = json.value("Token").toString();
+            const QString uhs = xuiUhs(json);
+            if (status < 200 || status >= 300 || token.isEmpty() || uhs.isEmpty()) {
+                const qint64 xerr = json.value("XErr").toVariant().toLongLong();
+                QString detail = xboxErrorText(xerr);
+                if (detail.isEmpty()) detail = "Xbox Live 认证失败" + (transportError.isEmpty() ? "（HTTP " + QString::number(status) + "）" : "：" + transportError);
+                done(false, detail, QJsonObject());
+                return;
+            }
+            msStepXsts(token, uhs, msRefresh, existingId, generation, interactive, done);
+        });
+}
+
+void Backend::msStepXsts(const QString& xblToken, const QString& uhs, const QString& msRefresh,
+                         const QString& existingId, int generation, bool interactive, MsAuthDone done) {
+    if (interactive && generation != m_msGeneration) return;
+    const QJsonObject payload{
+        {"Properties", QJsonObject{
+            {"SandboxId", "RETAIL"},
+            {"UserTokens", QJsonArray{xblToken}}
+        }},
+        {"RelyingParty", "rp://api.minecraftservices.com/"},
+        {"TokenType", "JWT"}
+    };
+    requestAuth("POST", QUrl("https://xsts.auth.xboxlive.com/xsts/authorize"),
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), jsonHeaders(),
+        [this, uhs, msRefresh, existingId, generation, interactive, done](const QJsonObject& json, int status, const QString& transportError) {
+            if (interactive && generation != m_msGeneration) return;
+            const QString token = json.value("Token").toString();
+            QString xstsUhs = xuiUhs(json);
+            if (xstsUhs.isEmpty()) xstsUhs = uhs;
+            if (status < 200 || status >= 300 || token.isEmpty()) {
+                const qint64 xerr = json.value("XErr").toVariant().toLongLong();
+                QString detail = xboxErrorText(xerr);
+                if (detail.isEmpty()) detail = "Xbox XSTS 认证失败" + (transportError.isEmpty() ? "（HTTP " + QString::number(status) + "）" : "：" + transportError);
+                done(false, detail, QJsonObject());
+                return;
+            }
+            msStepMcLogin(token, xstsUhs, msRefresh, existingId, generation, interactive, done);
+        });
+}
+
+void Backend::msStepMcLogin(const QString& xstsToken, const QString& uhs, const QString& msRefresh,
+                            const QString& existingId, int generation, bool interactive, MsAuthDone done) {
+    if (interactive && generation != m_msGeneration) return;
+    const QJsonObject payload{
+        {"identityToken", "XBL3.0 x=" + uhs + ";" + xstsToken}
+    };
+    requestAuth("POST", QUrl("https://api.minecraftservices.com/authentication/login_with_xbox"),
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), jsonHeaders(),
+        [this, msRefresh, existingId, generation, interactive, done](const QJsonObject& json, int status, const QString& transportError) {
+            if (interactive && generation != m_msGeneration) return;
+            const QString token = json.value("access_token").toString();
+            if (status < 200 || status >= 300 || token.isEmpty()) {
+                QString detail = json.value("errorMessage").toString();
+                if (detail.isEmpty()) detail = json.value("error").toString();
+                if (detail.isEmpty()) detail = transportError.isEmpty() ? "HTTP " + QString::number(status) : transportError;
+                done(false, "Minecraft 服务登录失败：" + detail, QJsonObject());
+                return;
+            }
+            const qint64 expiresIn = json.value("expires_in").toVariant().toLongLong();
+            msStepProfile(token, msRefresh, expiresIn > 0 ? expiresIn : 86400, existingId, generation, interactive, done);
+        });
+}
+
+void Backend::msStepProfile(const QString& mcToken, const QString& msRefresh, qint64 expiresIn,
+                            const QString& existingId, int generation, bool interactive, MsAuthDone done) {
+    if (interactive && generation != m_msGeneration) return;
+    auto headers = jsonHeaders();
+    headers.append(QPair<QByteArray, QByteArray>{"Authorization", "Bearer " + mcToken.toUtf8()});
+    requestAuth("GET", QUrl("https://api.minecraftservices.com/minecraft/profile"), QByteArray(), headers,
+        [this, mcToken, msRefresh, expiresIn, existingId, generation, interactive, done](const QJsonObject& json, int status, const QString& transportError) {
+            if (interactive && generation != m_msGeneration) return;
+            if (status == 404) {
+                done(false, "该微软账号未拥有 Minecraft Java Edition，无法添加为正版账号", QJsonObject());
+                return;
+            }
+            const QString name = json.value("name").toString();
+            const QString uuid = json.value("id").toString();
+            if (status < 200 || status >= 300 || name.isEmpty() || uuid.isEmpty()) {
+                const QString detail = transportError.isEmpty() ? "HTTP " + QString::number(status) : transportError;
+                done(false, "读取 Minecraft 档案失败：" + detail, QJsonObject());
+                return;
+            }
+            QString skinUrl;
+            for (const auto& value : json.value("skins").toArray()) {
+                const auto skin = value.toObject();
+                const QString url = skin.value("url").toString();
+                if (url.isEmpty()) continue;
+                if (skin.value("state").toString().toUpper() == "ACTIVE") { skinUrl = url; break; }
+                if (skinUrl.isEmpty()) skinUrl = url;
+            }
+            const qint64 expiresAt = QDateTime::currentMSecsSinceEpoch() + expiresIn * 1000LL;
+            QJsonObject saved;
+            if (!existingId.isEmpty()) {
+                saved = m_accounts.updateMicrosoft(existingId, name, uuid, mcToken, msRefresh, expiresAt, skinUrl);
+                if (saved.isEmpty()) {
+                    done(false, "账号已被删除", QJsonObject());
+                    return;
+                }
+            } else {
+                saved = m_accounts.saveMicrosoft(name, uuid, mcToken, msRefresh, expiresAt, skinUrl);
+            }
+            // 返回含未加密访问令牌与头像信息的完整账号，供立即启动使用
+            const auto account = m_accounts.byId(saved.value("id").toString());
+            emit accountsChanged();
+            done(true, QString(), account.isEmpty() ? saved : account);
+        });
+}
+
+void Backend::launch(const QString& versionId) {
+    const auto account = m_accounts.current();
+    if (account.value("type").toString() != "microsoft") {
+        launchWithAccount(versionId, account);
+        return;
+    }
+    const qint64 expiresAt = account.value("expiresAt").toVariant().toLongLong();
+    const bool needsRefresh = account.value("token").toString().isEmpty()
+        || expiresAt <= QDateTime::currentMSecsSinceEpoch() + 5 * 60 * 1000LL;
+    if (!needsRefresh) {
+        launchWithAccount(versionId, account);
+        return;
+    }
+    if (account.value("refreshToken").toString().isEmpty()) {
+        const QString message = "微软账号登录已过期，请在账号页重新登录";
+        setStatus(message);
+        emit notice(message, true);
+        return;
+    }
+    const QString accountId = account.value("id").toString();
+    setStatus("正在续期微软登录…");
+    refreshMicrosoftAccount(accountId, [this, versionId, accountId](bool ok, const QString& error, const QJsonObject& updated) {
+        if (!ok) {
+            const QString message = "微软账号续期失败：" + error;
+            setStatus(message);
+            emit notice(message, true);
+            return;
+        }
+        auto fresh = m_accounts.byId(accountId);
+        if (fresh.isEmpty()) return;
+        if (updated.value("token").toString().isEmpty()) fresh = updated;
+        launchWithAccount(versionId, fresh);
+    });
+}
+
+void Backend::launchWithAccount(const QString& versionId, const QJsonObject& account) {
+    const auto config = instanceConfig(versionId);
+    QString javaPath = config.value("javaPath").toString().trimmed();
+    if (javaPath.isEmpty()) javaPath = setting("launch/javaPath").toString().trimmed();
+    const int memoryMb = [&] {
+        const int value = config.value("memoryMb").toInt();
+        return value > 0 ? value : setting("launch/memoryMb", 4096).toInt();
+    }();
+    const int width = [&] {
+        const int value = config.value("width").toInt();
+        return value > 0 ? value : setting("launch/width", 854).toInt();
+    }();
+    const int height = [&] {
+        const int value = config.value("height").toInt();
+        return value > 0 ? value : setting("launch/height", 480).toInt();
+    }();
+
+    const QString gameVersion = instanceInfo(versionId).gameVersion;
+    const int feature = recommendedJava(gameVersion);
+
+    // 自动模式需要依赖扫描结果；扫描尚未结束时先等待，避免误判为“没有 Java”而重复下载
+    if (javaPath.isEmpty() && m_java.scanning()) {
+        m_waitScanVersionId = versionId;
+        setStatus("正在扫描 Java 环境…");
+        return;
+    }
+
+    if (!javaPath.isEmpty()) {
+        int major = m_java.majorOf(javaPath);
+        if (major <= 0) major = m_java.probeMajorSync(javaPath);
+        if (major <= 0) {
+            emit notice("找不到可用的 Java：" + javaPath + "，已改为自动选择运行时", true);
+            javaPath.clear();
+        } else if (major < feature) {
+            const QString message = QString("Java 版本不匹配：%1 需要 Java %2，当前指定的是 Java %3。请在“设置 → Java 与启动”中切换为自动选择或下载对应运行时")
+                                        .arg(gameVersion.isEmpty() ? versionId : gameVersion)
+                                        .arg(feature).arg(major);
+            setStatus(message);
+            emit notice(message, true);
+            return;
+        }
+    }
+
+    if (javaPath.isEmpty()) {
+        const QString best = m_java.bestPathFor(feature);
+        const int bestMajor = best.isEmpty() ? 0 : m_java.majorOf(best);
+        if (!best.isEmpty() && bestMajor >= feature) {
+            javaPath = best;
+        } else {
+            if (m_java.downloading()) {
+                const QString message = QString("正在下载 Java %1 运行时，请稍候再启动").arg(feature);
+                setStatus(message);
+                emit notice(message, true);
+                return;
+            }
+            m_pendingLaunchVersionId = versionId;
+            const QString message = QString("未找到合适的 Java %1，正在自动下载运行时，完成后将自动启动").arg(feature);
+            setStatus(message);
+            emit notice(message, false);
+            m_java.download(feature);
+            return;
+        }
+    }
+    setStatus("正在启动 " + versionId + "（" + QFileInfo(javaPath).fileName() + "）…");
+    m_launcher.launch(versionId, account, javaPath, memoryMb, width, height);
+}
+
+int Backend::recommendedJava(const QString& version) const {
+    return itsl3::JavaRecommendation::featureForGameVersion(version.toStdString());
+}
+
+QString Backend::scanJava() const {
+    const auto configured = setting("launch/javaPath").toString().trimmed();
+    if (!configured.isEmpty()) return configured;
+    const auto best = m_java.bestPathFor(recommendedJava({}));
+    return best.isEmpty() ? QStandardPaths::findExecutable("java") : best;
+}
+
+void Backend::rescanJava() {
+    m_java.scan();
+}
+
+void Backend::downloadJava(int feature) {
+    m_java.download(feature);
+}
+
+void Backend::selectJava(const QString& path) {
+    setSetting("launch/javaPath", path.trimmed());
+    emit javaListChanged();
+}
+
+QVariantList Backend::diagnose(const QString& log) const {
+    QVariantList result;
+    for (const auto& item : itsl3::CrashDoctor::analyze(log.left(20 * 1024 * 1024).toStdString())) {
+        result.push_back(QVariantMap{
+            {"ruleId", QString::fromStdString(item.ruleId)},
+            {"summary", QString::fromStdString(item.summary)},
+            {"evidence", QString::fromStdString(item.evidence)},
+            {"suggestions", QString::fromStdString([&item] {
+                std::string text;
+                for (const auto& suggestion : item.suggestions) text += "• " + suggestion + "\n";
+                return text;
+            }())}
+        });
+    }
+    return result;
+}
+
+void Backend::openFeedback(const QString& title, const QString& type,
+                           const QString& description, const QString& steps, bool includeEnvironment) {
+    if (title.trimmed().isEmpty() || description.trimmed().isEmpty()) {
+        emit notice("请填写问题标题与描述", true);
+        return;
+    }
+    QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
+    if (includeEnvironment) {
+        body += "\n\n## 环境信息\n- itsl3: 0.1.0\n- OS: " + QSysInfo::prettyProductName()
+                + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
+    }
+    QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();
+    QUrl url(repo + "/issues/new");
+    QUrlQuery query;
+    query.addQueryItem("title", "[" + type + "] " + title);
+    query.addQueryItem("body", body);
+    url.setQuery(query);
+    QDesktopServices::openUrl(url);
+}
+
+void Backend::openUrl(const QString& url) { QDesktopServices::openUrl(QUrl(url)); }
+
+void Backend::openDataFolder() { QDesktopServices::openUrl(QUrl::fromLocalFile(AppPaths::dataRoot())); }
+
+QString Backend::readTextFile(const QString& path) const {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+QString Backend::readLatestLog() const {
+    QDir dir(AppPaths::logsDir());
+    const auto files = dir.entryInfoList({"*.log"}, QDir::Files, QDir::Time);
+    if (files.isEmpty()) return {};
+    QFile file(files.first().absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    constexpr qint64 kTailBytes = 16384;
+    if (file.size() > kTailBytes) file.seek(file.size() - kTailBytes);
+    return QString::fromUtf8(file.readAll());
+}
+
+// ---------------------------------------------------------------------------
+// 下载中心：Mod / 光影 / 整合包（Modrinth）
+// ---------------------------------------------------------------------------
+
+void Backend::setContentBusy(bool value) {
+    if (m_contentBusy == value) return;
+    m_contentBusy = value;
+    emit contentBusyChanged();
+}
+
+void Backend::setContentStatus(const QString& value) {
+    if (m_contentStatus == value) return;
+    m_contentStatus = value;
+    emit contentStatusChanged();
+}
+
+void Backend::startContentTask(const QString& status) {
+    setContentBusy(true);
+    setContentStatus(status);
+}
+
+void Backend::finishContentTask(bool ok, const QString& message) {
+    setContentBusy(false);
+    setContentStatus(message);
+    emit notice(message, !ok);
+}
+
+void Backend::requestJson(const QString& url, std::function<void(const QJsonDocument&, const QString&)> done) {
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setTransferTimeout(30000);
+    auto* reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+        const auto data = reply->readAll();
+        const auto error = reply->error();
+        const auto errorText = reply->errorString();
+        reply->deleteLater();
+        if (error != QNetworkReply::NoError) {
+            done({}, errorText);
+            return;
+        }
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(data, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            done({}, "服务返回的数据无法解析");
+            return;
+        }
+        done(document, {});
+    });
+}
+
+void Backend::downloadFile(const QString& url, const QString& target, const QString& sha1,
+                           std::function<void(bool, const QString&)> done) {
+    if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
+        done(false, fileErrorText("无法创建目录", QFileInfo(target).absolutePath(), QString()));
+        return;
+    }
+    const QString part = target + ".itsl3-part";
+    QFile::remove(part);
+    auto* file = new QFile(part);
+    if (!file->open(QIODevice::WriteOnly)) {
+        const QString detail = file->errorString();
+        file->deleteLater();
+        done(false, fileErrorText("无法写入", part, detail));
+        return;
+    }
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    request.setTransferTimeout(120000);
+    auto* reply = m_network.get(request);
+    connect(reply, &QNetworkReply::readyRead, this, [file, reply]() {
+        file->write(reply->readAll());
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, file, part, target, sha1, done]() {
+        const auto error = reply->error();
+        const QString errorText = reply->errorString();
+        const auto rest = reply->readAll();
+        if (!rest.isEmpty()) file->write(rest);
+        reply->deleteLater();
+        file->close();
+        file->deleteLater();
+        if (error != QNetworkReply::NoError) {
+            QFile::remove(part);
+            done(false, "下载失败：" + errorText);
+            return;
+        }
+        if (!sha1.isEmpty()) {
+            QFile check(part);
+            QString actual;
+            if (check.open(QIODevice::ReadOnly)) {
+                actual = QString::fromLatin1(QCryptographicHash::hash(check.readAll(), QCryptographicHash::Sha1).toHex());
+                check.close();
+            }
+            if (actual != sha1.toLower()) {
+                QFile::remove(part);
+                done(false, "文件校验失败（SHA1 不匹配）");
+                return;
+            }
+        }
+        QFile::remove(target);
+        if (!QFile::rename(part, target)) {
+            QFile::remove(part);
+            done(false, fileErrorText("无法写入", target, "重命名临时文件失败"));
+            return;
+        }
+        done(true, {});
+    });
+}
+
+void Backend::searchContent(const QString& kind, const QString& query) {
+    searchContentInternal(kind, query);
+}
+
+void Backend::searchMods(const QString& query) {
+    searchContentInternal("mod", query);
+}
+
+void Backend::searchContentInternal(const QString& kind, const QString& query) {
+    if (kind != "mod" && kind != "shader" && kind != "modpack") return;
+    QUrl url("https://api.modrinth.com/v2/search");
+    QUrlQuery parameters;
+    if (!query.trimmed().isEmpty()) parameters.addQueryItem("query", query.trimmed());
+    parameters.addQueryItem("limit", "24");
+    parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
+    url.setQuery(parameters);
+    setStatus("正在搜索 Modrinth（" + kind + "）…");
+    requestJson(url.toString(), [this, kind](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty()) {
+            emit notice("Modrinth 搜索失败：" + error, true);
+            setStatus("Mod 搜索失败");
+            return;
+        }
+        QVariantList results;
+        for (const auto& value : document.object().value("hits").toArray()) {
+            const auto hit = value.toObject();
+            results.push_back(QVariantMap{
+                {"id", hit.value("project_id").toString()},
+                {"slug", hit.value("slug").toString()},
+                {"title", hit.value("title").toString()},
+                {"description", hit.value("description").toString()},
+                {"downloads", hit.value("downloads").toInt()},
+                {"icon", hit.value("icon_url").toString()},
+                {"author", hit.value("author").toString()},
+                {"categories", hit.value("categories").toArray().toVariantList()}
+            });
+        }
+        m_contentResults.insert(kind, results);
+        emit contentResultsChanged();
+        if (kind == "mod") {
+            m_modResults = results;
+            emit modResultsChanged();
+        }
+        setStatus(QString("找到 %1 个结果").arg(results.size()));
+    });
+}
+
+QString Backend::instanceGameVersion(const QString& id) const {
+    return instanceInfo(id).gameVersion;
+}
+
+QString Backend::instanceLoader(const QString& id) const {
+    return instanceInfo(id).loader;
+}
+
+void Backend::openContentDetail(const QString& kind, const QString& projectId) {
+    if ((kind != "mod" && kind != "shader" && kind != "modpack") || projectId.trimmed().isEmpty()) return;
+    ++m_contentDetailGeneration;
+    const int generation = m_contentDetailGeneration;
+    const QString id = projectId.trimmed();
+    m_contentDetail.clear();
+    m_contentVersions.clear();
+    m_contentDetailBusy = true;
+    m_contentDetailPending = 2;
+    emit contentDetailChanged();
+
+    auto finishPart = [this, generation]() {
+        if (generation != m_contentDetailGeneration) return;
+        if (m_contentDetailPending > 0) --m_contentDetailPending;
+        if (m_contentDetailPending == 0) m_contentDetailBusy = false;
+        emit contentDetailChanged();
+    };
+
+    const QString safeId = QString::fromLatin1(QUrl::toPercentEncoding(id));
+    requestJson("https://api.modrinth.com/v2/project/" + safeId,
+                [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
+        if (generation != m_contentDetailGeneration) return;
+        if (!error.isEmpty() || !document.isObject()) {
+            m_contentDetail = QVariantMap{{"error", error.isEmpty() ? QString("项目信息格式错误") : error}};
+            m_contentDetailPending = 1;
+            finishPart();
+            return;
+        }
+        const auto project = document.object();
+        QVariantMap detail;
+        detail.insert("id", project.value("id").toString());
+        detail.insert("slug", project.value("slug").toString());
+        detail.insert("title", project.value("title").toString());
+        detail.insert("description", project.value("description").toString());
+        QString body = project.value("body").toString();
+        if (body.size() > 1200) body = body.left(1200) + "…";
+        detail.insert("body", body);
+        detail.insert("icon", project.value("icon_url").toString());
+        detail.insert("author", project.value("author").toString());
+        detail.insert("downloads", project.value("downloads").toDouble());
+        detail.insert("categories", project.value("categories").toArray().toVariantList());
+        detail.insert("loaders", project.value("loaders").toArray().toVariantList());
+        detail.insert("gameVersions", project.value("game_versions").toArray().toVariantList());
+        detail.insert("updated", project.value("updated").toString());
+        detail.insert("published", project.value("published").toString());
+        detail.insert("sourceUrl", project.value("source_url").toString());
+        detail.insert("issuesUrl", project.value("issues_url").toString());
+        detail.insert("wikiUrl", project.value("wiki_url").toString());
+        detail.insert("projectType", project.value("project_type").toString());
+        detail.insert("license", project.value("license").toObject().value("name").toString());
+        m_contentDetail = detail;
+        finishPart();
+    });
+
+    requestJson("https://api.modrinth.com/v2/project/" + safeId + "/version",
+                [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
+        if (generation != m_contentDetailGeneration) return;
+        if (!error.isEmpty() || !document.isArray()) {
+            m_contentVersions.clear();
+            if (m_contentDetail.isEmpty() && !error.isEmpty()) {
+                m_contentDetail = QVariantMap{{"error", error}};
+            }
+            finishPart();
+            return;
+        }
+        QVariantList versions;
+        for (const auto& value : document.array()) {
+            const auto version = value.toObject();
+            QVariantMap entry;
+            entry.insert("id", version.value("id").toString());
+            entry.insert("name", version.value("version_number").toString());
+            entry.insert("versionName", version.value("name").toString());
+            entry.insert("type", version.value("version_type").toString());
+            entry.insert("gameVersions", version.value("game_versions").toArray().toVariantList());
+            entry.insert("loaders", version.value("loaders").toArray().toVariantList());
+            entry.insert("date", version.value("date_published").toString());
+            entry.insert("downloads", version.value("downloads").toDouble());
+            QJsonObject file;
+            for (const auto& f : version.value("files").toArray()) {
+                const auto obj = f.toObject();
+                if (file.isEmpty() || obj.value("primary").toBool(false)) file = obj;
+                if (obj.value("primary").toBool(false)) break;
+            }
+            entry.insert("filename", file.value("filename").toString());
+            entry.insert("size", file.value("size").toDouble());
+            entry.insert("url", file.value("url").toString());
+            entry.insert("sha1", file.value("hashes").toObject().value("sha1").toString());
+            versions.push_back(entry);
+        }
+        m_contentVersions = versions;
+        finishPart();
+    });
+}
+
+void Backend::closeContentDetail() {
+    ++m_contentDetailGeneration;
+    m_contentDetail.clear();
+    m_contentVersions.clear();
+    m_contentDetailBusy = false;
+    m_contentDetailPending = 0;
+    emit contentDetailChanged();
+}
+
+void Backend::installContentVersion(const QString& kind, const QString& projectId, const QString& versionId,
+                                    const QString& title, const QString& instanceId) {
+    if (kind == "modpack") {
+        installModpack(projectId, title, QString());
+        return;
+    }
+    if (m_contentBusy) {
+        emit notice("已有内容安装任务正在运行，请等待完成", true);
+        return;
+    }
+    if (!instanceExists(instanceId)) {
+        emit notice("请先在下载页选择目标实例，再点击安装", true);
+        return;
+    }
+    if (versionId.trimmed().isEmpty()) {
+        emit notice("缺少要安装的版本信息", true);
+        return;
+    }
+    const auto info = instanceInfo(instanceId);
+    if (info.gameVersion.isEmpty()) {
+        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
+        return;
+    }
+    if (kind == "mod" && info.loader != "fabric" && info.loader != "quilt" && info.loader != "forge"
+        && info.loader != "neoforge") {
+        emit notice("原版实例无法安装 Mod，请先给该版本安装 Fabric / Quilt / Forge / NeoForge 加载器", true);
+        return;
+    }
+    const QString label = kind == "shader" ? "光影" : "Mod";
+    startContentTask("正在下载指定版本 " + label + "： " + title + "…");
+    const ContentTarget target{kind, instanceId, info.gameVersion, info.loader, title};
+    auto seen = QSharedPointer<QSet<QString>>::create();
+    installContentProject(projectId, versionId, target, seen,
+                          [this, label, title, instanceId](bool ok, const QString& error) {
+        finishContentTask(ok, ok ? QString("已安装%1：%2 → 实例 %3").arg(label, title, instanceId)
+                                 : QString("%1安装失败：").arg(label) + error);
+    });
+}
+
+void Backend::installContentProject(const QString& projectId, const QString& forcedVersionId,
+                                    const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                    std::function<void(bool, const QString&)> done) {
+    if (seen->contains(projectId)) {
+        done(true, {});
+        return;
+    }
+    seen->insert(projectId);
+    auto onVersion = [this, target, seen, done](const QJsonObject& version) {
+        const QString realProject = version.value("project_id").toString();
+        if (!realProject.isEmpty()) seen->insert(realProject);
+        QVector<QPair<QString, QString>> deps;
+        for (const auto& value : version.value("dependencies").toArray()) {
+            const auto dep = value.toObject();
+            if (dep.value("dependency_type").toString() != "required") continue;
+            QString depProject = dep.value("project_id").toString();
+            const QString depVersion = dep.value("version_id").toString();
+            if (depProject.isEmpty() && depVersion.isEmpty()) continue;
+            if (depProject.isEmpty()) depProject = "version:" + depVersion;
+            deps.push_back({depProject, depVersion});
+        }
+        installContentDependencies(deps, 0, target, seen,
+            [this, version, target, done](bool ok, const QString& error) {
+                if (!ok) {
+                    done(false, error);
+                    return;
+                }
+                downloadContentFile(version, target, done);
+            });
+    };
+    auto handleFetch = [this, target, done, onVersion](const QJsonDocument& document, const QString& error,
+                                                       bool expectArray, const QString& projectId,
+                                                       const QString& forcedVersionId) {
+        if (!error.isEmpty()) {
+            done(false, "Modrinth 请求失败：" + error);
+            return;
+        }
+        if (!forcedVersionId.isEmpty()) {
+            if (!document.isObject()) {
+                done(false, "Modrinth 版本信息格式错误");
+                return;
+            }
+            onVersion(document.object());
+            return;
+        }
+        if (!document.isArray()) {
+            done(false, "Modrinth 版本列表格式错误");
+            return;
+        }
+        const auto picked = pickContentVersion(document.array(), target.gameVersion, target.loader, target.kind == "mod");
+        if (picked.isEmpty()) {
+            done(false, QString("未找到适配 Minecraft %1%2 的版本")
+                           .arg(target.gameVersion,
+                                target.kind == "mod" ? " / " + target.loader : QString()));
+            return;
+        }
+        onVersion(picked);
+    };
+    if (!forcedVersionId.isEmpty()) {
+        requestJson("https://api.modrinth.com/v2/version/" + forcedVersionId,
+                    [handleFetch, projectId, forcedVersionId](const QJsonDocument& doc, const QString& error) {
+                        handleFetch(doc, error, false, projectId, forcedVersionId);
+                    });
+    } else {
+        requestJson("https://api.modrinth.com/v2/project/" + projectId + "/version",
+                    [handleFetch, projectId](const QJsonDocument& doc, const QString& error) {
+                        handleFetch(doc, error, true, projectId, {});
+                    });
+    }
+}
+
+void Backend::installContentDependencies(const QVector<QPair<QString, QString>>& deps, int index,
+                                         const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                         std::function<void(bool, const QString&)> done) {
+    if (index >= deps.size()) {
+        done(true, {});
+        return;
+    }
+    const auto dep = deps[index];
+    installContentProject(dep.first, dep.second, target, seen,
+        [this, deps, index, target, seen, done](bool ok, const QString& error) {
+            if (!ok) {
+                done(false, "前置依赖安装失败：" + error);
+                return;
+            }
+            installContentDependencies(deps, index + 1, target, seen, done);
+        });
+}
+
+void Backend::downloadContentFile(const QJsonObject& version, const ContentTarget& target,
+                                  std::function<void(bool, const QString&)> done) {
+    QJsonObject file;
+    for (const auto& value : version.value("files").toArray()) {
+        const auto entry = value.toObject();
+        if (entry.value("primary").toBool(false)) {
+            file = entry;
+            break;
+        }
+    }
+    if (file.isEmpty() && !version.value("files").toArray().isEmpty()) {
+        file = version.value("files").toArray().first().toObject();
+    }
+    // Modrinth v2 新字段为 files[].url（旧版为 downloads 数组），两者都兼容
+    const auto downloads = file.value("downloads").toArray();
+    const QString url = downloads.isEmpty() ? file.value("url").toString() : downloads.first().toString();
+    if (file.isEmpty() || url.isEmpty()) {
+        done(false, "该版本没有可下载的文件");
+        return;
+    }
+    const QString filename = sanitizeFileName(file.value("filename").toString());
+    const QString sha1 = file.value("hashes").toObject().value("sha1").toString();
+    const QString folder = target.kind == "shader" ? "/shaderpacks" : "/mods";
+    const QString path = AppPaths::instanceDir(target.instanceId) + folder + "/" + filename;
+    setContentStatus(QString("正在下载 %1 → 实例 %2…").arg(filename, target.instanceId));
+    downloadFile(url, path, sha1, [done, filename](bool ok, const QString& error) {
+        if (!ok) done(false, filename + "：" + error);
+        else done(true, {});
+    });
+}
+
+void Backend::installMod(const QString& projectId, const QString& title, const QString& instanceId) {
+    if (m_contentBusy) {
+        emit notice("已有内容安装任务正在运行，请等待完成", true);
+        return;
+    }
+    if (!instanceExists(instanceId)) {
+        emit notice("请先在下载页下方选择目标实例，再点击安装", true);
+        return;
+    }
+    const auto info = instanceInfo(instanceId);
+    if (info.gameVersion.isEmpty()) {
+        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
+        return;
+    }
+    if (info.loader != "fabric" && info.loader != "quilt" && info.loader != "forge" && info.loader != "neoforge") {
+        emit notice("原版实例无法安装 Mod，请先给该版本安装 Fabric / Quilt / Forge / NeoForge 加载器", true);
+        return;
+    }
+    startContentTask("正在查找适配实例的 Mod 版本…");
+    const ContentTarget target{"mod", instanceId, info.gameVersion, info.loader, title};
+    auto seen = QSharedPointer<QSet<QString>>::create();
+    installContentProject(projectId, {}, target, seen, [this, title, instanceId](bool ok, const QString& error) {
+        finishContentTask(ok, ok ? QString("已安装 Mod：%1 → 实例 %2").arg(title, instanceId)
+                                 : "Mod 安装失败：" + error);
+    });
+}
+
+void Backend::installShader(const QString& projectId, const QString& title, const QString& instanceId) {
+    if (m_contentBusy) {
+        emit notice("已有内容安装任务正在运行，请等待完成", true);
+        return;
+    }
+    if (!instanceExists(instanceId)) {
+        emit notice("请先在下载页下方选择目标实例，再点击安装", true);
+        return;
+    }
+    const auto info = instanceInfo(instanceId);
+    if (info.gameVersion.isEmpty()) {
+        emit notice("无法识别实例 " + instanceId + " 的游戏版本", true);
+        return;
+    }
+    startContentTask("正在查找适配实例的光影版本…");
+    const ContentTarget target{"shader", instanceId, info.gameVersion, info.loader, title};
+    auto seen = QSharedPointer<QSet<QString>>::create();
+    installContentProject(projectId, {}, target, seen, [this, title, instanceId](bool ok, const QString& error) {
+        finishContentTask(ok, ok ? QString("已安装光影：%1 → 实例 %2（需要 Iris 或 OptiFine 加载）").arg(title, instanceId)
+                                 : "光影安装失败：" + error);
+    });
+}
+
+void Backend::resolveVersionUrl(const QString& gameVersion,
+                                std::function<void(const QString&, const QString&)> done) {
+    for (const auto& value : m_repository.versions()) {
+        const auto item = value.toMap();
+        if (item.value("id").toString() == gameVersion) {
+            done(item.value("url").toString(), {});
+            return;
+        }
+    }
+    const QStringList manifests{
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+        "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"
+    };
+    auto head = QSharedPointer<QStringList>::create(manifests);
+    auto step = QSharedPointer<std::function<void(int)>>::create();
+    *step = [this, gameVersion, done, head, step](int index) {
+        if (index >= head->size()) {
+            done({}, "未找到 Minecraft " + gameVersion + " 的版本信息");
+            return;
+        }
+        requestJson((*head)[index], [this, index, gameVersion, done, step](const QJsonDocument& document, const QString& error) {
+            if (!error.isEmpty() || !document.isObject()) {
+                (*step)(index + 1);
+                return;
+            }
+            for (const auto& value : document.object().value("versions").toArray()) {
+                const auto item = value.toObject();
+                if (item.value("id").toString() == gameVersion) {
+                    done(item.value("url").toString(), {});
+                    return;
+                }
+            }
+            done({}, "版本清单中不存在 Minecraft " + gameVersion);
+        });
+    };
+    (*step)(0);
+}
+
+void Backend::installModpack(const QString& projectId, const QString& title, const QString& slug) {
+    if (m_contentBusy) {
+        emit notice("已有内容安装任务正在运行，请等待完成", true);
+        return;
+    }
+    if (m_repository.busy()) {
+        emit notice("版本安装任务正在运行，请稍后再安装整合包", true);
+        return;
+    }
+    startContentTask("正在获取整合包信息…");
+    requestJson("https://api.modrinth.com/v2/project/" + projectId + "/version",
+                [this, projectId, title, slug](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty() || !document.isArray()) {
+            finishContentTask(false, "整合包版本获取失败：" + error);
+            return;
+        }
+        QJsonObject chosen;
+        QJsonObject chosenFile;
+        for (const auto& value : document.array()) {
+            const auto version = value.toObject();
+            QJsonObject primary;
+            for (const auto& item : version.value("files").toArray()) {
+                const auto file = item.toObject();
+                if (file.value("primary").toBool(false)) {
+                    primary = file;
+                    break;
+                }
+            }
+            if (primary.isEmpty()) continue;
+            if (chosen.isEmpty() || version.value("version_type").toString() == "release") {
+                chosen = version;
+                chosenFile = primary;
+                if (version.value("version_type").toString() == "release") break;
+            }
+        }
+        if (chosen.isEmpty() || chosenFile.isEmpty()) {
+            finishContentTask(false, "该整合包没有可下载的文件");
+            return;
+        }
+        const auto downloads = chosenFile.value("downloads").toArray();
+        const QString packUrl = downloads.isEmpty() ? chosenFile.value("url").toString() : downloads.first().toString();
+        if (packUrl.isEmpty()) {
+            finishContentTask(false, "整合包下载地址为空");
+            return;
+        }
+        const QString base = sanitizeInstanceId(slug.isEmpty() ? title : slug);
+        QString packId = base;
+        for (int n = 2; n < 100; ++n) {
+            const bool existsOnDisk = QDir(AppPaths::versionsDir() + "/" + packId).exists()
+                                      || QDir(AppPaths::instanceDir(packId)).exists();
+            if (!existsOnDisk) break;
+            packId = base + "-" + QString::number(n);
+        }
+        m_pack = PackTask();
+        m_pack.active = true;
+        m_pack.projectId = projectId;
+        m_pack.title = title;
+        m_pack.slug = slug;
+        m_pack.packId = packId;
+        m_pack.displayName = title;
+        m_pack.mrpackPath = AppPaths::dataRoot() + "/cache/modpacks/" + packId + ".mrpack";
+        m_pack.extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
+        const QString sha1 = chosenFile.value("hashes").toObject().value("sha1").toString();
+        setContentStatus("正在下载整合包：" + title + "…");
+        downloadFile(packUrl, m_pack.mrpackPath, sha1, [this, title, projectId](bool ok, const QString& downloadError) {
+            if (!ok) {
+                finishPack(false, "整合包下载失败：" + downloadError);
+                return;
+            }
+            setupPackFromIndex(title, projectId);
+        });
+    });
+}
+
+void Backend::setupPackFromIndex(const QString& title, const QString& projectId) {
+    if (!m_pack.active) return;
+    QDir(m_pack.extractDir).removeRecursively();
+    QDir().mkpath(m_pack.extractDir);
+    std::string zipError;
+    if (itsl3::ZipArchive::extractAll(m_pack.mrpackPath.toStdString(), m_pack.extractDir.toStdString(), &zipError) < 0) {
+        finishPack(false, "整合包解压失败：" + QString::fromStdString(zipError));
+        return;
+    }
+    QFile indexFile(m_pack.extractDir + "/modrinth.index.json");
+    if (!indexFile.open(QIODevice::ReadOnly)) {
+        finishPack(false, "整合包缺少 modrinth.index.json（仅支持 Modrinth .mrpack 整合包）");
+        return;
+    }
+    const auto indexDoc = QJsonDocument::fromJson(indexFile.readAll());
+    if (!indexDoc.isObject()) {
+        finishPack(false, "整合包索引格式错误");
+        return;
+    }
+    const auto index = indexDoc.object();
+    const auto dependencies = index.value("dependencies").toObject();
+    const QString game = dependencies.value("minecraft").toString().trimmed();
+    if (game.isEmpty()) {
+        finishPack(false, "整合包未声明 Minecraft 版本");
+        return;
+    }
+    m_pack.gameVersion = game;
+    m_pack.projectId = projectId;
+    const QString indexName = index.value("name").toString().trimmed();
+    m_pack.displayName = indexName.isEmpty() ? title : indexName;
+    m_pack.files = index.value("files").toArray();
+    if (dependencies.contains("fabric-loader")) {
+        m_pack.loaderKind = "fabric";
+        m_pack.loaderVersion = dependencies.value("fabric-loader").toString();
+    } else if (dependencies.contains("quilt-loader")) {
+        m_pack.loaderKind = "quilt";
+        m_pack.loaderVersion = dependencies.value("quilt-loader").toString();
+    } else if (dependencies.contains("neoforge") || dependencies.value("forge").toString() == "neoforge") {
+        m_pack.loaderKind = "neoforge";
+        QString version = dependencies.value("neoforge").toString().trimmed();
+        if (version.isEmpty() || version == "neoforge") version = dependencies.value("forge").toString().trimmed();
+        if (version == "neoforge") version.clear();
+        m_pack.loaderVersion = version;
+    } else if (dependencies.contains("forge")) {
+        m_pack.loaderKind = "forge";
+        m_pack.loaderVersion = dependencies.value("forge").toString();
+    }
+    m_pack.overridesDir = m_pack.extractDir + "/overrides";
+    if (!QDir(m_pack.overridesDir).exists()) m_pack.overridesDir.clear();
+    m_pack.clientOverridesDir = m_pack.extractDir + "/client-overrides";
+    if (!QDir(m_pack.clientOverridesDir).exists()) m_pack.clientOverridesDir.clear();
+    m_pack.stage = "mc";
+    setContentStatus("整合包「" + m_pack.displayName + "」：正在安装 Minecraft " + game + "…");
+    resolveVersionUrl(game, [this, game](const QString& versionUrl, const QString& error) {
+        if (!m_pack.active) return;
+        if (!error.isEmpty()) {
+            finishPack(false, error);
+            return;
+        }
+        if (m_repository.busy()) {
+            finishPack(false, "启动器正忙，无法开始安装");
+            return;
+        }
+        m_repository.installVersion(game, versionUrl, "release");
+    });
+}
+
+void Backend::onRepositoryInstallFinished(bool success, const QString& message) {
+    if (!m_pack.active) return;
+    if (m_pack.stage != "mc" && m_pack.stage != "loader") return;
+    if (!success) {
+        finishPack(false, "整合包安装中断：" + message);
+        return;
+    }
+    if (m_pack.stage == "mc" && !m_pack.loaderKind.isEmpty()) {
+        m_pack.stage = "loader";
+        setContentStatus("整合包「" + m_pack.displayName + "」：正在安装 " + m_pack.loaderKind + " "
+                         + m_pack.loaderVersion + " 加载器…");
+        m_repository.installLoader(m_pack.gameVersion, m_pack.loaderKind, m_pack.loaderVersion);
+        return;
+    }
+    m_pack.stage = "files";
+    createPackVersionAndFiles();
+}
+
+void Backend::createPackVersionAndFiles() {
+    if (!m_pack.active) return;
+    const QString packId = m_pack.packId;
+    const QString versionsRoot = AppPaths::versionsDir();
+    const QString parentId = m_repository.lastInstalledId().isEmpty() ? m_pack.gameVersion
+                                                                      : m_repository.lastInstalledId();
+    const QString dir = versionsRoot + "/" + packId;
+    QDir().mkpath(dir);
+    QSaveFile versionFile(dir + "/" + packId + ".json");
+    if (!versionFile.open(QIODevice::WriteOnly)) {
+        finishPack(false, fileErrorText("无法写入整合包版本", dir, versionFile.errorString()));
+        return;
+    }
+    const QJsonObject versionJson{
+        {"id", packId},
+        {"inheritsFrom", parentId},
+        {"type", "release"}
+    };
+    versionFile.write(QJsonDocument(versionJson).toJson(QJsonDocument::Compact));
+    if (!versionFile.commit()) {
+        finishPack(false, fileErrorText("无法保存整合包版本", dir + "/" + packId + ".json", versionFile.errorString()));
+        return;
+    }
+    const QString instanceDir = AppPaths::instanceDir(packId);
+    if (!QDir().mkpath(instanceDir)) {
+        finishPack(false, fileErrorText("无法创建整合包实例目录", instanceDir, QString()));
+        return;
+    }
+    QSettings ini(AppPaths::instanceConfigPath(packId), QSettings::IniFormat);
+    ini.setValue("instance/name", m_pack.displayName);
+    ini.setValue("pack/gameVersion", m_pack.gameVersion);
+    ini.setValue("pack/loader", m_pack.loaderKind.isEmpty() ? QString("vanilla") : m_pack.loaderKind);
+    ini.setValue("pack/loaderVersion", m_pack.loaderVersion);
+    ini.setValue("pack/projectId", m_pack.projectId);
+    ini.sync();
+    copyDirectory(m_pack.overridesDir, instanceDir);
+    copyDirectory(m_pack.clientOverridesDir, instanceDir);
+    m_pack.fileIndex = 0;
+    m_pack.downloadedFiles = 0;
+    setContentStatus("整合包「" + m_pack.displayName + "」：准备下载附加文件…");
+    downloadNextPackFile();
+}
+
+void Backend::downloadNextPackFile() {
+    while (m_pack.active && m_pack.fileIndex < m_pack.files.size()) {
+        const auto file = m_pack.files[m_pack.fileIndex].toObject();
+        ++m_pack.fileIndex;
+        if (file.value("env").toObject().value("client").toString() == "unsupported") continue;
+        const QString relative = file.value("path").toString();
+        if (!itsl3::ZipArchive::isSafeEntryName(relative.toStdString())) {
+            finishPack(false, "整合包包含不安全的文件路径：" + relative);
+            return;
+        }
+        const auto downloads = file.value("downloads").toArray();
+        const QString url = downloads.isEmpty() ? file.value("url").toString() : downloads.first().toString();
+        if (url.isEmpty()) continue;
+        const QString sha1 = file.value("hashes").toObject().value("sha1").toString();
+        const QString target = AppPaths::instanceDir(m_pack.packId) + "/" + relative;
+        if (!sha1.isEmpty() && QFile::exists(target)) {
+            QFile existing(target);
+            if (existing.open(QIODevice::ReadOnly)) {
+                const auto hash = QString::fromLatin1(QCryptographicHash::hash(existing.readAll(), QCryptographicHash::Sha1).toHex());
+                existing.close();
+                if (hash == sha1.toLower()) {
+                    ++m_pack.downloadedFiles;
+                    continue;
+                }
+            }
+        }
+        setContentStatus(QString("整合包「%1」：下载文件 %2/%3 · %4")
+                             .arg(m_pack.displayName)
+                             .arg(m_pack.fileIndex)
+                             .arg(m_pack.files.size())
+                             .arg(QFileInfo(relative).fileName()));
+        downloadFile(url, target, sha1, [this](bool ok, const QString& error) {
+            if (!m_pack.active) return;
+            if (!ok) {
+                finishPack(false, "整合包文件下载失败：" + error);
+                return;
+            }
+            ++m_pack.downloadedFiles;
+            downloadNextPackFile();
+        });
+        return;
+    }
+    if (m_pack.active) {
+        const QString name = m_pack.displayName;
+        const QString id = m_pack.packId;
+        finishPack(true, "整合包「" + name + "」安装完成，实例：" + id);
+    }
+}
+
+void Backend::finishPack(bool success, const QString& message) {
+    const QString extract = m_pack.extractDir;
+    const QString archive = m_pack.mrpackPath;
+    if (!extract.isEmpty()) QDir(extract).removeRecursively();
+    if (!archive.isEmpty()) QFile::remove(archive);
+    const QString packId = m_pack.packId;
+    m_pack = PackTask();
+    if (success && !packId.isEmpty()) m_repository.refreshInstalled();
+    finishContentTask(success, message);
+}

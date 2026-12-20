@@ -1,0 +1,253 @@
+#pragma once
+#include "AccountStore.h"
+#include "AppPaths.h"
+#include "GameLauncher.h"
+#include "GameRepair.h"
+#include "JavaManager.h"
+#include "VersionRepository.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QPointer>
+#include <QSet>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+
+class QTimer;
+
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(VersionRepository* repository READ repository CONSTANT)
+    Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
+    Q_PROPERTY(QString currentAccountId READ currentAccountId NOTIFY accountsChanged)
+    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString dataRoot READ dataRoot CONSTANT)
+    Q_PROPERTY(QVariantList modResults READ modResults NOTIFY modResultsChanged)
+    Q_PROPERTY(QVariantMap contentResults READ contentResults NOTIFY contentResultsChanged)
+    Q_PROPERTY(bool contentBusy READ contentBusy NOTIFY contentBusyChanged)
+    Q_PROPERTY(QString contentStatus READ contentStatus NOTIFY contentStatusChanged)
+    Q_PROPERTY(QVariantMap contentDetail READ contentDetail NOTIFY contentDetailChanged)
+    Q_PROPERTY(QVariantList contentVersions READ contentVersions NOTIFY contentDetailChanged)
+    Q_PROPERTY(bool contentDetailBusy READ contentDetailBusy NOTIFY contentDetailChanged)
+    Q_PROPERTY(QVariantMap microsoftLogin READ microsoftLogin NOTIFY microsoftLoginChanged)
+    Q_PROPERTY(QVariantList javaList READ javaList NOTIFY javaListChanged)
+    Q_PROPERTY(bool javaScanning READ javaScanning NOTIFY javaScanningChanged)
+    Q_PROPERTY(bool javaDownloading READ javaDownloading NOTIFY javaDownloadingChanged)
+    Q_PROPERTY(int javaProgress READ javaProgress NOTIFY javaProgressChanged)
+    Q_PROPERTY(QString javaStatus READ javaStatus NOTIFY javaStatusChanged)
+    Q_PROPERTY(QString javaSelected READ javaSelected NOTIFY javaListChanged)
+    Q_PROPERTY(bool repairRunning READ repairRunning NOTIFY repairChanged)
+    Q_PROPERTY(int repairProgress READ repairProgress NOTIFY repairChanged)
+    Q_PROPERTY(QString repairStatus READ repairStatus NOTIFY repairChanged)
+    Q_PROPERTY(QVariantMap repairReport READ repairReport NOTIFY repairChanged)
+public:
+    explicit Backend(QObject* parent = nullptr);
+    VersionRepository* repository() { return &m_repository; }
+    QVariantList accounts() const { return m_accounts.accounts(); }
+    QString currentAccountId() const { return m_accounts.currentId(); }
+    QString status() const { return m_status; }
+    QString dataRoot() const { return AppPaths::dataRoot(); }
+    QVariantList modResults() const { return m_modResults; }
+    QVariantMap contentResults() const { return m_contentResults; }
+    bool contentBusy() const { return m_contentBusy; }
+    QString contentStatus() const { return m_contentStatus; }
+    QVariantMap contentDetail() const { return m_contentDetail; }
+    QVariantList contentVersions() const { return m_contentVersions; }
+    bool contentDetailBusy() const { return m_contentDetailBusy; }
+    QVariantMap microsoftLogin() const { return m_msState; }
+    QVariantList javaList() const { return m_java.list(); }
+    bool javaScanning() const { return m_java.scanning(); }
+    bool javaDownloading() const { return m_java.downloading(); }
+    int javaProgress() const { return m_java.progress(); }
+    QString javaStatus() const { return m_java.status(); }
+    QString javaSelected() const { return setting("launch/javaPath", QString()).toString().trimmed(); }
+    bool repairRunning() const { return m_repair.running(); }
+    int repairProgress() const { return m_repair.progress(); }
+    QString repairStatus() const { return m_repair.status(); }
+    QVariantMap repairReport() const { return m_repair.report(); }
+
+    Q_INVOKABLE QVariant setting(const QString& key, const QVariant& fallback = {}) const;
+    Q_INVOKABLE void setSetting(const QString& key, const QVariant& value);
+    Q_INVOKABLE void addOfflineAccount(const QString& name);
+    Q_INVOKABLE void selectAccount(const QString& id);
+    Q_INVOKABLE void removeAccount(const QString& id);
+    Q_INVOKABLE void authenticateExternal(const QString& server, const QString& username,
+                                          const QString& password, const QString& authlibPath);
+    // 微软正版登录（OAuth 设备码流程）
+    Q_INVOKABLE void startMicrosoftLogin();
+    Q_INVOKABLE void cancelMicrosoftLogin();
+    Q_INVOKABLE void copyText(const QString& text);
+    Q_INVOKABLE void launch(const QString& versionId);
+    Q_INVOKABLE int recommendedJava(const QString& version) const;
+    Q_INVOKABLE QString scanJava() const;
+    // Java 运行时管理
+    Q_INVOKABLE void rescanJava();
+    Q_INVOKABLE void downloadJava(int feature);
+    Q_INVOKABLE void selectJava(const QString& path);
+    Q_INVOKABLE QVariantList diagnose(const QString& log) const;
+    Q_INVOKABLE void searchMods(const QString& query);
+    Q_INVOKABLE void openFeedback(const QString& title, const QString& type,
+                                  const QString& description, const QString& steps, bool includeEnvironment);
+    Q_INVOKABLE void openUrl(const QString& url);
+    Q_INVOKABLE void openDataFolder();
+    Q_INVOKABLE QString readTextFile(const QString& path) const;
+    Q_INVOKABLE QString readLatestLog() const;
+
+    // 实例设置（覆盖全局 Java / 内存 / 分辨率）
+    Q_INVOKABLE QVariantMap instanceConfig(const QString& id) const;
+    Q_INVOKABLE bool saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
+                                        int memoryMb, int width, int height);
+    // 版本管理（重命名 / 复制 / 删除 / 收藏）与文件修复
+    Q_INVOKABLE QString renameInstance(const QString& id, const QString& newId);
+    Q_INVOKABLE QString copyInstance(const QString& id);
+    Q_INVOKABLE bool deleteInstance(const QString& id);
+    Q_INVOKABLE void toggleFavorite(const QString& id);
+    Q_INVOKABLE void repairInstance(const QString& id);
+    Q_INVOKABLE void dismissRepair();
+
+    // 数据目录
+    Q_INVOKABLE QString instanceSummary(const QString& id) const;
+    Q_INVOKABLE void setCustomDataRoot(const QString& path);
+    Q_INVOKABLE QString customDataRoot() const;
+    Q_INVOKABLE QString defaultDataRoot() const;
+
+    // 下载中心（Mod / 光影 / 整合包）
+    Q_INVOKABLE void searchContent(const QString& kind, const QString& query);
+    Q_INVOKABLE void installMod(const QString& projectId, const QString& title, const QString& instanceId);
+    Q_INVOKABLE void installShader(const QString& projectId, const QString& title, const QString& instanceId);
+    Q_INVOKABLE void installModpack(const QString& projectId, const QString& title, const QString& slug);
+    Q_INVOKABLE void openContentDetail(const QString& kind, const QString& projectId);
+    Q_INVOKABLE void closeContentDetail();
+    Q_INVOKABLE void installContentVersion(const QString& kind, const QString& projectId,
+                                           const QString& versionId, const QString& title,
+                                           const QString& instanceId);
+    Q_INVOKABLE QString instanceGameVersion(const QString& id) const;
+    Q_INVOKABLE QString instanceLoader(const QString& id) const;
+
+signals:
+    void accountsChanged();
+    void statusChanged();
+    void settingsChanged();
+    void modResultsChanged();
+    void contentResultsChanged();
+    void contentBusyChanged();
+    void contentStatusChanged();
+    void contentDetailChanged();
+    void microsoftLoginChanged();
+    void javaListChanged();
+    void javaScanningChanged();
+    void javaDownloadingChanged();
+    void javaProgressChanged();
+    void javaStatusChanged();
+    void repairChanged();
+    void notice(const QString& message, bool error);
+
+private:
+    struct ContentTarget {
+        QString kind;       // "mod" | "shader"
+        QString instanceId;
+        QString gameVersion;
+        QString loader;
+        QString title;
+    };
+    struct InstanceInfo {
+        QString gameVersion;
+        QString loader;
+    };
+    struct PackTask {
+        bool active = false;
+        QString stage;
+        QString projectId;
+        QString title;
+        QString slug;
+        QString packId;
+        QString displayName;
+        QString gameVersion;
+        QString loaderKind;
+        QString loaderVersion;
+        QString mrpackPath;
+        QString extractDir;
+        QString overridesDir;
+        QString clientOverridesDir;
+        QJsonArray files;
+        int fileIndex = 0;
+        int downloadedFiles = 0;
+    };
+
+    using MsAuthDone = std::function<void(bool, const QString&, const QJsonObject&)>;
+    void setStatus(const QString& value);
+    void prefetchAvatars();
+    void requestAuth(const QByteArray& method, const QUrl& url, const QByteArray& body,
+                     const QList<QPair<QByteArray, QByteArray>>& headers,
+                     std::function<void(const QJsonObject&, int, const QString&)> done);
+    void setMicrosoftState(const QVariantMap& state);
+    void finishMicrosoftError(const QString& message);
+    void pollMicrosoftToken();
+    void refreshMicrosoftAccount(const QString& accountId, MsAuthDone done);
+    void msStepXbox(const QString& msAccess, const QString& msRefresh, const QString& existingId,
+                    int generation, bool interactive, MsAuthDone done);
+    void msStepXsts(const QString& xblToken, const QString& uhs, const QString& msRefresh,
+                    const QString& existingId, int generation, bool interactive, MsAuthDone done);
+    void msStepMcLogin(const QString& xstsToken, const QString& uhs, const QString& msRefresh,
+                       const QString& existingId, int generation, bool interactive, MsAuthDone done);
+    void msStepProfile(const QString& mcToken, const QString& msRefresh, qint64 expiresIn,
+                       const QString& existingId, int generation, bool interactive, MsAuthDone done);
+    void launchWithAccount(const QString& versionId, const QJsonObject& account);
+    bool instanceExists(const QString& id) const;
+    QStringList dependentInstances(const QString& id) const;
+    InstanceInfo instanceInfo(const QString& instanceId) const;
+    void searchContentInternal(const QString& kind, const QString& query);
+    void setContentBusy(bool value);
+    void setContentStatus(const QString& value);
+    void startContentTask(const QString& status);
+    void finishContentTask(bool ok, const QString& message);
+    void requestJson(const QString& url, std::function<void(const QJsonDocument&, const QString&)> done);
+    void downloadFile(const QString& url, const QString& target, const QString& sha1,
+                      std::function<void(bool, const QString&)> done);
+    void installContentProject(const QString& projectId, const QString& forcedVersionId,
+                               const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                               std::function<void(bool, const QString&)> done);
+    void installContentDependencies(const QVector<QPair<QString, QString>>& deps, int index,
+                                    const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                    std::function<void(bool, const QString&)> done);
+    void downloadContentFile(const QJsonObject& version, const ContentTarget& target,
+                             std::function<void(bool, const QString&)> done);
+    void resolveVersionUrl(const QString& gameVersion,
+                           std::function<void(const QString&, const QString&)> done);
+    void onRepositoryInstallFinished(bool success, const QString& message);
+    void setupPackFromIndex(const QString& title, const QString& projectId);
+    void createPackVersionAndFiles();
+    void downloadNextPackFile();
+    void finishPack(bool success, const QString& message);
+
+    AccountStore m_accounts;
+    VersionRepository m_repository;
+    GameLauncher m_launcher;
+    JavaManager m_java;
+    GameRepair m_repair;
+    QNetworkAccessManager m_network;
+    QString m_status = "itsl3 已就绪";
+    QVariantList m_modResults;
+    QVariantMap m_contentResults;
+    bool m_contentBusy = false;
+    QString m_contentStatus;
+    PackTask m_pack;
+    QVariantMap m_contentDetail;
+    QVariantList m_contentVersions;
+    bool m_contentDetailBusy = false;
+    int m_contentDetailGeneration = 0;
+    int m_contentDetailPending = 0;
+    QSet<QString> m_avatarFetched;
+    QSet<QString> m_avatarPending;
+    QVariantMap m_msState;
+    QString m_msDeviceCode;
+    int m_msInterval = 5;
+    qint64 m_msExpiresAt = 0;
+    int m_msGeneration = 0;
+    QTimer* m_msTimer = nullptr;
+    QString m_pendingLaunchVersionId;
+    QString m_waitScanVersionId;
+};

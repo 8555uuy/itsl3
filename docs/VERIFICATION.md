@@ -1,0 +1,113 @@
+# 验证记录
+
+验证日期：2026-12-19
+
+## 已在当前环境完成
+
+- `itsl3_core` 无 Qt 构建：通过。
+- `itsl3_core_tests`：通过，覆盖离线玩家名、UUID v3 位格式、Java 版本推荐、镜像源 URL、下载分片与降级策略、下载并发 / 分片数钳制、zip 安全解压（含路径穿越拒绝）、启动参数和崩溃规则。
+- `itsl3_app_tests`（Qt Core）：通过，覆盖版本继承合并（同名库子版本覆盖、父库保留、客户端 jar 回退、id 保留）等。
+- 完整 Qt 6.4.2 / QML 应用：编译与链接通过。
+- QML 实机窗口（Xvfb 1280×820）：全部 7 个页面加载并渲染，日志无 QML 警告或错误。
+- 界面验证（截图存于 `/workspace/itsl3-screenshots/`，现代扁平留白分层 + Lucide 线性图标集，截图裁剪为窗口区域 1200×780）：
+  - 浅色 8 张 + 深色 4 张实机截图：首页（启动面板 / 已安装实例 / 最近日志 不等分三栏）、实例、下载（版本下载标签）、下载内的 Mod 搜索（输入 Sodium 的真实结果）、账号、诊断、提问题、设置；
+  - 侧栏品牌区只显示 itsl3 与六棱柱斜杠标志（去掉了副标题小字）；实例列表、实例页与版本列表均显示等距草方块 GameIcon；
+  - Mod 搜索已并入下载页分段标签，移除独立侧栏项与页面；实测输入 Sodium 返回 Modrinth 结果并显示 WebP 图标（当前 Linux 环境安装了 qt6-image-formats-plugins 提供 libqwebp.so，Windows 需 windeployqt 带上 qwebp）；
+  - 侧栏品牌标志去掉蓝色圆角底块，直接绘制主题色六棱柱 + 底色镂空斜杠；GameIcon 改为 PCL2 原始草方块 PNG 资源，浅色 / 深色截图中实例与版本列表显示正常；
+  - Forge 安装端到端：在仅含 1.20.1 原版 JSON + 客户端 jar 的数据目录中，通过下载页选择 Forge 安装，实测拉取 Forge 47.4.32 安装器并成功生成 `1.20.1-forge-47.4.32` 版本与 78 MB 依赖库，UI 显示完成提示且实例页列出该实例；安装中途取消会终止 Java 安装器并清理半成品版本与缓存安装器；测试数据目录为 `/tmp/itsl3-forge/xdg`、取消测试为 `/tmp/itsl3-forge-cancel/xdg`，未做完整启动游戏联调；
+  - 样式检查：页面底色与卡片纯白分离、微弱柔和阴影、统一 8px 圆角、无分割线、三级字号与三级灰阶、首页仅“启动游戏”为蓝色主按钮、其余为浅底色 / 幽灵按钮、顶部账号胶囊缩小到右上角、侧栏收窄至 180px；下拉框展开样式实机截图确认；
+  - 深色模式切换与重启持久化保持正常，最终已切回浅色；
+  - 主题色切换（5 套预设）持久化并经重启验证；
+  - 首页确认：自动选中已安装实例 rd-132211、显示推荐 Java / 内存、最近日志面板占位与已安装实例列表渲染；
+  - 深色模式开关持久化（修复了 INI 布尔值回读被当作真值的问题）；
+  - 账号页创建离线账号成功提示，重名 / 非法玩家名错误提示；
+  - 下载页分页筛选（全部 / 正式版 / 快照 / 远古版）切换、加载器安装卡片布局、下载进度卡片布局；
+  - 下载中暂停 / 继续 / 取消：进度条、速度行、暂停后仍可取消，取消后无残留 `.itsl3-part`。
+- 端到端下载一：rd-132211（远古版）完整安装，760 个文件全部下载并通过 SHA1 校验；二次运行全部校验复用已有文件；natives 解压成功。
+- 端到端下载二：1.20.1（正式版）完整安装，3665 个文件全部完成；过程中 30 次触发 4 分片多线程下载，实测峰值速度 26.36 MB/s。
+- 下载引擎验证使用独立的 Qt Core/Network 驱动程序，直接链接 `VersionRepository`，数据目录隔离在临时路径。
+
+- 界面二次改版验证（2026-12-20，截图存于 `/workspace/itsl3-screenshots/`）：重新编译后在 Xvfb 1280×820 实机渲染，浅色 8 张（首页 / 实例 / 下载 / Mod 搜索 / 账号 / 诊断 / 提问题 / 设置）与深色 4 张（首页 / 实例 / 下载 / 设置），应用日志无 QML 警告或错误；确认侧栏白色面板 + 发丝描边、卡片 12px 圆角与描边阴影、字号上调、首页左列不再留空、实例页仅选中行主按钮为蓝色、Mod 搜索标签切换正常；`itsl3_core_tests` 与 `itsl3_app_tests` 均通过。
+
+- Forge 完整启动联调（2026-12-20）：数据目录 `/tmp/itsl3-forge-launch/xdg`（1.20.1 完整安装 3653 个文件 + Forge 47.4.32 安装结果，633 MB 资源 / 134 MB 库）；`VersionJson::resolve` 合并结果 mainClass=`cpw.mods.bootstraplauncher.BootstrapLauncher`、libraries=117、jvmArgs=27。
+  - 修复项：平台规则抽为 `LaunchRules`（宿主 OS / 架构 / 版本 / features，natives 分类器按平台位数选择）；Forge 1.17+ 不再把父版本 1.20.1.jar 放入 classpath（修复 `java.lang.module.ResolutionException: Module minecraft contains package net.minecraft.server, module _1._20_1 exports ...`）；Fabric/Quilt 无 `downloads.artifact` 的库按 Maven 坐标推导路径（修复 `ClassNotFoundException: net.fabricmc.loader.impl.launch.knot.KnotClient`）。
+  - 真实启动器界面验证：Xvfb 1280×820 + Java 17 + llvmpipe，设置页 Java 路径指向 `/usr/lib/jvm/java-17-openjdk-amd64/bin/java`，在首页点击 `1.20.1-forge-47.4.32` 的“启动” → 独立 Java 进程启动（`-Xms1024m -Xmx4096m`），加载界面显示 `Mod loading complete - 2 mods loaded` / `1.20.1-47.4.32`，主菜单左下角显示 `Forge 47.4.32 / Minecraft 1.20.1 / MCP 20230612.114412 / 2 mods loaded`，含 `Mods` 按钮；日志含 `Forge mod loading, version 47.4.32, for MC 1.20.1`、`Sound engine started`。截图：`/workspace/itsl3-screenshots/13-forge-launch.png`。唯一 ERROR 为 Linux 无文本转语音库 `flite`（Narrator 不可用，不影响启动）。
+  - 回归：1.20.1 原版实际启动至 `Sound engine started`；Fabric 0.20.1（8 个文件安装）实际启动，日志 `Loading Minecraft 1.20.1 with Fabric Loader 0.20.1`、`Loading 4 mods`、`Sound engine started`；`itsl3_core_tests` / `itsl3_app_tests` 通过（新增平台规则、Maven 路径、Bootstrap 主 jar 用例）。
+  - 未覆盖：Forge 取消 / 暂停路径本轮未重跑（沿用此前取消实测）；其他 Forge 版本、Quilt 启动、Windows 实机、进入存档未测。
+
+- 外置登录联调（2026-12-20，LittleSkin + authlib-injector 1.2.8，SHA-256 与官方 latest.json 一致）：
+  - 账号页真实操作：填入认证服务器 `https://littleskin.cn/api/yggdrasil`、真实 LittleSkin 账号（邮箱 + 密码）、`authlib-injector.jar` 路径，点击“登录并添加账号”；认证接口返回角色 `TestPlayer`（32 位无连字符 UUID），界面账号列表显示“外置登录 / 当前使用”，右上角账号胶囊与首页账号下拉同步为 `TestPlayer`，密码框自动清空；`accounts.json` 仅保存令牌、未出现密码；截图 `15-external-account.png`。
+  - 点击首页“启动游戏”启动 1.20.1：Java 命令行含 `-javaagent:/tmp/itsl3-authlib/authlib-injector.jar=https://littleskin.cn/api/yggdrasil`、`--userType mojang`；游戏日志 `Environment: authHost='https://littleskin.cn/api/yggdrasil/authserver', accountsHost='http://127.0.0.1:46567/https/api.mojang.com', sessionHost='http://127.0.0.1:46567/https/sessionserver.mojang.com'`，`Setting user: TestPlayer`，`Sound engine started`；主菜单左下角显示 `Minecraft 1.20.1/LittleSkin`；除 Linux 缺少 `flite` 的 Narrator 警告外无认证错误；截图 `14-external-login.png`。
+  - 测试使用含访问令牌的临时数据目录，验证后已删除，未提交仓库；文档中不记录账号凭据。
+  - 未覆盖：Windows 下 DPAPI 令牌保护、其他皮肤站、其他游戏版本。
+
+- 头像与默认语言验证（2026-12-20）：
+  - 头像：使用外置账号 `TestPlayer`（LittleSkin）与离线账号 `Steve`，启动器启动后 `Backend` 请求 `https://littleskin.cn/avatar/player/TestPlayer`（200，image/webp 100×100），生成 `cache/avatars/<sha1>.png` 圆形 128px 缓存（4.3 KB）；右上角 22px 胶囊与账号页 40px 列表均显示真实皮肤头像，离线账号 Steve 保持首字母 S；日志无 QML 错误。截图 `17-avatar-chip.png`、`18-avatar-accounts.png`。
+  - 默认语言：删除 `instances/1.20.1/options.txt` 后经界面点击“启动游戏”，启动器在启动前写入 `lang:zh_cn`；1.20.1 首次欢迎页（MC-259206，恒英文）点击 Continue 后主菜单为简体中文（单人游戏 / 多人游戏 / Minecraft Realms / 选项… / 退出游戏），截图 `16-chinese-launch.png`。另行验证 1.20.1 客户端 `Main` 无 `--lang` 选项（仅传 `--lang zh_cn` 时主菜单仍英文），故默认语言由 `options.txt` 保证。
+  - 尊重已有选择：预置 `options.txt` 含 `lang:en_us` 后启动，文件保持 `lang:en_us` 不被覆盖。
+  - `itsl3_core_tests` / `itsl3_app_tests` 通过。
+
+- Java 运行时管理与自动下载（2026-12-20，Xvfb + 隔离数据目录）：
+  - 启动后设置页自动扫描到 Java 17（OpenJDK PATH）与 Java 20（Azul Zulu JAVA_HOME）；列表显示版本、厂商、来源与路径，可点击切换，选择 Java 17 后 `settings.ini` 写入 `launch/javaPath`。
+  - 点击“Java 21”下载：Adoptium API 返回 Temurin JRE 21.0.13.1，下载 52 MB tar.gz，SHA-256 校验通过，解压安装到 `runtimes/java-21`，`bin/java -version` 输出 `21.0.13.1`，列表新增“Java 21 · Eclipse Adoptium · 启动器下载”，状态行显示“Java 21 运行时已就绪”。
+  - 启动校验：手动选择 Java 17 启动要求 Java 21 的测试实例，被拦截并提示“Java 版本不匹配：1.21.4 需要 Java 21，当前指定的是 Java 17…”且不产生新日志；切回“自动选择”后正常启动并使用 Java 21；指定不存在的 Java 路径时提示后回退自动并成功启动。
+  - 自动下载：全新数据目录（仅检测到 Java 17 / 20、无 `runtimes/java-21`）中点击启动 1.21.4 测试实例，自动开始下载 Java 21，完成后自动继续启动；游戏日志输出 `ITS_L3_JAVA_VERSION=21.0.13.1` 与 `ITS_L3_JAVA_HOME=<dataRoot>/runtimes/java-21`，证明自动下载与自动选择均生效。
+  - 单元测试新增 Java 8/17/21 `-version` 输出解析、厂商识别、最佳版本选择、Adoptium URL 与响应解析；`itsl3_core_tests`、`itsl3_app_tests` 通过。截图 `27-java-manager.png`、`28-java-mismatch.png`。
+  - 未覆盖：Windows 实机下载（zip 解压与无控制台窗口）、Java 8 / 17 按钮完整下载（仅验证 API 可用）、ARM64 / x86。
+
+- 版本管理与文件修复（2026-12-20，Xvfb + 隔离数据目录 `/tmp/itsl3-mgmt`，复用真实 1.20.1 / Forge / Fabric 库与资源）：
+  - 实例页每行“更多”菜单完整显示 5 项（收藏、重命名、复制实例、校验并修复文件、删除实例）；点击收藏写入 `instances/1.20.1/instance.ini` 的 `favorite=true`，列表置顶并显示“已收藏”徽章。
+  - 复制实例生成 `1.20.1-copy`：`versions/1.20.1-copy/1.20.1-copy.json` 的 `id` 已改为 `1.20.1-copy`、jar 同步改名、实例目录与存档复制完成，副本 `instance.ini` 清空名称与收藏；底部提示“已复制实例”。单元测试另行验证第二次复制生成 `-copy2`。
+  - 重命名 `1.20.1` → `1.20.1-renamed`：`versions` 与 `instances` 目录、JSON / jar 文件名与 JSON `id` 全部更新；`1.20.1-forge-47.4.32` 与 `fabric-loader-0.20.1-1.20.1` 的 `inheritsFrom` 更新为 `1.20.1-renamed`，界面子实例显示“继承 1.20.1-renamed”；收藏标记保留。随后启动 `1.20.1-renamed` 成功：游戏日志出现 `Setting user: Tester`、`Backend library: LWJGL version 3.3.1 build 7`，堆栈与进程命令行显示加载 `1.20.1-renamed.jar`、natives 指向 `versions/1.20.1-renamed/natives`（测试后终止进程）。
+  - 删除副本 `1.20.1-copy` 后 `versions/1.20.1-copy` 与 `instances/1.20.1-copy` 均移除，界面实例数变为 3 且提示“实例已删除”；尝试删除被继承的 `1.20.1-renamed` 被拒绝，目录保留，底部提示“无法删除 1.20.1-renamed：有 2 个加载器实例继承它（1.20.1-forge-47.4.32、fabric-loader-0.20.1-1.20.1），请先删除它们”。
+  - 文件校验与修复：删除 `libraries/com/mojang/blocklist/1.0.10/blocklist-1.0.10.jar` 与资源对象 `objects/9d/9dd323…`（`panorama_overlay.png`）后点击“校验并修复文件”，面板实时显示进度（“正在校验文件 184 / 3630，已修复 1 个”），最终显示“校验完成：共检查 3630 个文件，修复 2 个，文件现已完整”；两文件恢复且大小正确；重命名后再次运行提示“共检查 3630 个文件，文件完整，无需修复”。
+  - `itsl3_app_tests` 新增用例覆盖 `InstanceFiles` ID 校验（空、`..`、分隔符、冒号、保留设备名、超长、结尾点）、重命名与子版本 `inheritsFrom` / `jar` 更新、复制命名递增与副本设置清理、删除与路径穿越拒绝；`itsl3_core_tests` 与 `itsl3_app_tests` 全部通过。截图 `29-instance-actions.png`、`30-instance-rename.png`、`31-instance-delete.png`、`32-file-repair.png`。
+  - 未覆盖：Windows 实机目录占用 / 权限失败、长路径与大实例复制耗时；版本 JSON 损坏需重装；旧版 natives 缺失后的重新解压未单独验证。
+
+## 未在当前环境声称完成
+
+- Windows MSVC 构建与 windeployqt 打包
+- Windows 实际窗口渲染与交互检查
+- Windows 实机上的 Minecraft 启动与进入存档（Linux 下 1.20.1 / Fabric / Forge 已进入主菜单）
+- Windows 实机的外置登录（DPAPI 令牌加密）；其他皮肤站或其他游戏版本的外置登录
+- 便携版数据目录实机验证
+- NeoForge 加载器安装与启动；其他 Forge 版本组合与 Quilt 启动
+- 整合包导入、陶瓦联机、插件加载器、微软登录、自动更新
+
+Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但当前 Linux 环境无法执行 PowerShell/MSVC 流程。
+
+## 下载中心、实例设置与数据目录（2026-12-20）
+
+- 构建与测试：Linux（Qt 6.4.2）Release 编译通过，`itsl3_core_tests` 与 `itsl3_app_tests` 全部通过；Windows 版用 Qt 6.4.2 MinGW + MinGW-w64 交叉编译（CMakeLists 修正 `/utf-8` 仅用于 MSVC），在 Wine 9.0 + Xvfb 下启动并确认主界面渲染。
+- 下载中心：下载页 4 个标签（版本下载 / Mod / 光影 / 整合包）渲染正常；切换标签自动加载 Modrinth 热门内容（各 24 条）并显示图标、简介、作者、下载量与安装按钮；目标实例下拉可切换并显示 `MC 1.20.1 · Forge` 等摘要。
+- Mod 一键安装：搜索 JEI → 选择 `1.20.1-forge-47.4.32` 实例 → 点击安装：自动解析前置 MezzConfig 并下载写入 `instances/1.20.1-forge-47.4.32/mods/mezz_config-1.20.1-forge-0.7.6.jar`（SHA1 校验通过）；主文件 `jei-1.20.1-forge-15.75.0.244.jar` 因沙箱到 Modrinth CDN 仅约 4 KB/s 未等待下载完成（已兼容 Modrinth 新版 `files[].url` 字段，旧 `downloads` 数组同样支持）。
+- 实例设置：实例页点击 Forge 行的“设置”，填写显示名称 `Forge Test`、内存 2048、宽高 1280×720 保存后，`instances/1.20.1-forge-47.4.32/instance.ini` 写入 `[instance] name=Forge Test`、`[launch] memoryMb=2048 width=1280 height=720`；实例列表名称更新为 `Forge Test`；实际启动命令行出现 `-Xmx2048m --width 1280 --height 720`。
+- 数据目录回退：将 `XDG_DATA_HOME` 指向不可创建路径后启动，自动回退到用户目录 `.itsl3` 并成功建目录与显示主界面；设置页新增自定义数据目录输入框 + 应用按钮（留空恢复默认，重启生效），默认数据目录不可写时的错误提示包含路径、原因与磁盘剩余空间（代码审查）。
+- 截图：`/workspace/itsl3-screenshots/19-download-mod.png`、`20-download-shader.png`、`21-download-modpack.png`、`22-instance-settings.png`、`23-instance-saved.png`。
+- 未完成验证：整合包完整安装（因 CDN 限速）、Windows 实机运行本轮的下载/实例设置功能。
+
+## 微软正版登录（2026-12-20）
+
+- 构建与测试：Linux Release 编译通过，`itsl3_core_tests` 与 `itsl3_app_tests` 全部通过；Xvfb + 软件渲染下验证账号页。
+- 设备码流程：账号页点击“开始微软登录”，实时调用 `login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 返回 8 位代码（截图 `24-microsoft-login.png`），展示代码 / 复制 / 打开验证页面 / 取消；等待 15 秒以上轮询 `authorization_pending` 期间页面保持“等待验证”且无错误；点击取消后恢复初始态并停止轮询。
+- 账号展示：构造微软账号记录后，账号列表显示“TestMS / 微软正版 / Minecraft Java Edition · 正版登录”，右上角胶囊同步；用本地 HTTP 提供的 64×64 测试皮肤（头部 8×8 为绿色）验证 `skin-head` 裁切，右上角与列表均显示绿色圆形头像（截图 `25-microsoft-account.png`）。
+- 自动续期失败：将微软账号 `expiresAt` 设为过期且刷新令牌置为无效，点击实例“启动”后请求 `oauth2/v2.0/token`（`grant_type=refresh_token`）返回 `invalid_grant`，界面提示“微软账号续期失败：登录凭据已过期，请重新登录”且未启动 Java（截图 `26-microsoft-refresh-failed.png`）。
+- 未在沙箱验证：浏览器输入设备码完成真实微软账号授权、Xbox/XSTS/档案完整成功链、正版账号启动进入服务器；Windows 实机 DPAPI 保存令牌。
+
+
+## NeoForge 加载器（2026-12-21）
+
+- 构建与测试：Linux Release 编译通过，`itsl3_core_tests`、`itsl3_app_tests` 全部通过（新增 `testNeoForgeCatalog`：旧版/现代元数据地址、`maven-metadata.xml` 解析与版本选择、显式版本校验、安装器文件名与 URL、Java 主版本映射）。
+- 实测安装：隔离数据目录（`XDG_DATA_HOME=/tmp/itsl3-nf/xdg`）复用 1.20.1 原版与 libraries，调用 `installLoader("1.20.1", "neoforge")`：自动选择 1.20.1 旧版 `net.neoforged:forge` 的 47.1.106 安装器，预下载依赖库后运行 Java 安装器成功，生成 `versions/1.20.1-forge-47.1.106/1.20.1-forge-47.1.106.json`，界面识别为“MC 1.20.1 · NeoForge”。
+- 启动：使用 NeoForge 实例启动，日志出现 `Setting user: Tester`、LWJGL 3.3.1，进入主菜单。
+- Mod 联动：Mod 页目标实例可选 NeoForge 实例并显示“MC 1.20.1 · NeoForge”；安装 AppleSkin 后文件写入 `instances/1.20.1-forge-47.1.106/mods/`。
+- 现代版本：1.21.1（21.1.268）安装器下载与安装成功生成 `neoforge-21.1.268` 版本 JSON（Java 21 + 1.21.1 资源已准备，实机进入主菜单待验收）。
+- 截图：`33-loader-neoforge.png`（加载器下拉含 NeoForge）、`34-neoforge-mod-target.png`（Mod 页目标实例显示 NeoForge）。
+
+## PCL2 式下载详细页（2026-12-21）
+
+- 构建与测试：Linux Release 编译通过，`itsl3_core_tests`、`itsl3_app_tests` 全部通过；Xvfb + 软件渲染实测（隔离数据目录 `/tmp/itsl3-nf/xdg`）。
+- 版本详情页：下载页搜索 `1.20.1` → 点击版本行进入详情页：头部显示版本号与“正式版”徽章；下载源卡片含自动选择 / 直连 Mojang / 仅使用镜像（单选即时写入设置）；模组加载器卡片列出不安装（原版）、Forge、NeoForge、Fabric、Quilt、OptiFine，实测探测结果显示 `Forge 47.4.32 可用`、`NeoForge 1.20.1-47.1.106 可用`、`Fabric 0.20.1 可用`、`Quilt 0.20.0-beta.9 可用`、OptiFine 显示“暂不支持此版本”；点击 Forge 后高亮并显示对勾，右上角显示“所选加载器 Forge 47.4.32”，底部文案变为“将安装 1.20.1 + Forge”；点击“确认下载”返回列表并出现下载进度卡（`下载 forge-1.20.1-47.4.32-installer.jar (1/1)`）。
+- 内容详情页：Mod 标签选择 NeoForge 实例（`NeoForge Test`，摘要“MC 1.20.1 · NeoForge”），搜索 AppleSkin 并点击卡片进入详情：信息卡显示图标、标题、作者、分类、简介、下载量 / 更新时间 / 支持版本与 Modrinth 徽章，操作按钮“在 Modrinth 查看”“复制名称”；MC 版本筛选 chips 将当前实例版本 `1.20.1` 置于“全部”之后，其余按版本号降序；版本按 MC 版本分组并按版本号降序折叠展示。筛选 `1.20.1` 后分组自动展开：Fabric 版本标注“与当前实例不兼容”且安装按钮禁用；Forge 版本可安装，点击 `2.5.1+mc1.20.1` 的安装按钮后成功下载并写入 `instances/1.20.1-forge-47.1.106/mods/appleskin-forge-mc1.20.1-2.5.1.jar`（47428 字节）。
+- 截图：`35-version-detail.png`（详情页选中 Forge）、`36-version-detail-loaders.png`（加载器可用版本列表）、`37-mod-detail.png`（Mod 详情页）、`38-mod-detail-versions.png`（1.20.1 筛选展开与兼容性标注）。
+- 未在沙箱验证：Windows 实机上的详情页布局 / 滚轮滚动 / 点击命中；弱网下加载器探测等待时长；OptiFine 安装流程（当前恒为暂不支持）。

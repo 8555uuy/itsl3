@@ -1,0 +1,670 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "../components"
+
+Item {
+    id: root
+    property var theme
+    property string accentColor: "#2f6bed"
+
+    Component.onCompleted: accentColor = backend.setting("ui/accent", "#2f6bed")
+
+    ScrollView {
+        id: scroll
+        anchors.fill: parent
+        clip: true
+        contentWidth: availableWidth
+        contentHeight: layout.implicitHeight
+
+        ColumnLayout {
+            Layout.maximumWidth: 100000
+            id: layout
+            x: 28
+            y: 2
+            width: scroll.availableWidth - 56
+            spacing: 16
+
+            // 下载与网络
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "download"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "下载与网络"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "下载源、并发文件数与单文件分片"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        Text { text: "下载源"; color: root.theme.text; font.pixelSize: 14; Layout.fillWidth: true }
+                        AppComboBox {
+                            palette: root.theme
+                            Layout.preferredWidth: 250
+                            model: [
+                                {text: "官方源 + BMCLAPI 自动切换", value: 0},
+                                {text: "仅官方源", value: 1},
+                                {text: "仅 BMCLAPI", value: 2}
+                            ]
+                            textRole: "text"
+                            Component.onCompleted: currentIndex = backend.setting("download/source", 0)
+                            onActivated: backend.setSetting("download/source", model[index].value)
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "下载并发文件数"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "同时下载的文件数量，范围 1–16，默认 6"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSpinBox {
+                            palette: root.theme
+                            Layout.preferredWidth: 150
+                            from: 1
+                            to: 16
+                            value: backend.setting("download/parallelFiles", 6)
+                            onValueModified: backend.setSetting("download/parallelFiles", value)
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "单文件分片数"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "大于等于 2 MiB 的文件按 Range 分片并发，范围 1–8，1 表示关闭"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSpinBox {
+                            palette: root.theme
+                            Layout.preferredWidth: 150
+                            from: 1
+                            to: 8
+                            value: backend.setting("download/shardCount", 4)
+                            onValueModified: backend.setSetting("download/shardCount", value)
+                        }
+                    }
+
+                    Callout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        palette: root.theme
+                        text: "分片失败会自动降级为单线程重试；自动模式下安装前会先测速，优先使用延迟更低的下载源。"
+                    }
+                }
+            }
+
+            // Java 与启动
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "java"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "Java 与启动"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "Java 路径、内存上限与游戏窗口尺寸"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 9
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "Java 运行时"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "点击选择要使用的 Java；默认“自动选择”会按实例的 MC 版本匹配最合适的版本"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            iconName: "refresh"
+                            text: backend.javaScanning ? "扫描中…" : "重新扫描"
+                            enabled: !backend.javaScanning
+                            onClicked: backend.rescanJava()
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.topMargin: 8
+                        spacing: 6
+
+                        Rectangle {
+                            id: autoOption
+                            readonly property bool selected: backend.javaSelected.length === 0
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 100000
+                            implicitHeight: 54
+                            radius: 10
+                            color: autoOption.selected ? root.theme.accentSoft : root.theme.surfaceAlt
+                            border.width: autoOption.selected ? 1 : 0
+                            border.color: root.theme.accent
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+                                Rectangle {
+                                    implicitWidth: 32
+                                    implicitHeight: 32
+                                    radius: 8
+                                    color: autoOption.selected ? root.theme.accent : root.theme.surface
+                                    Icon { anchors.centerIn: parent; name: "sparkle"; size: 16; color: autoOption.selected ? "#ffffff" : root.theme.mutedText }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 100000
+                                    spacing: 1
+                                    Text { text: "自动选择（推荐）"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                                    Text { text: "按实例的 MC 版本匹配最合适的 Java；缺失时启动会自动下载"; color: root.theme.mutedText; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
+                                }
+                                Icon { visible: autoOption.selected; name: "check"; size: 16; color: root.theme.accentText }
+                            }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: backend.selectJava("") }
+                        }
+
+                        Repeater {
+                            model: backend.javaList
+                            delegate: Rectangle {
+                                id: javaItem
+                                readonly property bool selected: backend.javaSelected === modelData.path
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 100000
+                                implicitHeight: 58
+                                radius: 10
+                                color: javaItem.selected ? root.theme.accentSoft : root.theme.surfaceAlt
+                                border.width: javaItem.selected ? 1 : 0
+                                border.color: root.theme.accent
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+                                    Rectangle {
+                                        implicitWidth: 32
+                                        implicitHeight: 32
+                                        radius: 8
+                                        color: javaItem.selected ? root.theme.accent : root.theme.surface
+                                        Icon { anchors.centerIn: parent; name: "java"; size: 16; color: javaItem.selected ? "#ffffff" : root.theme.mutedText }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: 100000
+                                        spacing: 1
+                                        RowLayout {
+                                            spacing: 7
+                                            Text { text: "Java " + modelData.major; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                                            Text { text: modelData.vendor; color: root.theme.mutedText; font.pixelSize: 12 }
+                                            Rectangle {
+                                                visible: modelData.managed
+                                                implicitWidth: managedLabel.implicitWidth + 12
+                                                implicitHeight: 18
+                                                radius: 9
+                                                color: root.theme.accentSoft
+                                                Text { id: managedLabel; anchors.centerIn: parent; text: "启动器下载"; color: root.theme.accentText; font.pixelSize: 10; font.weight: Font.DemiBold }
+                                            }
+                                            Text { text: modelData.source; color: root.theme.mutedText; font.pixelSize: 11; visible: !modelData.managed }
+                                        }
+                                        Text { text: "Java " + modelData.version + " · " + modelData.path; color: root.theme.mutedText; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
+                                    }
+                                    Icon { visible: javaItem.selected; name: "check"; size: 16; color: root.theme.accentText }
+                                }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: backend.selectJava(modelData.path) }
+                            }
+                        }
+
+                        Callout {
+                            visible: backend.javaList.length === 0 && !backend.javaScanning
+                            Layout.fillWidth: true
+                            palette: root.theme
+                            text: "未检测到可用的 Java。可点击下方按钮自动下载对应版本，或手动安装后点击“重新扫描”。"
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "下载 Java 运行时"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "Eclipse Temurin JRE，保存到数据目录 runtimes 并校验 SHA-256"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
+                        }
+                        AppButton { palette: root.theme; compact: true; text: "Java 8"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(8) }
+                        AppButton { palette: root.theme; compact: true; text: "Java 17"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(17) }
+                        AppButton { palette: root.theme; compact: true; text: "Java 21"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(21) }
+                    }
+
+                    ColumnLayout {
+                        visible: backend.javaDownloading || backend.javaStatus.length > 0
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
+                        Layout.topMargin: 8
+                        spacing: 6
+                        AppProgress { palette: root.theme; Layout.fillWidth: true; value: backend.javaProgress; running: backend.javaDownloading }
+                        Text { text: backend.javaStatus; color: backend.javaDownloading ? root.theme.text : root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
+                    }
+
+                    Callout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        palette: root.theme
+                        text: "Java 版本建议：1.16.5 及更早使用 Java 8；1.17–1.20.1 使用 Java 17；1.20.2 及以后使用 Java 21。启动前会自动校验所选 Java，版本过低时会明确提示。"
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "最大内存"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "分配给 JVM 的最大堆内存（MB），每档 512"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSpinBox {
+                            palette: root.theme
+                            Layout.preferredWidth: 160
+                            from: 512
+                            to: 32768
+                            stepSize: 512
+                            value: backend.setting("launch/memoryMb", 4096)
+                            onValueModified: backend.setSetting("launch/memoryMb", value)
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "游戏窗口尺寸"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "启动时请求的游戏窗口宽度与高度"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        RowLayout {
+                            spacing: 7
+                            AppSpinBox {
+                                palette: root.theme
+                                Layout.preferredWidth: 128
+                                from: 640
+                                to: 3840
+                                value: backend.setting("launch/width", 854)
+                                onValueModified: backend.setSetting("launch/width", value)
+                            }
+                            Text { text: "×"; color: root.theme.mutedText; font.pixelSize: 14 }
+                            AppSpinBox {
+                                palette: root.theme
+                                Layout.preferredWidth: 128
+                                from: 360
+                                to: 2160
+                                value: backend.setting("launch/height", 480)
+                                onValueModified: backend.setSetting("launch/height", value)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 外观
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "sparkle"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "外观"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "明暗模式、主题色与显示辅助"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "深色模式"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "默认使用浅色主题，可随时切换到深色"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("ui/dark", false)
+                            onToggled: backend.setSetting("ui/dark", checked)
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "主题色"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "用于按钮、选中态与强调信息"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        RowLayout {
+                            spacing: 8
+                            Repeater {
+                                model: ["#2f6bed", "#1e9bd7", "#0ea89a", "#e06a3b", "#9a5bd6"]
+                                Item {
+                                    required property string modelData
+                                    implicitWidth: 30
+                                    implicitHeight: 30
+                                    Layout.preferredWidth: 30
+                                    Layout.preferredHeight: 30
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 24
+                                        height: 24
+                                        radius: 12
+                                        color: modelData
+                                        Icon {
+                                            anchors.centerIn: parent
+                                            visible: root.accentColor === modelData
+                                            name: "check"
+                                            size: 13
+                                            weight: 2.6
+                                            color: "#ffffff"
+                                        }
+                                    }
+                                    Rectangle {
+                                        visible: root.accentColor === modelData
+                                        anchors.centerIn: parent
+                                        width: 30
+                                        height: 30
+                                        radius: 15
+                                        color: "transparent"
+                                        border.width: 2
+                                        border.color: root.theme.text
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.accentColor = modelData
+                                            backend.setSetting("ui/accent", modelData)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "减少动画"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "关闭过渡与进度动画，降低干扰"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("ui/reduceMotion", false)
+                            onToggled: backend.setSetting("ui/reduceMotion", checked)
+                        }
+                    }
+
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Text { text: "高对比度"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "加深文字与边框对比，适合弱光或低视力环境"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("ui/highContrast", false)
+                            onToggled: backend.setSetting("ui/highContrast", checked)
+                        }
+                    }
+                }
+            }
+
+            // 数据与反馈
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "folder"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "数据与反馈"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "数据目录与反馈仓库地址"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        Layout.bottomMargin: 10
+                        spacing: 9
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 6
+                            Layout.fillWidth: true
+                            Text { text: "数据目录"; color: root.theme.text; font.pixelSize: 14 }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 38
+                                radius: 8
+                                color: root.theme.surfaceAlt
+                                border.width: 1
+                                border.color: root.theme.border
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    text: backend.dataRoot
+                                    color: root.theme.secondaryText
+                                    font.pixelSize: 14
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
+                        AppButton {
+                            palette: root.theme
+                            iconName: "folder"
+                            text: "打开"
+                            Layout.alignment: Qt.AlignBottom
+                            onClicked: backend.openDataFolder()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 10
+                        spacing: 9
+                        Field {
+                            id: customRootField
+                            palette: root.theme
+                            Layout.fillWidth: true
+                            placeholderText: "自定义数据目录（留空恢复默认）：" + backend.defaultDataRoot()
+                            Component.onCompleted: text = backend.customDataRoot()
+                        }
+                        AppButton {
+                            palette: root.theme
+                            iconName: "save"
+                            text: "应用"
+                            onClicked: backend.setCustomDataRoot(customRootField.text)
+                        }
+                    }
+
+                    RowLayout {
+    Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 10
+                        spacing: 9
+                        ColumnLayout {
+                            Layout.maximumWidth: 100000
+                            spacing: 6
+                            Layout.fillWidth: true
+                            Text { text: "GitHub 仓库"; color: root.theme.text; font.pixelSize: 14 }
+                            Field {
+                                palette: root.theme
+                                Layout.fillWidth: true
+                                text: backend.setting("feedback/repository", "https://github.com/8555uuy/itsl3")
+                                onEditingFinished: backend.setSetting("feedback/repository", text)
+                            }
+                        }
+                    }
+
+                    Callout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 2
+                        Layout.bottomMargin: 12
+                        palette: root.theme
+                        text: "安装版使用系统数据目录；在程序旁创建 portable.flag 文件可切换为便携模式。默认目录不可写时会自动回退到可写位置；更改数据目录后需重启启动器生效。"
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        AppButton {
+                            palette: root.theme
+                            iconName: "external"
+                            text: "打开项目发布页"
+                            onClicked: backend.openUrl(backend.setting("feedback/repository", "https://github.com/8555uuy/itsl3") + "/releases")
+                        }
+                    }
+                }
+            }
+
+            Item { Layout.preferredHeight: 6 }
+        }
+    }
+}

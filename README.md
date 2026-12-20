@@ -1,0 +1,92 @@
+# itsl3
+
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+
+- GitHub 仓库：<https://github.com/8555uuy/itsl3>
+- Windows 下载：<https://github.com/8555uuy/itsl3/releases>
+- 问题反馈：<https://github.com/8555uuy/itsl3/issues>
+
+## 当前已经实现
+
+- 官方版本清单（正式版、快照、远古版）获取与筛选
+- 官方源 / BMCLAPI 自动回退，也可手动锁定其中一个源
+- 原版版本 JSON、客户端、运行库、natives、资源索引与资源对象下载
+- **下载引擎借鉴 PCL2**：文件级 6 并发、单文件 Range 分片并发（≥2 MiB 分 4 片）、首次失败关闭多线程降级单线程重试、全部源轮询完后退避重试 2 轮；并发与分片数可在设置页调整（1–16 / 1–8）
+- 下载前自动测速并排序下载源，支持暂停 / 继续 / 取消与 `.itsl3-part` 断点续传
+- 文件 SHA1 校验、已校验文件复用、`.itsl3-part` 断点续传与自动换源
+- 下载进度、已完成 / 总文件数、实时速度显示
+- Fabric / Quilt / Forge / NeoForge 加载器一键安装与继承版本合并；Forge 与 NeoForge 走官方安装器无界面模式，安装前由启动器预下载依赖库，支持进度与取消清理
+- 完整启动链：版本继承合并、平台规则（os / arch / version / features）、Forge 1.17+ BootstrapLauncher 与 Fabric Maven 库路径
+- 默认版本隔离的实例目录；实例设置可单独配置显示名称、Java 路径、内存上限与窗口尺寸（留空跟随全局，启动时生效）
+- 下载中心（PCL2 式分类）：版本下载 / Mod / 光影 / 整合包；Mod 与光影按所选实例的 MC 版本与加载器自动匹配并安装到对应目录，Mod 自动安装必需前置；整合包（Modrinth `.mrpack`）自动安装对应游戏版本、加载器、Mod 文件与 overrides 并创建实例，支持 NeoForge 整合包
+- 下载详细页（借鉴 PCL2）：点击任意游戏版本进入版本详情页，选择下载源（自动 / 直连 Mojang / 仅镜像）与模组加载器（原版 / Forge / NeoForge / Fabric / Quilt / OptiFine），实时探测并显示各加载器可用版本，暂不支持的版本置灰；点击 Mod / 光影 / 整合包卡片进入内容详情页，展示信息卡、分类与操作按钮（在 Modrinth 查看、复制名称），按 MC 版本 chips 筛选、按版本号降序分组折叠展开，可逐版本安装并标注与当前实例的兼容性
+- 数据目录健壮性：默认目录不可写时自动回退到可写目录，设置页可指定自定义数据目录（重启生效）；写入失败会提示具体路径、磁盘剩余空间与排查建议
+- 离线账号与标准 offline UUID
+- 微软正版账号登录：OAuth 2.0 设备码流程（浏览器输入验证码，启动器不接触微软密码）→ Xbox Live → XSTS → Minecraft 服务，自动读取正版档案、皮肤头部头像；令牌（访问令牌 + 刷新令牌）使用 DPAPI 加密保存，启动前自动续期
+- authlib-injector 外置登录认证，密码不保存；Windows 下令牌使用 DPAPI 加密
+- 账号皮肤站头像：外置账号按皮肤站 `/avatar/player/<角色名>` 拉取并裁剪为圆形缓存，显示在右上角胶囊与账号列表；离线账号回退首字母
+- 默认简体中文：实例未指定语言时自动写入 `options.txt` 的 `lang:zh_cn`（1.10 及更早为 `zh_CN`），不覆盖玩家在游戏内改过的语言；新版参数格式同时附带 `--lang zh_cn`
+- Java 运行时管理（借鉴 PCL2）：自动扫描 PATH / JAVA_HOME / 常见安装目录与启动器下载目录，列出各 Java 版本、厂商与来源，点击即可设默认，默认“自动选择”按实例 MC 版本匹配；设置页可一键下载 Java 8 / 17 / 21（Eclipse Temurin JRE，保存到数据目录 `runtimes`，SHA-256 校验，显示下载进度）
+- 启动前 Java 校验：无匹配 Java 时自动下载对应运行时并在完成后自动启动；手动指定的 Java 路径无效时提示并回退自动选择，版本过低时明确阻止启动并给出处理建议
+- 版本管理（借鉴 PCL2）：实例“更多”菜单支持收藏（置顶）、重命名、复制与删除；重命名同步修改 `versions` / `instances` 目录名、版本 JSON 与继承该版本的加载器实例引用，保留存档 / Mod / 配置；复制生成独立 `<id>-copy` 副本并清除自定义名称与收藏；删除前二次确认并列出将删除的目录，被其他加载器实例继承的基础版本会被拒绝删除以避免破坏依赖
+- 文件校验与修复：按合并后的版本 JSON 检查客户端 jar、全部库与 natives 分类器、资源索引与全部资源对象；缺失或 SHA-1 不匹配的文件从官方 / 镜像源重新下载并校验，重新解压旧版 natives；实例页显示进度、修复数量与失败清单
+- 内存和分辨率设置、版本对应 Java 推荐
+- 新版 arguments 与旧版 minecraftArguments 启动参数解析
+- 分离进程启动游戏，启动器退出不会强制结束游戏
+- Modrinth 实时搜索 Mod、光影与整合包，结果展示图标、简介、作者与下载量
+- NeoForge 加载器安装：自动区分 1.20.1 旧版 `net.neoforged:forge` 与 1.20.4+ `net.neoforged:neoforge` 安装器，按游戏版本自动选择对应 Java 版本并解析 `install_profile.json` 预下载依赖库，失败自动换源
+- 本地崩溃规则诊断与 GitHub Issues 预填反馈
+- 浅色 / 深色、主题色、减少动画、高对比度设置
+- 不依赖 Qt 的核心库与核心单元测试（含下载调度策略测试）
+
+## 尚未完成（后续迭代）
+
+NeoForge 整合包与 Quilt 启动实测；CurseForge 与国内来源；自动更新与签名校验；首页资讯 / 背景、陶瓦联机、插件加载器；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。
+
+Forge 安装与暂停目前只支持取消；其他 Forge 版本组合尚未逐一实测。
+
+**已在 Linux 云主机（Qt 6.4.2 + Xvfb + Java 17 + llvmpipe）完成**：核心库与完整 Qt/QML 应用编译链接、单元测试、全部页面浅色 / 深色渲染、rd-132211 与 1.20.1 端到端安装，以及 1.20.1 原版、Fabric 0.20.1、Forge 47.4.32 实际启动进入主菜单（Forge 主菜单显示 `2 mods loaded`），并用 LittleSkin 真实账号完成外置登录添加账号与启动注入联调（主菜单显示 `Minecraft 1.20.1/LittleSkin`）。并在 Linux 上验证了下载中心（Mod / 光影 / 整合包）、实例设置与数据目录自动回退。Windows 界面显示、打包、DPAPI 令牌加密与真实游戏启动（进入存档）仍需在你的 Windows 电脑上验收。
+
+## Windows 一键构建
+
+准备：
+
+1. 安装 Visual Studio 2022，并勾选“使用 C++ 的桌面开发”。
+2. 安装 Qt 6.5 LTS 的 MSVC 64 位组件（Qt Quick、Qt Quick Controls 必须包含）。
+3. 安装 CMake 3.21 或更新版本。
+
+在“x64 Native Tools Command Prompt for VS 2022”或 PowerShell 中执行：
+
+```powershell
+cd itsl3
+.\scripts\build-windows.ps1 -QtDir "C:\Qt\6.5.3\msvc2019_64"
+```
+
+脚本会编译 Release、运行核心测试、调用 `windeployqt` 补齐 Qt/QML 运行库。程序位于：
+
+```text
+build-windows\Release\itsl3.exe
+```
+
+如果 Qt 的目录不同，修改 `-QtDir` 即可。
+
+## 只编译核心（无需 Qt）
+
+```bash
+bash scripts/build-core.sh
+```
+
+## 数据目录
+
+- 安装版：`%APPDATA%\itsl3`；若该目录不可写，会自动回退到 `%LOCALAPPDATA%\itsl3`、用户目录 `.itsl3` 或程序旁 `data`（逐级探测可写）
+- 便携版：在程序目录新建空文件 `portable.flag`，或创建 `data` 目录；数据会写入程序旁的 `data`（同样需要可写）
+- 自定义：设置页“数据与反馈 → 数据目录”可填入自定义目录后点“应用”，重启启动器后生效
+- 版本隔离：默认开启，每个实例拥有独立游戏目录；实例设置保存在 `instances/<实例>/instance.ini`
+- 写入失败提示：版本安装/资源保存/整合包文件写入失败时会显示具体路径、错误原因与该磁盘剩余空间
+
+## 文档
+
+- `docs/STATUS.md`：实现状态、下一迭代优先级、已知限制
+- `docs/VERIFICATION.md`：验证记录
+- `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
+- 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计

@@ -1,0 +1,54 @@
+#include "itsl3/DownloadSource.h"
+#include <algorithm>
+
+namespace itsl3 {
+namespace {
+const std::string kManifest = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const std::string kMirrorManifest = "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json";
+
+std::string replaceHost(std::string url, const std::string& host, const std::string& replacement) {
+    const auto scheme = url.find("://");
+    if (scheme == std::string::npos) return url;
+    const auto hostBegin = scheme + 3;
+    const auto hostEnd = url.find('/', hostBegin);
+    if (url.substr(hostBegin, hostEnd - hostBegin) != host) return url;
+    return url.substr(0, hostBegin) + replacement + (hostEnd == std::string::npos ? "" : url.substr(hostEnd));
+}
+}
+
+std::string DownloadSource::mirrorUrl(const std::string& officialUrl) {
+    std::string url = officialUrl;
+    for (const auto& host : {"launchermeta.mojang.com", "launcher.mojang.com", "piston-meta.mojang.com", "piston-data.mojang.com"}) {
+        auto next = replaceHost(url, host, "bmclapi2.bangbang93.com");
+        if (next != url) return next;
+    }
+    auto next = replaceHost(url, "libraries.minecraft.net", "bmclapi2.bangbang93.com/maven");
+    if (next != url) return next;
+    next = replaceHost(url, "maven.minecraftforge.net", "bmclapi2.bangbang93.com/maven");
+    if (next != url) return next;
+    if (url.find("://maven.neoforged.net/releases/") != std::string::npos) {
+        const auto scheme = url.find("://");
+        const auto path = url.find("/releases/", scheme + 3);
+        if (path != std::string::npos) {
+            return url.substr(0, scheme + 3) + "bmclapi2.bangbang93.com/maven/" + url.substr(path + 10);
+        }
+    }
+    next = replaceHost(url, "resources.download.minecraft.net", "bmclapi2.bangbang93.com/assets");
+    return next;
+}
+
+std::vector<std::string> DownloadSource::candidates(const std::string& officialUrl, SourceMode mode) {
+    const auto mirror = mirrorUrl(officialUrl);
+    if (mode == SourceMode::OfficialOnly || mirror == officialUrl) return {officialUrl};
+    if (mode == SourceMode::MirrorOnly) return {mirror};
+    // NeoForge 官方 Maven 在国内直连较慢，自动模式下优先 BMCLAPI 镜像，失败再回退官方
+    if (officialUrl.find("://maven.neoforged.net/") != std::string::npos) return {mirror, officialUrl};
+    return {officialUrl, mirror};
+}
+
+std::vector<std::string> DownloadSource::manifestCandidates(SourceMode mode) {
+    if (mode == SourceMode::OfficialOnly) return {kManifest};
+    if (mode == SourceMode::MirrorOnly) return {kMirrorManifest};
+    return {kManifest, kMirrorManifest};
+}
+} // namespace itsl3

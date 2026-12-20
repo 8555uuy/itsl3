@@ -1,0 +1,8 @@
+build*/
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.user
+*.log
+data/
+portable.flag
