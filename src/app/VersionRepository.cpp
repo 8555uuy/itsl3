@@ -367,12 +367,14 @@ void VersionRepository::refreshInstalled() {
         const QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
         const QString customName = ini.value("instance/name").toString().trimmed();
         const bool favorite = ini.value("instance/favorite", false).toBool();
+        const bool external = !ini.value("external/runDir").toString().isEmpty();
         list.push_back(QVariantMap{
             {"id", id},
             {"name", customName.isEmpty() ? id : customName},
             {"type", raw.value("type").toString("release")},
             {"mainClass", json.value("mainClass").toString()},
             {"inheritsFrom", raw.value("inheritsFrom").toString()},
+            {"external", external},
             {"favorite", favorite}
         });
     }

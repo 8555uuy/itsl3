@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.6-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.2.7-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>

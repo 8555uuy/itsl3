@@ -779,7 +779,7 @@ QString extractModIcon(const QString& jarPath, const QString& iconEntry, const Q
 QVariantList Backend::instanceMods(const QString& id) {
     QVariantList list;
     if (!instanceExists(id)) return list;
-    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    const QString dir = instanceRunDir(id) + "/mods";
     QDirIterator it(dir, {"*.jar", "*.jar.disabled"}, QDir::Files);
     while (it.hasNext()) {
         it.next();
@@ -810,7 +810,7 @@ QVariantList Backend::instanceMods(const QString& id) {
 bool Backend::setModEnabled(const QString& id, const QString& fileName, bool enabled) {
     const QString name = validModFileName(fileName);
     if (!instanceExists(id) || name.isEmpty()) return false;
-    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    const QString dir = instanceRunDir(id) + "/mods";
     QFile file(dir + "/" + name);
     const QString target = enabled ? name.left(name.size() - QString(".disabled").size())
                                    : name + ".disabled";
@@ -829,7 +829,7 @@ bool Backend::setModEnabled(const QString& id, const QString& fileName, bool ena
 bool Backend::deleteInstanceMod(const QString& id, const QString& fileName) {
     const QString name = validModFileName(fileName);
     if (!instanceExists(id) || name.isEmpty()) return false;
-    if (!QFile::remove(AppPaths::instanceDir(id) + "/mods/" + name)) {
+    if (!QFile::remove(instanceRunDir(id) + "/mods/" + name)) {
         emit notice("删除 Mod 失败（文件可能被游戏占用）", true);
         return false;
     }
@@ -838,7 +838,7 @@ bool Backend::deleteInstanceMod(const QString& id, const QString& fileName) {
 
 bool Backend::openInstanceModsDir(const QString& id) {
     if (!instanceExists(id)) return false;
-    const QString dir = AppPaths::instanceDir(id) + "/mods";
+    const QString dir = instanceRunDir(id) + "/mods";
     QDir().mkpath(dir);
     return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 }
@@ -849,7 +849,7 @@ bool Backend::openInstanceSubDir(const QString& id, const QString& sub) {
     static const QSet<QString> allowed = {"saves", "screenshots", "resourcepacks", "shaderpacks",
                                           "config", "logs", "crash-reports", "options"};
     if (!allowed.contains(sub)) return false;
-    const QString dir = AppPaths::instanceDir(id) + "/" + sub;
+    const QString dir = instanceRunDir(id) + "/" + sub;
     QDir().mkpath(dir);
     return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 }
@@ -857,7 +857,7 @@ bool Backend::openInstanceSubDir(const QString& id, const QString& sub) {
 QVariantList Backend::instanceWorlds(const QString& id) {
     QVariantList list;
     if (!instanceExists(id)) return list;
-    const QString savesDir = AppPaths::instanceDir(id) + "/saves";
+    const QString savesDir = instanceRunDir(id) + "/saves";
     QDirIterator it(savesDir, QDir::Dirs | QDir::NoDotAndDotDot);
     while (it.hasNext()) {
         it.next();
@@ -885,7 +885,7 @@ bool Backend::deleteWorld(const QString& id, const QString& worldName) {
         || worldName.contains('/') || worldName.contains('\\')) {
         return false;
     }
-    const QString path = AppPaths::instanceDir(id) + "/saves/" + worldName;
+    const QString path = instanceRunDir(id) + "/saves/" + worldName;
     if (!QDir(path).exists()) return false;
     if (!QDir(path).removeRecursively()) {
         emit notice("删除存档失败（目录可能被占用）", true);
@@ -898,7 +898,7 @@ bool Backend::deleteWorld(const QString& id, const QString& worldName) {
 QVariantList Backend::instanceScreenshots(const QString& id) {
     QVariantList list;
     if (!instanceExists(id)) return list;
-    const QString dir = AppPaths::instanceDir(id) + "/screenshots";
+    const QString dir = instanceRunDir(id) + "/screenshots";
     QDirIterator it(dir, {"*.png", "*.jpg", "*.jpeg"}, QDir::Files);
     while (it.hasNext()) {
         it.next();
@@ -919,14 +919,14 @@ bool Backend::deleteScreenshot(const QString& id, const QString& fileName) {
     if (!instanceExists(id) || fileName.contains("..") || fileName.contains('/') || fileName.contains('\\')) {
         return false;
     }
-    return QFile::remove(AppPaths::instanceDir(id) + "/screenshots/" + fileName);
+    return QFile::remove(instanceRunDir(id) + "/screenshots/" + fileName);
 }
 
 bool Backend::openScreenshotFile(const QString& id, const QString& fileName) {
     if (!instanceExists(id) || fileName.contains("..") || fileName.contains('/') || fileName.contains('\\')) {
         return false;
     }
-    const QString path = AppPaths::instanceDir(id) + "/screenshots/" + fileName;
+    const QString path = instanceRunDir(id) + "/screenshots/" + fileName;
     if (!QFile::exists(path)) return false;
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
@@ -935,7 +935,7 @@ bool Backend::openScreenshotFile(const QString& id, const QString& fileName) {
 QVariantMap Backend::instanceGameOptions(const QString& id) {
     QVariantMap options;
     if (!instanceExists(id)) return options;
-    QFile file(AppPaths::instanceDir(id) + "/options.txt");
+    QFile file(instanceRunDir(id) + "/options.txt");
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return options;
     QSet<QString> wanted = {"renderDistance", "simulationDistance", "maxFps", "guiScale",
                             "difficulty", "gamemode", "pauseOnLostFocus", "autoJump"};
@@ -964,7 +964,7 @@ QVariantMap Backend::instanceGameOptions(const QString& id) {
 
 bool Backend::saveInstanceGameOptions(const QString& id, const QVariantMap& options) {
     if (!instanceExists(id)) return false;
-    const QString path = AppPaths::instanceDir(id) + "/options.txt";
+    const QString path = instanceRunDir(id) + "/options.txt";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
     QStringList lines;
@@ -1002,7 +1002,7 @@ bool Backend::saveInstanceGameOptions(const QString& id, const QVariantMap& opti
 QVariantList Backend::exportPackItems(const QString& id) const {
     QVariantList list;
     if (!instanceExists(id)) return list;
-    const QString root = AppPaths::instanceDir(id);
+    const QString root = instanceRunDir(id);
     auto makeItem = [](const QString& key, const QString& label, qint64 size, int count) {
         return QVariantMap{
             {"key", key}, {"label", label}, {"size", size}, {"count", count},
@@ -1088,7 +1088,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
             return false;
         }
     }
-    const QString instanceRoot = AppPaths::instanceDir(id);
+    const QString instanceRoot = instanceRunDir(id);
     const QString version = packVersion.trimmed();
     const bool wantOptions = options.value("options", false).toBool();
     const bool wantMods = options.value("mods", true).toBool();
@@ -1266,7 +1266,7 @@ bool Backend::createInstanceBackup(const QString& id, const QString& label) {
         return false;
     }
     QDir().mkpath(backupsRootFor(id));
-    const QString instanceRoot = AppPaths::instanceDir(id);
+    const QString instanceRoot = instanceRunDir(id);
     const auto info = instanceInfo(id);
     const QString base = sanitizeFileName(label.isEmpty() ? id : label);
     const QString zipPath = backupsRootFor(id) + "/" + base + "-" +
@@ -1322,7 +1322,7 @@ bool Backend::restoreInstanceBackup(const QString& id, const QString& zipPath) {
         emit notice("备份文件不存在：" + zipPath, true);
         return false;
     }
-    const QString instanceRoot = AppPaths::instanceDir(id);
+    const QString instanceRoot = instanceRunDir(id);
     m_backupRunning = true;
     emit backupChanged();
     setStatus("正在恢复备份到 " + id + "…");
@@ -1485,7 +1485,7 @@ QVariantList Backend::scanExternalGames(const QString& gameRoot) const {
     return out;
 }
 
-bool Backend::importExternalGame(const QString& versionDir, const QString& gameRoot) {
+bool Backend::importExternalGame(const QString& versionDir, const QString& gameRoot, bool link) {
     const QString versionPath = normalizeLocalPath(versionDir);
     const QString contentRoot = resolveGameRoot(gameRoot); // 共享 saves/mods/config 所在的游戏根目录
     if (!QFileInfo::exists(versionPath)) {
@@ -1531,6 +1531,21 @@ bool Backend::importExternalGame(const QString& versionDir, const QString& gameR
             ? QJsonDocument::fromJson(parentJson.readAll()).object().value("inheritsFrom").toString()
             : QString();
     }
+    if (link) {
+        // 引用模式：不复制游戏内容，登记运行目录后直接使用原文件夹
+        // 运行目录 = 版本目录里已隔离出 saves/mods 则用版本目录，否则用游戏根目录（与扫描探测一致）
+        QString runDir = contentRoot.isEmpty() ? versionPath : contentRoot;
+        for (const QString& probe : {"saves", "mods", "config", "options.txt"}) {
+            if (QFileInfo::exists(versionPath + "/" + probe)) { runDir = versionPath; break; }
+        }
+        QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+        ini.setValue("external/runDir", runDir);
+        ini.setValue("external/versionSource", versionPath);
+        ini.sync();
+        m_repository.refreshInstalled();
+        emit notice("已添加版本：" + id + "（直接使用原目录 " + runDir + "，不复制文件）", false);
+        return true;
+    }
     // 建实例目录：版本隔离内容优先，其次共享目录
     QDir().mkpath(AppPaths::instanceDir(id));
     const QString instanceRoot = AppPaths::instanceDir(id);
@@ -1549,6 +1564,24 @@ bool Backend::importExternalGame(const QString& versionDir, const QString& gameR
     m_repository.refreshInstalled();
     emit notice("已导入版本：" + id + "（Mod、存档与配置已一并导入）", false);
     return true;
+}
+
+bool Backend::isExternalInstance(const QString& id) const {
+    if (!QFileInfo::exists(AppPaths::instanceConfigPath(id))) return false;
+    QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    const QString runDir = ini.value("external/runDir").toString();
+    return !runDir.isEmpty();
+}
+
+QString Backend::externalRunDir(const QString& id) const {
+    if (!QFileInfo::exists(AppPaths::instanceConfigPath(id))) return QString();
+    QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    return ini.value("external/runDir").toString();
+}
+
+QString Backend::instanceRunDir(const QString& id) const {
+    const QString ext = externalRunDir(id);
+    return (!ext.isEmpty() && QFileInfo::exists(ext)) ? ext : AppPaths::instanceDir(id);
 }
 
 QString Backend::loaderVersionFor(const QString& instanceId, const QString& loader) const {
@@ -1785,7 +1818,7 @@ void Backend::notify(const QString& message, bool error) {
 }
 
 QString Backend::instanceDir(const QString& id) const {
-    return AppPaths::instanceDir(id);
+    return instanceRunDir(id);
 }
 
 void Backend::finishMicrosoftError(const QString& message) {
@@ -2081,6 +2114,7 @@ void Backend::launch(const QString& versionId) {
         return;
     }
     if (!m_skipFileCheck && setting("launch/autoCheckFiles", true).toBool()
+        && !isExternalInstance(versionId) // 外部引用实例不自动改动其他启动器管理的目录
         && !m_repair.running() && !m_repository.busy() && instanceExists(versionId)) {
         m_fileCheckPending = true;
         m_fileCheckVersion = versionId;

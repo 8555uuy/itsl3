@@ -15,6 +15,7 @@ Rectangle {
         case "green": return { bg: p.dark ? Qt.alpha(p.success, 0.16) : "#e7f6ec", fg: p.dark ? "#5fd48a" : "#15803d" }
         case "amber": return { bg: p.dark ? Qt.alpha(p.warning, 0.16) : "#fdf2e3", fg: p.dark ? "#f3b45f" : "#b45309" }
         case "violet": return { bg: p.dark ? "rgba(139,124,246,0.18)" : "#efedfd", fg: p.dark ? "#b9b0ff" : "#6147d6" }
+        case "teal": return { bg: p.dark ? Qt.alpha(p.success, 0.14) : "#e6f4f2", fg: p.dark ? "#6ecfc4" : "#0f766e" }
         case "danger": return { bg: p.dark ? Qt.alpha(p.danger, 0.16) : "#fdebec", fg: p.dark ? "#ff9094" : "#c92a2f" }
         default: return { bg: p.dark ? "#242932" : "#f0f2f6", fg: p.secondaryText }
         }

@@ -125,3 +125,9 @@
 - 微软正版登录的设备码获取、轮询保持、取消、过期令牌自动续期失败提示、皮肤头部裁切头像已在 Linux 实测；完整的真实微软账号授权（浏览器输入设备码）与正版启动未在沙箱完成（需要你在浏览器用自有微软账号确认），Windows 实机 DPAPI 令牌加密同样待验收。
 - 内容详情页的版本列表只展示与操作当前选中实例兼容的版本（不兼容版本置灰并标注）；OptiFine 加载器选项恒显示“暂不支持此版本”，Iris / OptiFine 联动安装尚未实现。
 - 皮肤站外置登录已用 LittleSkin 真实账号在 Linux + 1.20.1 上端到端验证（登录添加账号与启动注入）；其他皮肤站、其他游戏版本与 Windows 实机的 DPAPI 令牌加密尚未验证，authlib-injector.jar 仍需用户自备。
+29. 导入已有游戏引用模式：直接使用原目录不复制（2026-12-20，v0.2.7-beta）：
+    - 用户反馈：导入会复制整个游戏目录，对几 GB 的整合包又慢又占空间，希望像 PCL2"添加已有文件夹"一样直接把原目录当游戏目录用。
+    - 实现：`importExternalGame` 新增 link 模式（默认 true，QML 导入对话框三选一：直接使用原目录 / 复制到 itsl3）——仅拷贝版本 JSON / jar 与 inheritsFrom 父版本链（KB 级，复用既有启动计划与继承链解析），不建实例内容目录；ini 写 `external/runDir`（版本目录已隔离出 saves/mods 则用版本目录，否则用游戏根目录）与 `external/versionSource`。
+    - 运行目录统一：新增 `instanceRunDir`（外部实例返回原目录）并接入启动器（`game_directory` 变量与进程工作目录）、Mod 管理、存档 / 世界管理、截图、options.txt 读写、导出整合包、备份与恢复——外部实例的这些功能直接作用于用户原文件夹；`Q_INVOKABLE instanceDir` 同步返回运行目录（截图缩略图等 UI 正确）。`isExternalInstance` / `externalRunDir` 供 QML 使用；实例列表新增 `external` 字段，卡片显示"原目录引用"徽标（Badge 新增 teal tone）。
+    - 安全边界：外部引用实例跳过启动前文件完整性检查（不自动改动其他启动器管理的目录）；删除外部实例仅删除 versions/<id> 登记与 ini（InstanceFiles::removeInstance 只动 dataRoot），原文件夹不受影响，删除对话框针对性文案说明。
+    - 实测：bktest 全通过——link 导入成功、runDir 指向原目录、数据目录无内容拷入、Mod 列表来自原目录、删除后原目录完好；UI 冒烟无新增 QML 错误。GameLauncher 工作目录切换逻辑经代码走查（启动端到端未在沙箱实测）。

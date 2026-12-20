@@ -163,8 +163,11 @@ public:
     Q_INVOKABLE bool restoreInstanceBackup(const QString& id, const QString& zipPath);
     Q_INVOKABLE bool deleteInstanceBackup(const QString& id, const QString& fileName);
     // 导入已有游戏实例（官方启动器 / 其他启动器的 .minecraft 目录）
+    // link=true 时仅登记版本、不复制游戏内容，存档 / Mod 等直接使用原目录（PCL2 "添加已有文件夹"式）
     Q_INVOKABLE QVariantList scanExternalGames(const QString& gameRoot) const;
-    Q_INVOKABLE bool importExternalGame(const QString& versionDir, const QString& gameRoot);
+    Q_INVOKABLE bool importExternalGame(const QString& versionDir, const QString& gameRoot, bool link = false);
+    Q_INVOKABLE bool isExternalInstance(const QString& id) const;
+    Q_INVOKABLE QString externalRunDir(const QString& id) const;
     // 版本管理（重命名 / 复制 / 删除 / 收藏）与文件修复
     Q_INVOKABLE QString renameInstance(const QString& id, const QString& newId);
     Q_INVOKABLE QString copyInstance(const QString& id);
@@ -299,6 +302,8 @@ private:
     void launchWithAccount(const QString& versionId, const QJsonObject& account);
     void onPreLaunchCheckFinished(bool success, const QString& message);
     bool instanceExists(const QString& id) const;
+    // 实例的游戏运行目录：外部引用实例返回原目录，普通实例返回数据目录下的实例目录
+    QString instanceRunDir(const QString& id) const;
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
     void searchContentInternal(const QString& kind, const QString& query);

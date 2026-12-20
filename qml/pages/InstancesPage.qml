@@ -347,6 +347,12 @@ Item {
                                     tone: "amber"
                                 }
                                 Badge {
+                                    visible: modelData.external === true
+                                    palette: root.theme
+                                    text: "原目录引用"
+                                    tone: "teal"
+                                }
+                                Badge {
                                     palette: root.theme
                                     text: root.typeLabel(modelData.type)
                                     tone: root.typeTone(modelData.type)
@@ -840,6 +846,16 @@ Item {
                 }
                 Text {
                     text: "将删除：instances/" + deleteDialog.instanceId + "（存档、Mod、配置、资源包、光影）"
+                    visible: !backend.isExternalInstance(deleteDialog.instanceId)
+                    color: root.theme.secondaryText
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 100000
+                }
+                Text {
+                    text: "该实例直接引用原目录，删除只会解除引用与版本登记，你的游戏文件夹（存档、Mod 等）不会被改动。"
+                    visible: backend.isExternalInstance(deleteDialog.instanceId)
                     color: root.theme.secondaryText
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
@@ -1798,6 +1814,7 @@ Item {
         property var games: []
         property string selectedDir: ""
         property string selectedRoot: ""
+        property bool linkMode: true
         function refresh() {
             importDialog.gameRoot = ""
             importDialog.games = []
@@ -1930,6 +1947,48 @@ Item {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
+
+            // 导入方式（发现版本后显示）
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                visible: importDialog.games.length > 0
+                Text { text: "导入方式"; color: root.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                RadioButton {
+                    checked: importDialog.linkMode
+                    onToggled: importDialog.linkMode = checked
+                    text: "直接使用原目录（推荐，不复制文件）"
+                    contentItem: Text {
+                        text: parent.text
+                        color: root.theme.text
+                        font.pixelSize: 12
+                        leftPadding: parent.indicator.width + parent.spacing
+                        wrapMode: Text.Wrap
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Text {
+                    text: "游戏照常在你现在的文件夹里运行，存档、Mod 都不挪动，PCL2 等其他启动器可以继续共用这个目录"
+                    color: root.theme.mutedText
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    leftPadding: 26
+                }
+                RadioButton {
+                    checked: !importDialog.linkMode
+                    onToggled: importDialog.linkMode = !checked
+                    text: "复制到 itsl3（独立一份，互不影响）"
+                    contentItem: Text {
+                        text: parent.text
+                        color: root.theme.text
+                        font.pixelSize: 12
+                        leftPadding: parent.indicator.width + parent.spacing
+                        wrapMode: Text.Wrap
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
         }
 
         footer: Item {
@@ -1948,7 +2007,7 @@ Item {
                     text: "导入所选版本"
                     enabled: importDialog.selectedDir !== ""
                     onClicked: {
-                        if (backend.importExternalGame(importDialog.selectedDir, importDialog.selectedRoot)) importDialog.close()
+                        if (backend.importExternalGame(importDialog.selectedDir, importDialog.selectedRoot, importDialog.linkMode)) importDialog.close()
                     }
                 }
             }

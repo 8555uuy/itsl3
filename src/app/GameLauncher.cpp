@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QSaveFile>
 
 namespace {
@@ -79,7 +80,13 @@ bool GameLauncher::launch(const QString& versionId, const QJsonObject& account,
     const QString jarId = VersionJson::clientJarId(json, versionId);
 
     const QString versionDir = AppPaths::versionsDir() + "/" + jarId;
-    const QString instanceDir = AppPaths::instancesDir() + "/" + versionId;
+    // 外部引用实例（导入时选择"直接使用原目录"）在原目录运行游戏
+    QString instanceDir = AppPaths::instancesDir() + "/" + versionId;
+    {
+        const QSettings ini(AppPaths::instanceConfigPath(versionId), QSettings::IniFormat);
+        const QString externalRun = ini.value("external/runDir").toString();
+        if (!externalRun.isEmpty() && QDir(externalRun).exists()) instanceDir = externalRun;
+    }
     const QString nativesDir = versionDir + "/natives";
     for (const auto& dir : {instanceDir, instanceDir + "/mods", instanceDir + "/config",
                             instanceDir + "/saves", instanceDir + "/resourcepacks", instanceDir + "/shaderpacks", nativesDir}) {

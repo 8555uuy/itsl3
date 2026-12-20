@@ -166,3 +166,10 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 修复：C++ 端 `normalizeLocalPath`（QUrl 解码 + 剥离盘符前多余 `/`）与 `resolveGameRoot`（所选目录 → `.minecraft` → 一级子目录逐级查找 versions/）；扫描结果附带实际游戏根目录 `root`，导入时使用；父版本链改用所选版本所在 versions 目录解析。
 - 验证（bktest 全通过）：外层目录 + 嵌套 `.minecraft` 自动发现（含父版本 2 条）、root 指向正确、从外层目录导入成功且隔离存档落位、`file://` 与 percent-encoded 中文 URL 均接受；Xvfb 冒烟无新增 QML 错误。
 - 未在沙箱验证：Windows 实机选择真实 PCL2 目录的端到端表现（逻辑已覆盖 `/D:/` 归一化与中文解码）。
+
+## 导入引用模式：直接使用原目录（2026-12-20，v0.2.7-beta）
+
+- bktest 全通过：link 模式导入成功（仅版本 JSON/jar + 父版本链入 itsl3）；`external/runDir` 正确指向原目录（版本隔离探测）；itsl3 数据目录无 saves/mods 拷入；`instanceMods` 从原目录列出 Mod；删除引用实例后原目录的存档与 Mod 完好无损。
+- UI 冒烟：导入对话框"直接使用原目录 / 复制到 itsl3"单选正常，实例卡片"原目录引用"徽标显示，无新增 QML 错误。
+- 发布：Windows zip SHA-256 `f531ff0dfffbaaebbb928cde4abd7e4cd8efb922d6229238ea9181c0d72cfd14`（43,964,302 字节），Ed25519 签名由发布私钥生成；Linux 便携包包内 Qt 全生效（0 个系统 Qt 映射），Xvfb 启动正常。
+- 未在沙箱验证：外部实例的真实启动（工作目录指向原目录）端到端、与 PCL2 共用目录同时运行的表现。
