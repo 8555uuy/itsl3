@@ -8,12 +8,16 @@
 #include "itsl3/OfflineProfile.h"
 #include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
+#include "itsl3/TarGzArchive.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using namespace itsl3;
 
@@ -249,6 +253,50 @@ int main() {
         auto badSig = sig;
         badSig[10] ^= 0x01;
         expect(!verifyEd25519(msg.data(), msg.size(), badSig.data(), pub.data()), "ed25519 rejects tampered signature");
+    }
+
+    // TarGzArchive：解压 tar.gz（含目录、可执行位），拒绝越界条目
+    {
+        const std::string good = "H4sIAAAAAAACA+3VwQqDIByAcc97isbuqWH9n6coKIgGabDHn+uy0U47JAy/30XxIoiftmV4BHUuEzXO7WN0HI2x1Xu+rzdiRRVGJbD50K5xS5WncZjnexGP4KKQoX5adXfyG7D3/939R/Ny6F+cVPSfwjL4MPTEn6tuWvS6LaUfz+1f6vqH/1+a2tJ/Crerfl0BP/IEAAAAAAAAAAAAAMBfewIG6fR5ACgAAA==";
+        const std::string bad = "H4sIAAAAAAACA+3NMQ6CQBQE0F97Ck+wErPgeSBakFjJQjy+K5Wxl4T4XjOTaSal020Z76k8S/xKU3U5r1l9Z5U/+nu/dO05jk1sYJ5K/6iX8Z+G/noIAAAAAAAAAAAAducF9Qlf0AAoAAA=";
+        const std::string tmp = (std::filesystem::temp_directory_path() / "itsl3-targz-test").string();
+        std::filesystem::remove_all(tmp);
+        std::filesystem::create_directories(tmp);
+        const std::string goodPath = tmp + "/good.tar.gz";
+        const std::string badPath = tmp + "/bad.tar.gz";
+        {
+            const auto bytes = decodeBase64(good);
+            std::ofstream out(goodPath, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        {
+            const auto bytes = decodeBase64(bad);
+            std::ofstream out(badPath, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        std::string error;
+        const int count = TarGzArchive::extractAll(goodPath, tmp + "/out", &error);
+        expect(count == 3, "tar.gz extracts three files");
+        expect(std::filesystem::exists(tmp + "/out/dir/b.txt"), "tar.gz nested file extracted");
+        {
+            std::ifstream in(tmp + "/out/dir/b.txt");
+            std::string content;
+            std::getline(in, content);
+            expect(content == "nested", "tar.gz nested file content");
+        }
+#ifndef _WIN32
+        struct stat st {};
+        expect(::stat((tmp + "/out/bin/run.sh").c_str(), &st) == 0 && (st.st_mode & 0111) != 0, "tar.gz preserves executable bit");
+#endif
+        error.clear();
+        const int badCount = TarGzArchive::extractAll(badPath, tmp + "/evil", &error);
+        expect(badCount == -1, "tar.gz rejects traversal entry");
+        expect(!std::filesystem::exists(tmp + "/evil.txt") && !std::filesystem::exists(tmp + "/evil/../evil.txt"), "traversal file not written");
+        expect(TarGzArchive::isSafeEntryName("dir/file.txt"), "safe entry name");
+        expect(!TarGzArchive::isSafeEntryName("../x"), "unsafe parent entry name");
+        expect(!TarGzArchive::isSafeEntryName("/abs"), "unsafe absolute entry name");
+        expect(!TarGzArchive::isSafeEntryName("C:/x"), "unsafe drive entry name");
+        std::filesystem::remove_all(tmp);
     }
 
     std::cout << "All itsl3 core tests passed.\n";

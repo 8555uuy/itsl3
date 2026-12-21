@@ -304,6 +304,17 @@ Backend::Backend(QObject* parent) : QObject(parent) {
     connect(this, &Backend::updateChanged, this, &Backend::markTasksCenterDirty);
     connect(this, &Backend::backupChanged, this, &Backend::markTasksCenterDirty);
     connect(this, &Backend::repairChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_terracotta, &TerracottaManager::errorOccurred, this, [this](const QString& message) {
+        emitErrorWithActions(message, "terracotta");
+    });
+    connect(&m_terracotta, &TerracottaManager::installChanged, this, &Backend::markTasksCenterDirty);
+    connect(&m_terracotta, &TerracottaManager::runningChanged, this, [this]() {
+        markTasksCenterDirty();
+        if (m_terracotta.running()) {
+            if (m_lastFailedKind == "terracotta") { m_lastFailedKind.clear(); m_lastFailedMessage.clear(); }
+            emit notice("陶瓦联机核心已启动，可以创建房间或输入房间码加入了", false);
+        }
+    });
     connect(&m_launcher, &GameLauncher::gameStarted, this, [this](const QString& id, const QString& log) {
         setStatus(id + " 已启动");
         emit notice("游戏进程已启动。日志：" + log, false);
@@ -1861,7 +1872,7 @@ void Backend::emitErrorWithActions(const QString& message, const QString& kind, 
     m_lastFailedMessage = message;
     markTasksCenterDirty();
     QVariantList actions;
-    if (kind == "install" || kind == "repair" || kind == "backup") actions << QVariantMap{{"id", "retry"}, {"label", "重试"}};
+    if (kind == "install" || kind == "repair" || kind == "backup" || kind == "terracotta") actions << QVariantMap{{"id", "retry"}, {"label", "重试"}};
     actions << QVariantMap{{"id", "openLogs"}, {"label", "打开日志文件夹"}};
     emit actionNotice(message, true, actions);
 }
@@ -1889,6 +1900,10 @@ void Backend::runNoticeAction(const QString& actionId) {
     if (kind == "backup") {
         if (backupRunning()) { emit notice("有备份任务正在进行", true); return; }
         createInstanceBackup(m_lastFailedId, m_lastFailedLabel);
+        return;
+    }
+    if (kind == "terracotta") {
+        m_terracotta.retry();
         return;
     }
 }
@@ -1952,6 +1967,17 @@ QVariantList Backend::tasksCenter() {
         };
     } else if (m_lastFailedKind == "backup" && !m_lastFailedMessage.isEmpty()) {
         failedEntry("上次备份未完成", "instances");
+    }
+    // 陶瓦联机核心下载
+    if (m_terracotta.installing()) {
+        out << QVariantMap{
+            {"id", "terracotta"}, {"kind", "terracotta"},
+            {"title", m_terracotta.status()},
+            {"status", "running"}, {"progress", m_terracotta.progress()},
+            {"detail", "陶瓦联机核心"}, {"failed", false}, {"gotoPage", "multiplayer"}
+        };
+    } else if (m_lastFailedKind == "terracotta" && !m_lastFailedMessage.isEmpty()) {
+        failedEntry("陶瓦联机核心准备失败", "multiplayer");
     }
     // Java 运行时下载
     if (m_java.downloading()) {

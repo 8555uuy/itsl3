@@ -181,3 +181,11 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 任务中心：tasksCenter 聚合（安装 / 整合包 / 修复 / 备份 / Java / 更新）与失败保留逻辑经代码走查；300ms 节流避免进度高频刷新；TasksPage 空态与失败重试 / 打开日志 / 去处理按钮编译通过，任务页未在沙箱实测真实运行中任务展示（待实机验收）。
 - 可操作错误通知：actionNotice + runNoticeAction 接入安装失败（retryLastInstall 记录最近安装参数）、启动失败、手动修复失败（排除启动前自动检查场景）、备份 / 恢复失败；toast 按钮交互编译通过，待实机点击验收。
 - 发布：Windows zip SHA-256 `f7e36af250149d4b7985e78c834fad1e96e548404b5ec4ec73218967696a44b4`（43,995,778 字节）+ Ed25519 签名；Linux 便携包包内 Qt 全生效，Xvfb 启动正常。
+
+## 联机模块：陶瓦联机核心自动下载并启动（2026-12-21，v0.2.9-beta）
+
+- 核心解压：新增 `TarGzArchive` 回归进 ctest——夹具 tar.gz（a.txt、dir/b.txt、bin/run.sh）解压 3 个文件、嵌套内容一致、POSIX 可执行位保留；含 `../evil.txt` 的恶意包整包拒绝且不落盘；`isSafeEntryName` 拒绝绝对路径 / 盘符 / 父目录。对真实陶瓦包（Linux 11.8MB、Windows 9.4MB exe + VCRUNTIME140.DLL）解压成功。
+- 端到端（tctest，独立 Qt 测试程序，15 项全过）：干净数据目录 → `ensureAndStart()` 自动经 GitHub 下载 v0.4.2 → 解压出可执行核心 → 启动并读到 `/meta`（version 0.4.2）→ 初始 waiting → `hostRoom()` 进入 host-scanning → `leaveRoom()` 回 waiting → `joinRoom()` 进入 guest-starting → 回 waiting → `fetchLog()` 取到日志 → `stop()` 后进程退出 → 二次 `refresh()/ensureAndStart()` 0.4 秒内启动且不重复下载。另验证「已有实例占用全局锁」场景：手动先启动一个陶瓦核心后运行测试，自动接入已有实例（附属进程以 0 退出并写出端口），全部断言仍通过。
+- 界面（Xvfb + xdotool 实机操作）：联机页初始显示「核心未下载」与「下载核心并启动」；鼠标点击后下载、解压并进入运行中（显示名默认「玩家」、待机卡片出现创建/加入房间）；点击「创建房间」进入「正在等待你的世界开放局域网」卡片；取消后输入示例房间码并「加入房间」进入「正在建立联机通道」卡片（NAT 难度显示）；无效房间随后转入「联机连接异常」卡片并自动展开日志（显示真实 Terracotta 日志）；「停止核心」后核心进程退出、回到「核心已就绪」。全程无新增 QML 错误（仅既有 InstancesPage palette 警告）。
+- 发布：Windows zip SHA-256 `14cdf3b764333d5bf85db1ae74e3b490ef1d939fd7af4f72b32542d23cedd9d3`（44,083,073 字节）+ Ed25519 签名；Linux 便携包包内 Qt 全生效（0 个系统 Qt 引用），Xvfb 启动正常。
+- 未在沙箱验证：Windows 实机下载/启动陶瓦核心、两台设备跨网络的真实联机流程、Windows 下 `VCRUNTIME140.DLL` 同目录加载。

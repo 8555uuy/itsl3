@@ -4,6 +4,7 @@
 #include "GameLauncher.h"
 #include "GameRepair.h"
 #include "JavaManager.h"
+#include "TerracottaManager.h"
 #include "VersionRepository.h"
 #include <QByteArray>
 #include <QJsonArray>
@@ -23,6 +24,7 @@ class QTimer;
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(VersionRepository* repository READ repository CONSTANT)
+    Q_PROPERTY(TerracottaManager* terracotta READ terracotta CONSTANT)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
     Q_PROPERTY(QString currentAccountId READ currentAccountId NOTIFY accountsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -65,6 +67,7 @@ class Backend : public QObject {
 public:
     explicit Backend(QObject* parent = nullptr);
     VersionRepository* repository() { return &m_repository; }
+    TerracottaManager* terracotta() { return &m_terracotta; }
     QVariantList accounts() const { return m_accounts.accounts(); }
     QString currentAccountId() const { return m_accounts.currentId(); }
     QString status() const { return m_status; }
@@ -382,6 +385,7 @@ private:
     VersionRepository m_repository;
     GameLauncher m_launcher;
     JavaManager m_java;
+    TerracottaManager m_terracotta;
     GameRepair m_repair;
     bool m_exportRunning = false;
     bool m_backupRunning = false;

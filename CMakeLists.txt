@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.2.8 LANGUAGES C CXX)
+project(itsl3 VERSION 0.2.9 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -22,6 +22,7 @@ set_target_properties(itsl3_tweetnacl PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(itsl3_core STATIC
     src/core/AppVersion.cpp
     src/core/ZipArchive.cpp
+    src/core/TarGzArchive.cpp
     src/core/OfflineProfile.cpp
     src/core/DownloadSource.cpp
     src/core/DownloadScheduler.cpp
@@ -66,6 +67,7 @@ if(ITSL3_BUILD_APP)
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
         src/app/JavaCatalog.h src/app/JavaCatalog.cpp
         src/app/JavaManager.h src/app/JavaManager.cpp
+        src/app/TerracottaManager.h src/app/TerracottaManager.cpp
         src/app/Backend.h src/app/Backend.cpp
         src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
@@ -117,6 +119,7 @@ if(ITSL3_BUILD_APP)
             qml/pages/AccountsPage.qml
             qml/pages/DiagnosePage.qml
             qml/pages/TasksPage.qml
+            qml/pages/MultiplayerPage.qml
             qml/pages/FeedbackPage.qml
             qml/pages/SettingsPage.qml
     )

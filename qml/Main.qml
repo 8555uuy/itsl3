@@ -64,7 +64,7 @@ ApplicationWindow {
         announcementDialog.open()
     }
 
-    readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置", "任务中心"]
+    readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置", "任务中心", "联机"]
     readonly property var pageSubtitles: [
         "选择账号与实例，一键启动游戏",
         "收藏、重命名、复制、删除实例，一键校验并修复缺失文件",
@@ -73,7 +73,8 @@ ApplicationWindow {
         "离线分析崩溃日志与启动错误",
         "整理信息并生成 GitHub Issue 草稿",
         "下载、启动与外观偏好",
-        "所有下载、修复、备份任务的进度与失败原因"
+        "所有下载、修复、备份任务的进度与失败原因",
+        "陶瓦联机：创建或加入房间，和好友一起玩"
     ]
 
     QtObject {
@@ -262,6 +263,15 @@ ApplicationWindow {
                         selected: window.pageIndex === index
                         onClicked: window.pageIndex = index
                     }
+                }
+
+                NavButton {
+                    Layout.fillWidth: true
+                    palette: theme
+                    text: "联机"
+                    iconName: "wifi"
+                    selected: window.pageIndex === 8
+                    onClicked: window.pageIndex = 8
                 }
 
                 Text {
@@ -467,9 +477,10 @@ ApplicationWindow {
                 TasksPage {
                     theme: theme
                     onNavigateRequested: function(page) {
-                        window.pageIndex = page === "downloads" ? 2 : page === "instances" ? 1 : page === "settings" ? 6 : 0
+                        window.pageIndex = page === "downloads" ? 2 : page === "instances" ? 1 : page === "settings" ? 6 : page === "multiplayer" ? 8 : 0
                     }
                 }
+                MultiplayerPage { theme: theme }
             }
 
             // 状态栏（弱化）

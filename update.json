@@ -1,12 +1,12 @@
 {
-  "version": "0.2.8",
-  "tag": "v0.2.8",
-  "publishedAt": "2026-12-20",
-  "notes": "体验优化。\n- 下载设置简化：并发文件数、单文件分片数改为\"自动 / 稳定 / 高速\"三档，数值选项收进高级设置，一般不需要手动调\n- 新增任务中心：安装下载、文件修复、备份、Java 下载、启动器更新集中显示进度，失败任务保留原因并支持一键重试、打开日志\n- 实例操作更直观：常用\"Mod\"按钮前置，\"选择\"改为\"设为启动目标\"并在卡片上标注当前启动目标\n- 错误提示可操作：安装 / 修复 / 备份失败的通知直接带\"重试\"和\"打开日志文件夹\"按钮，显示更长时间\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.8",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.8/itsl3-0.2.8-win64.zip",
-  "sha256": "f7e36af250149d4b7985e78c834fad1e96e548404b5ec4ec73218967696a44b4",
-  "signature": "bfOoRBkKzex+Cd3aMxoBAxCzMwTB2acd5p2btoPajy5uIBJ7vS5Jd3oyAeC2MjCs+jOrN/Y+jC5Ai9nOmOWhDQ==",
-  "size": 43995778,
+  "version": "0.2.9",
+  "tag": "v0.2.9",
+  "publishedAt": "2026-12-21",
+  "notes": "新增「联机」模块：集成陶瓦联机（Terracotta），点击一次自动下载核心并启动。\n- 左侧导航新增「联机」页面：首次点击自动下载约 10 MB 的官方联机核心、解压并启动，之后直接复用\n- 创建房间：先在游戏里进入存档并对局域网开放，点「创建房间」自动生成房间码，发给好友即可\n- 加入房间：输入好友的房间码加入，在「多人游戏」列表双击「陶瓦联机大厅」进入\n- 实时显示房间成员、连接状态与运行日志，可复制房间码与备用直连地址\n- 已有其他启动器运行的陶瓦联机核心会自动接入；下载失败自动切换备用下载源（GitHub / CNB / Gitee），失败可在任务中心重试或打开日志\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.9",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.9/itsl3-0.2.9-win64.zip",
+  "sha256": "14cdf3b764333d5bf85db1ae74e3b490ef1d939fd7af4f72b32542d23cedd9d3",
+  "signature": "Km7SP8b1GGm2m17FzYO4CSkmspyyoBh1otrMObAhMByd/yJNNO8mH8e0u1TaBXzl7ihtGWXDCF5x//BYkIkeCA==",
+  "size": 44083073,
   "mandatory": false
 }
