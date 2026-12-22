@@ -1,20 +1,44 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import "components"
 import "pages"
 
 ApplicationWindow {
     id: window
     visible: true
+    // 无边框窗口：去掉系统标题栏，窗口控制按钮自绘在右上角
+    flags: Qt.Window | Qt.FramelessWindowHint
+    color: "transparent"
     width: 1200
     height: 780
     minimumWidth: 1000
     minimumHeight: 660
     title: "itsl3 · 我的世界启动器"
-    color: theme.background
     property string selectedVersion: ""
     property int pageIndex: 0
+    property bool closing: false
+    property bool allowClose: false
+    readonly property bool maximized: visibility === Window.Maximized
+
+    function toggleMaximize() {
+        if (visibility === Window.Maximized || visibility === Window.FullScreen) showNormal()
+        else showMaximized()
+    }
+
+    function beginClose() {
+        if (closing) return
+        closing = true
+        const point = closeButton.mapToItem(window.contentItem, closeButton.width / 2, closeButton.height / 2)
+        shatter.play(point)
+    }
+
+    onClosing: function(close) {
+        if (allowClose) return
+        close.accepted = false
+        if (!closing) beginClose()
+    }
 
     function levelTone(level) {
         if (level === "important" || level === "warning") return "amber"
@@ -176,6 +200,17 @@ ApplicationWindow {
         function onAnnouncementDialogRequested() { announcementDialog.open() }
         function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
     }
+
+    // 应用界面整体容器：窗口为透明无边框，背景在这里绘制；
+    // 关闭碎裂动画开始时整块隐藏，只留下碎片快照飞散
+    Item {
+        id: appRoot
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: parent
+            color: theme.background
+        }
 
     // 自定义背景：铺在整窗最底层，内容卡片保持不透明保证可读性
     Image {
@@ -343,31 +378,53 @@ ApplicationWindow {
             Layout.maximumWidth: 100000
             spacing: 0
 
-            // 顶栏：标题 + 副标题，账号胶囊收在右上角
+            // 顶栏：标题 + 副标题，右侧依次是更新提示、账号胶囊与自绘窗口控制按钮；
+            // 空白处可拖动窗口，双击最大化/还原
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 68
 
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    property real lastPressTime: 0
+                    onPressed: function(mouse) {
+                        const now = Date.now()
+                        if (now - lastPressTime < 320) {
+                            lastPressTime = 0
+                            window.toggleMaximize()
+                            return
+                        }
+                        lastPressTime = now
+                        window.startSystemMove()
+                    }
+                }
+
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 28
-                    anchors.rightMargin: 28
-                    spacing: 12
+                    anchors.rightMargin: 20
+                    spacing: 10
                     ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 100000
                         spacing: 3
                         Text {
+                            Layout.fillWidth: true
                             text: window.pageTitles[window.pageIndex]
                             color: theme.text
                             font.pixelSize: 21
                             font.weight: Font.Bold
+                            elide: Text.ElideRight
                         }
                         Text {
+                            Layout.fillWidth: true
                             text: window.pageSubtitles[window.pageIndex]
                             color: theme.mutedText
                             font.pixelSize: 12
+                            elide: Text.ElideRight
                         }
                     }
-                    Item { Layout.fillWidth: true }
 
                     Rectangle {
                         id: updatePill
@@ -445,6 +502,36 @@ ApplicationWindow {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: window.pageIndex = 3
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 18
+                        Layout.leftMargin: 4
+                        Layout.rightMargin: 2
+                        color: theme.border
+                    }
+
+                    // 自绘窗口控制：最小化 / 最大化·还原 / 关闭
+                    RowLayout {
+                        spacing: 4
+                        WindowButton {
+                            palette: theme
+                            iconName: "minus"
+                            onClicked: window.showMinimized()
+                        }
+                        WindowButton {
+                            palette: theme
+                            iconName: window.maximized ? "winRestore" : "winMaximize"
+                            onClicked: window.toggleMaximize()
+                        }
+                        WindowButton {
+                            id: closeButton
+                            palette: theme
+                            danger: true
+                            iconName: "close"
+                            onClicked: window.beginClose()
                         }
                     }
                 }
@@ -600,6 +687,103 @@ ApplicationWindow {
         }
         MouseArea { anchors.fill: parent; onClicked: toast.opacity = 0 }
         Timer { id: toastTimer; interval: 4200; onTriggered: toast.opacity = 0 }
+    }
+    }
+
+    // 无边框窗口的边缘缩放热区（最大化时不可用）
+    Item {
+        id: resizeHandles
+        anchors.fill: parent
+        visible: !window.maximized && !window.closing
+        z: 50
+        readonly property int edgeWidth: 5
+        readonly property int cornerSize: 12
+
+        MouseArea { // 上
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: resizeHandles.cornerSize
+            anchors.rightMargin: resizeHandles.cornerSize
+            height: resizeHandles.edgeWidth
+            cursorShape: Qt.SizeVerCursor
+            onPressed: window.startSystemResize(Qt.TopEdge)
+        }
+        MouseArea { // 下
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: resizeHandles.cornerSize
+            anchors.rightMargin: resizeHandles.cornerSize
+            height: resizeHandles.edgeWidth
+            cursorShape: Qt.SizeVerCursor
+            onPressed: window.startSystemResize(Qt.BottomEdge)
+        }
+        MouseArea { // 左
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: resizeHandles.cornerSize
+            anchors.bottomMargin: resizeHandles.cornerSize
+            width: resizeHandles.edgeWidth
+            cursorShape: Qt.SizeHorCursor
+            onPressed: window.startSystemResize(Qt.LeftEdge)
+        }
+        MouseArea { // 右
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: resizeHandles.cornerSize
+            anchors.bottomMargin: resizeHandles.cornerSize
+            width: resizeHandles.edgeWidth
+            cursorShape: Qt.SizeHorCursor
+            onPressed: window.startSystemResize(Qt.RightEdge)
+        }
+        MouseArea { // 左上
+            anchors.top: parent.top
+            anchors.left: parent.left
+            width: resizeHandles.cornerSize
+            height: resizeHandles.cornerSize
+            cursorShape: Qt.SizeFDiagCursor
+            onPressed: window.startSystemResize(Qt.TopEdge | Qt.LeftEdge)
+        }
+        MouseArea { // 右上
+            anchors.top: parent.top
+            anchors.right: parent.right
+            width: resizeHandles.cornerSize
+            height: resizeHandles.cornerSize
+            cursorShape: Qt.SizeBDiagCursor
+            onPressed: window.startSystemResize(Qt.TopEdge | Qt.RightEdge)
+        }
+        MouseArea { // 左下
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            width: resizeHandles.cornerSize
+            height: resizeHandles.cornerSize
+            cursorShape: Qt.SizeBDiagCursor
+            onPressed: window.startSystemResize(Qt.BottomEdge | Qt.LeftEdge)
+        }
+        MouseArea { // 右下
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
+            width: resizeHandles.cornerSize
+            height: resizeHandles.cornerSize
+            cursorShape: Qt.SizeFDiagCursor
+            onPressed: window.startSystemResize(Qt.BottomEdge | Qt.RightEdge)
+        }
+    }
+
+    // 关闭窗口：玻璃碎裂动画，结束后退出
+    GlassShatter {
+        id: shatter
+        anchors.fill: parent
+        z: 300
+        appWindow: window
+        hideTarget: appRoot
+        onFinished: {
+            window.allowClose = true
+            window.close()
+        }
     }
 
     // 公告弹窗

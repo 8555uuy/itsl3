@@ -1,10 +1,20 @@
 #include "Backend.h"
+#include "GlassShatter.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
 #include <QFont>
 #include <QFontDatabase>
+#include <QWindow>
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 namespace {
 QString preferredUiFont() {
@@ -25,6 +35,8 @@ QString preferredUiFont() {
 
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
+    // 无边框窗口 + 关闭碎裂动画需要窗口带 alpha 通道（缝隙透出桌面）
+    QQuickWindow::setDefaultAlphaBuffer(true);
     if (const QString family = preferredUiFont(); !family.isEmpty()) {
         QFont font = app.font();
         font.setFamily(family);
@@ -42,10 +54,29 @@ int main(int argc, char* argv[]) {
 
     Backend backend;
     backend.setSetting("download/source", backend.setting("download/source", 0));
+    // 图片提供器交给 QML 引擎托管（引擎析构时会 delete，必须堆分配）；
+    // 动画控制器先于引擎声明，保证引擎先于它析构
+    auto* shatterImages = new GlassShatterImages;
+    GlassShatter glassShatter(shatterImages);
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("shatter"), shatterImages);
+    engine.rootContext()->setContextProperty(QStringLiteral("glassShatter"), &glassShatter);
     engine.rootContext()->setContextProperty("backend", &backend);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
+#ifdef Q_OS_WIN
+    // 无边框窗口在 Windows 11 上默认是直角：向 DWM 申请圆角（旧系统会忽略失败）
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app,
+                     [](QObject* object, const QUrl&) {
+                         auto* window = qobject_cast<QWindow*>(object);
+                         if (!window) return;
+                         const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+                         if (!hwnd) return;
+                         const DWORD corner = 2; // DWMWCP_ROUND
+                         // 33 = DWMWA_WINDOW_CORNER_PREFERENCE（Win11 22000+）
+                         DwmSetWindowAttribute(hwnd, 33, &corner, sizeof(corner));
+                     }, Qt::QueuedConnection);
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     engine.loadFromModule("itsl3", "Main");
 #else

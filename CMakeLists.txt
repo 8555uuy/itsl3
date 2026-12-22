@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.2.9 LANGUAGES C CXX)
+project(itsl3 VERSION 0.3.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -63,6 +63,7 @@ if(ITSL3_BUILD_APP)
         src/app/LaunchRules.h src/app/LaunchRules.cpp
         src/app/VersionRepository.h src/app/VersionRepository.cpp
         src/app/GameLauncher.h src/app/GameLauncher.cpp
+        src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
         src/app/JavaCatalog.h src/app/JavaCatalog.cpp
@@ -81,7 +82,7 @@ if(ITSL3_BUILD_APP)
         Qt6::Network
     )
     if(WIN32)
-        target_link_libraries(itsl3 PRIVATE crypt32)
+        target_link_libraries(itsl3 PRIVATE crypt32 dwmapi)
     endif()
     if(MSVC)
         target_compile_options(itsl3 PRIVATE /utf-8)
@@ -106,6 +107,8 @@ if(ITSL3_BUILD_APP)
             qml/components/Badge.qml
             qml/components/BrandMark.qml
             qml/components/GameIcon.qml
+            qml/components/GlassShatter.qml
+            qml/components/WindowButton.qml
             qml/components/Callout.qml
             qml/components/Icon.qml
             qml/components/NavButton.qml
