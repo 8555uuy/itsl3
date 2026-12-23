@@ -46,6 +46,11 @@ if(ITSL3_BUILD_TESTS)
     add_executable(itsl3_core_tests tests/CoreTests.cpp)
     target_link_libraries(itsl3_core_tests PRIVATE itsl3_core)
     add_test(NAME itsl3_core_tests COMMAND itsl3_core_tests)
+    find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui)
+    add_executable(itsl3_icon_tests tests/IconTests.cpp src/app/InstanceIcon.cpp)
+    target_include_directories(itsl3_icon_tests PRIVATE src/app)
+    target_link_libraries(itsl3_icon_tests PRIVATE Qt6::Core Qt6::Gui)
+    add_test(NAME itsl3_icon_tests COMMAND itsl3_icon_tests)
 endif()
 
 if(ITSL3_BUILD_APP)
@@ -63,6 +68,7 @@ if(ITSL3_BUILD_APP)
         src/app/LaunchRules.h src/app/LaunchRules.cpp
         src/app/VersionRepository.h src/app/VersionRepository.cpp
         src/app/GameLauncher.h src/app/GameLauncher.cpp
+        src/app/InstanceIcon.h src/app/InstanceIcon.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
@@ -91,6 +97,17 @@ if(ITSL3_BUILD_APP)
         PREFIX "/"
         FILES
             assets/blocks/grass.png
+            assets/blocks/command.png
+            assets/blocks/cobble.png
+            assets/blocks/anvil.png
+            assets/blocks/fabric.png
+            assets/blocks/neoforge.png
+            assets/blocks/grasspath.png
+            assets/blocks/egg.png
+            assets/blocks/goldblock.png
+            assets/blocks/redstoneblock.png
+            assets/blocks/lampon.png
+            assets/blocks/lampoff.png
     )
     qt_add_qml_module(itsl3
         URI itsl3

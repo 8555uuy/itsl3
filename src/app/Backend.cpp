@@ -1,5 +1,6 @@
 #include "Backend.h"
 #include "InstanceFiles.h"
+#include "InstanceIcon.h"
 #include "UpdateFeed.h"
 #include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
@@ -41,6 +42,12 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
+
+namespace {
+
+QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& projectId);
+
+} // namespace
 
 namespace {
 const char* kUserAgent = "itsl3/0.2.2 (modrinth content; contact: local)";
@@ -3372,6 +3379,7 @@ void Backend::installModpack(const QString& projectId, const QString& title, con
         m_pack.packId = packId;
         m_pack.displayName = title;
         m_pack.packSource = source == "curseforge" ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
+        m_pack.iconUrl = cachedProjectIconUrl(m_contentResults, projectId);
         m_pack.mrpackPath = AppPaths::dataRoot() + "/cache/modpacks/" + packId + ".mrpack";
         m_pack.extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
         const QString sha1 = chosenFile.value("hashes").toObject().value("sha1").toString();
@@ -3432,6 +3440,7 @@ void Backend::installModpackCurseforge(const QString& projectId, const QString& 
         m_pack.packId = packId;
         m_pack.displayName = title;
         m_pack.packSource = "curseforge";
+        m_pack.iconUrl = cachedProjectIconUrl(m_contentResults, projectId);
         m_pack.mrpackPath = AppPaths::dataRoot() + "/cache/modpacks/" + packId + ".zip";
         m_pack.extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
         QStringList urls;
@@ -3515,6 +3524,7 @@ void Backend::setupPackFromManifest(const QString& title, const QString& project
     const QString packRoot = QFileInfo(manifestPath).absolutePath();
     const QString overridesName = manifest.value("overrides").toString().trimmed().isEmpty()
                                       ? QStringLiteral("overrides") : manifest.value("overrides").toString().trimmed();
+    capturePackIcon(packRoot);
     m_pack.overridesDir = packRoot + "/" + overridesName;
     if (!QDir(m_pack.overridesDir).exists()) m_pack.overridesDir.clear();
     m_pack.stage = "mc";
@@ -3580,6 +3590,7 @@ void Backend::setupPackFromIndex(const QString& title, const QString& projectId)
         m_pack.loaderKind = "forge";
         m_pack.loaderVersion = dependencies.value("forge").toString();
     }
+    capturePackIcon(m_pack.extractDir);
     m_pack.overridesDir = m_pack.extractDir + "/overrides";
     if (!QDir(m_pack.overridesDir).exists()) m_pack.overridesDir.clear();
     m_pack.clientOverridesDir = m_pack.extractDir + "/client-overrides";
@@ -3806,13 +3817,96 @@ void Backend::resolvePackManifestFiles() {
     (*step)(0);
 }
 
+namespace {
+
+// 从已缓存的项目搜索结果里取项目图标 URL（无需额外请求接口）
+QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& projectId) {
+    for (auto it = resultsByKind.begin(); it != resultsByKind.end(); ++it) {
+        for (const QVariant& item : it.value().toList()) {
+            const QVariantMap map = item.toMap();
+            if (map.value(QStringLiteral("id")).toString() == projectId
+                || map.value(QStringLiteral("slug")).toString() == projectId) {
+                const QString icon = map.value(QStringLiteral("icon")).toString();
+                if (!icon.isEmpty()) return icon;
+            }
+        }
+    }
+    return QString();
+}
+
+} // namespace
+
+void Backend::capturePackIcon(const QString& packRoot) {
+    if (packRoot.isEmpty()) return;
+    const QDir dir(packRoot);
+    const QStringList patterns{QStringLiteral("icon.png"), QStringLiteral("icon.jpg"), QStringLiteral("icon.jpeg"),
+                               QStringLiteral("logo.png"), QStringLiteral("modpack.png")};
+    QString found;
+    for (const QString& p : patterns) {
+        const QString candidate = dir.filePath(p);
+        if (QFileInfo::exists(candidate)) { found = candidate; break; }
+    }
+    if (found.isEmpty()) return;
+    const QString cacheDir = AppPaths::dataRoot() + QStringLiteral("/cache/modpacks");
+    QDir().mkpath(cacheDir);
+    const QString cachePath = cacheDir + QLatin1Char('/') + m_pack.packId + QStringLiteral("-icon.png");
+    QFile::remove(cachePath);
+    QImage image(found);
+    if (!image.isNull() && image.save(cachePath, "PNG")) {
+        m_pack.iconCachePath = cachePath;
+    }
+}
+
+void Backend::applyPackIcon(const QString& instanceId, const QString& iconCachePath, const QString& iconUrl) {
+    if (instanceId.isEmpty()) return;
+    const QString localDir = AppPaths::versionsDir() + QLatin1Char('/') + instanceId;
+    if (!iconCachePath.isEmpty() && QFileInfo::exists(iconCachePath)) {
+        instanceicon::applyPackIconFile(localDir, iconCachePath);
+        QFile::remove(iconCachePath);
+        m_repository.refreshInstalled();
+        return;
+    }
+    if (iconUrl.isEmpty()) return;
+    const QString tmpPath = AppPaths::dataRoot() + QStringLiteral("/cache/modpacks/icon-") + instanceId + QStringLiteral(".png");
+    QDir().mkpath(QFileInfo(tmpPath).absolutePath());
+    QNetworkRequest req(iconUrl);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("itsl3-launcher"));
+    QNetworkReply* reply = m_network.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, tmpPath, localDir]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) return;
+        const QByteArray data = reply->readAll();
+        if (data.isEmpty()) return;
+        QFile f(tmpPath);
+        if (!f.open(QIODevice::WriteOnly)) return;
+        f.write(data);
+        f.close();
+        if (instanceicon::applyPackIconFile(localDir, tmpPath)) {
+            m_repository.refreshInstalled();
+        }
+        QFile::remove(tmpPath);
+    });
+}
+
+QVariantList Backend::instanceIconOptions() const {
+    return instanceicon::iconOptions();
+}
+
+bool Backend::setInstanceIcon(const QString& id, const QString& key, const QString& filePath) {
+    return m_repository.setInstanceIcon(id, key, filePath);
+}
+
 void Backend::finishPack(bool success, const QString& message) {
     const QString extract = m_pack.extractDir;
     const QString archive = m_pack.mrpackPath;
     if (!extract.isEmpty()) QDir(extract).removeRecursively();
     if (!archive.isEmpty()) QFile::remove(archive);
     const QString packId = m_pack.packId;
+    const QString iconCachePath = m_pack.iconCachePath;
+    const QString iconUrl = m_pack.iconUrl;
     m_pack = PackTask();
+    if (success && !packId.isEmpty()) applyPackIcon(packId, iconCachePath, iconUrl);
     if (success && !packId.isEmpty()) m_repository.refreshInstalled();
     finishContentTask(success, message);
 }

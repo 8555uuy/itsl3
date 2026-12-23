@@ -14,6 +14,13 @@ Item {
 
     readonly property bool hasInstances: repository.installed.length > 0
     readonly property string currentId: selectedVersion.length > 0 ? selectedVersion : (hasInstances ? repository.installed[0].id : "")
+    readonly property string currentIcon: {
+        const items = repository.installed || []
+        for (let i = 0; i < items.length; ++i) {
+            if (items[i].id === currentId) return items[i].icon
+        }
+        return "qrc:/assets/blocks/grass.png"
+    }
     readonly property var announcement: backend.announcements.length > 0 ? backend.announcements[0] : ({})
 
     function announcementColor(level) {
@@ -126,7 +133,16 @@ Item {
                             Layout.preferredHeight: 48
                             radius: 10
                             color: root.theme.surfaceAlt
-                            GameIcon { anchors.centerIn: parent; size: 34 }
+                            Image {
+                                anchors.centerIn: parent
+                                width: 34
+                                height: 34
+                                source: root.currentIcon.length > 0 ? root.currentIcon : "qrc:/assets/blocks/grass.png"
+                                sourceSize.width: 64
+                                sourceSize.height: 64
+                                fillMode: Image.PreserveAspectFit
+                                smooth: false
+                            }
                         }
                         ColumnLayout {
                             Layout.maximumWidth: 100000
@@ -570,7 +586,16 @@ Item {
                                 color: root.theme.surface
                                 border.width: 1
                                 border.color: root.theme.border
-                                GameIcon { anchors.centerIn: parent; size: 28 }
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 28
+                                    height: 28
+                                    source: modelData.icon && modelData.icon.length > 0 ? modelData.icon : "qrc:/assets/blocks/grass.png"
+                                    sourceSize.width: 64
+                                    sourceSize.height: 64
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: false
+                                }
                             }
 
                             ColumnLayout {

@@ -1,5 +1,6 @@
 #include "VersionRepository.h"
 #include "AppPaths.h"
+#include "InstanceIcon.h"
 #include "DownloadDiagnosis.h"
 #include "LaunchRules.h"
 #include "VersionJson.h"
@@ -367,7 +368,15 @@ void VersionRepository::refreshInstalled() {
         const QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
         const QString customName = ini.value("instance/name").toString().trimmed();
         const bool favorite = ini.value("instance/favorite", false).toBool();
-        const bool external = !ini.value("external/runDir").toString().isEmpty();
+        const QString externalRunDir = ini.value("external/runDir").toString();
+        const bool external = !externalRunDir.isEmpty();
+        QString versionSourceDir = ini.value("external/versionSource").toString();
+        if (versionSourceDir.endsWith(".json", Qt::CaseInsensitive)) versionSourceDir = QFileInfo(versionSourceDir).absolutePath();
+        const QString localDir = AppPaths::versionsDir() + "/" + id;
+        const auto icon = instanceicon::resolve(id, localDir, external ? versionSourceDir : QString(), raw, json);
+        const QString folderPath = external ? externalRunDir : AppPaths::versionsDir();
+        const QString folderName = external ? (QFileInfo(folderPath).fileName().isEmpty() ? folderPath : QFileInfo(folderPath).fileName())
+                                            : QStringLiteral("默认版本目录");
         list.push_back(QVariantMap{
             {"id", id},
             {"name", customName.isEmpty() ? id : customName},
@@ -375,7 +384,12 @@ void VersionRepository::refreshInstalled() {
             {"mainClass", json.value("mainClass").toString()},
             {"inheritsFrom", raw.value("inheritsFrom").toString()},
             {"external", external},
-            {"favorite", favorite}
+            {"favorite", favorite},
+            {"icon", icon.source},
+            {"iconKey", icon.key},
+            {"iconCustom", icon.custom},
+            {"folder", folderPath},
+            {"folderName", folderName}
         });
     }
     // 收藏的实例置顶，其余保持名称顺序
@@ -1701,4 +1715,20 @@ void VersionRepository::finishInstall(bool success, const QString& message) {
     }
     m_cancelling = false;
     emit installFinished(success, message);
+}
+
+bool VersionRepository::setInstanceIcon(const QString& id, const QString& key, const QString& filePath) {
+    QString local = filePath;
+    if (local.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+        local = QUrl(local).toLocalFile();
+    }
+    QString error;
+    const bool ok = instanceicon::setIcon(AppPaths::versionsDir() + "/" + id, key, local, &error);
+    if (ok) {
+        refreshInstalled();
+        setStatus(QStringLiteral("已更新实例图标"));
+    } else {
+        setStatus(error.isEmpty() ? QStringLiteral("图标设置失败") : error);
+    }
+    return ok;
 }

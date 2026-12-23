@@ -141,6 +141,9 @@ public:
     Q_PROPERTY(QVariantList tasksCenter READ tasksCenter NOTIFY tasksCenterChanged)
     Q_INVOKABLE QVariantList tasksCenter();
     Q_INVOKABLE QString instanceDir(const QString& id) const;
+    // 实例图标（规则与资源对齐 PCL2）
+    Q_INVOKABLE QVariantList instanceIconOptions() const;
+    Q_INVOKABLE bool setInstanceIcon(const QString& id, const QString& key, const QString& filePath);
     Q_INVOKABLE void launch(const QString& versionId);
     Q_INVOKABLE int recommendedJava(const QString& version) const;
     Q_INVOKABLE QString scanJava() const;
@@ -287,6 +290,8 @@ private:
         QString extractDir;
         QString overridesDir;
         QString clientOverridesDir;
+        QString iconCachePath;
+        QString iconUrl;
         QJsonArray files;
         bool manifestResolved = false;
         int fileIndex = 0;
@@ -372,6 +377,8 @@ private:
     void createPackVersionAndFiles();
     void downloadNextPackFile();
     void finishPack(bool success, const QString& message);
+    void capturePackIcon(const QString& packRoot);
+    void applyPackIcon(const QString& instanceId, const QString& iconCachePath, const QString& iconUrl);
     QStringList feedUrls(const QString& file) const;
     bool feedAllowsInsecure() const;
     bool extractUpdatePackage(const QString& zipPath, const QString& version, QString* error);

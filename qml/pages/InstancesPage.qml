@@ -9,8 +9,33 @@ Item {
     property var theme
     property var repository
     property string selectedVersion
+    property string selectedFolder: ""
     signal versionSelected(string id)
     signal navigateRequested(int index)
+
+    Connections {
+        target: root.repository
+        function onInstalledChanged() {
+            if (root.selectedFolder.length === 0) return
+            const opts = root.folderOptions()
+            for (let i = 0; i < opts.length; ++i) {
+                if (opts[i].folder === root.selectedFolder) return
+            }
+            root.selectedFolder = ""
+        }
+    }
+
+    FileDialog {
+        id: iconFileDialog
+        title: "选择实例图标"
+        nameFilters: ["图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)", "所有文件 (*)"]
+        property string targetInstanceId: ""
+        onAccepted: {
+            if (backend.setInstanceIcon(targetInstanceId, "customFile", selectedFile.toString())) {
+                iconDialog.close()
+            }
+        }
+    }
 
     FileDialog {
         id: instanceJavaDialog
@@ -23,9 +48,60 @@ Item {
         }
     }
 
+    // PCL2 式分文件夹：按实例来源目录归类，左侧切换文件夹
+    function folderOptions() {
+        const items = root.repository.installed || []
+        const map = {}
+        const order = []
+        for (let i = 0; i < items.length; ++i) {
+            const it = items[i]
+            const key = it.folder || "__default__"
+            if (!map[key]) {
+                map[key] = { folder: key, label: it.folderName || "默认版本目录", sub: key === "__default__" ? "" : it.folder, count: 0 }
+                order.push(key)
+            }
+            map[key].count++
+        }
+        const opts = [{ folder: "", label: "全部实例", sub: "跨文件夹查看全部", count: items.length }]
+        for (let j = 0; j < order.length; ++j) opts.push(map[order[j]])
+        return opts
+    }
+
+    function filteredItems() {
+        const items = root.repository.installed || []
+        if (root.selectedFolder.length === 0) return items
+        const out = []
+        for (let i = 0; i < items.length; ++i) {
+            if ((items[i].folder || "__default__") === root.selectedFolder) out.push(items[i])
+        }
+        return out
+    }
+
+    function currentFolderInfo() {
+        const opts = root.folderOptions()
+        for (let i = 0; i < opts.length; ++i) {
+            if (opts[i].folder === root.selectedFolder) return opts[i]
+        }
+        return opts[0]
+    }
+
+    function iconForInstance(id) {
+        const items = root.repository.installed || []
+        for (let i = 0; i < items.length; ++i) {
+            if (items[i].id === id) return items[i].icon
+        }
+        return "qrc:/assets/blocks/grass.png"
+    }
+
+    function openIconDialog(id) {
+        iconDialog.instanceId = id
+        iconDialog.open()
+    }
+
     function openInstanceSettings(id) {
         const cfg = backend.instanceConfig(id)
         settingsDialog.instanceId = id
+        settingsDialog.iconSource = root.iconForInstance(id)
         nameField.text = cfg.name || ""
         javaField.text = cfg.javaPath || ""
         memoryField.text = cfg.memoryMb > 0 ? String(cfg.memoryMb) : ""
@@ -133,6 +209,8 @@ Item {
         else if (action === "export") root.openExportDialog(id)
         else if (action === "backup") root.openBackupDialog(id)
         else if (action === "tools") root.openToolsDialog(id)
+        else if (action === "icon") root.openIconDialog(id)
+        else if (action === "settings") root.openInstanceSettings(id)
         else if (action === "repair") backend.repairInstance(id)
         else if (action === "delete") root.openDeleteDialog(id)
     }
@@ -171,7 +249,7 @@ Item {
                 font.weight: Font.DemiBold
             }
             Text {
-                text: "“更多”中可收藏、重命名、复制、删除或校验修复文件；“设置”可单独配置 Java、内存与窗口尺寸"
+                text: "左侧按文件夹切换实例；图标与 PCL2 一致（整合包自带图标，快照/远古等自动区分），“更多”可更换图标"
                 color: root.theme.mutedText
                 font.pixelSize: 13
             }
@@ -276,18 +354,135 @@ Item {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 14
+
+        AppCard {
+            Layout.preferredWidth: 246
+            Layout.minimumWidth: 220
+            Layout.fillHeight: true
+            palette: root.theme
+            padding: 10
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 6
+
+                Text {
+                    text: "文件夹"
+                    color: root.theme.mutedText
+                    font.pixelSize: 11
+                    Layout.leftMargin: 6
+                    Layout.topMargin: 2
+                }
+
+                ListView {
+                    id: folderList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 4
+                    model: root.folderOptions()
+                    delegate: Rectangle {
+                        id: folderRow
+                        required property var modelData
+                        width: folderList.width
+                        height: 52
+                        radius: 9
+                        color: root.selectedFolder === modelData.folder
+                               ? root.theme.accentSoft
+                               : (folderHover.hovered ? root.theme.surfaceAlt : "transparent")
+                        HoverHandler { id: folderHover }
+                        Rectangle {
+                            visible: root.selectedFolder === folderRow.modelData.folder
+                            width: 3
+                            height: 24
+                            radius: 2
+                            color: root.theme.accent
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        ColumnLayout {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2
+                            RowLayout {
+                                spacing: 6
+                                Text {
+                                    text: folderRow.modelData.label
+                                    color: root.selectedFolder === folderRow.modelData.folder ? root.theme.accentText : root.theme.text
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: folderRow.modelData.count
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 11
+                                }
+                            }
+                            Text {
+                                text: folderRow.modelData.folder.length > 0 ? folderRow.modelData.folder : folderRow.modelData.sub
+                                color: root.theme.mutedText
+                                font.pixelSize: 10
+                                elide: Text.ElideMiddle
+                                Layout.fillWidth: true
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectedFolder = folderRow.modelData.folder
+                        }
+                    }
+                }
+            }
+        }
+
         AppCard {
             Layout.fillWidth: true
             Layout.fillHeight: true
             palette: root.theme
             padding: 14
 
+            RowLayout {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 34
+                spacing: 8
+
+                Icon { name: "folder"; size: 15; color: root.theme.accentText }
+                Text {
+                    text: root.currentFolderInfo().label
+                    color: root.theme.text
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 260
+                }
+                Text {
+                    text: root.currentFolderInfo().folder
+                    color: root.theme.mutedText
+                    font.pixelSize: 11
+                    elide: Text.ElideMiddle
+                    Layout.fillWidth: true
+                }
+            }
+
             ListView {
                 id: list
                 anchors.fill: parent
+                anchors.topMargin: 44
                 clip: true
                 spacing: 6
-                model: root.repository.installed
+                model: root.filteredItems()
 
                 delegate: Rectangle {
                     id: row
@@ -319,11 +514,21 @@ Item {
                             color: root.theme.surface
                             border.width: 1
                             border.color: root.theme.border
-                            GameIcon { anchors.centerIn: parent; size: 38 }
+                            Image {
+                                anchors.centerIn: parent
+                                width: 38
+                                height: 38
+                                source: modelData.icon && modelData.icon.length > 0 ? modelData.icon : "qrc:/assets/blocks/grass.png"
+                                sourceSize.width: 64
+                                sourceSize.height: 64
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
                         }
 
                         ColumnLayout {
                             Layout.maximumWidth: 100000
+                            Layout.minimumWidth: 100
                             Layout.fillWidth: true
                             spacing: 4
                             RowLayout {
@@ -333,6 +538,9 @@ Item {
                                     color: root.theme.text
                                     font.pixelSize: 15
                                     font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 80
                                 }
                                 Text {
                                     visible: (modelData.name || modelData.id) !== modelData.id
@@ -384,7 +592,6 @@ Item {
                             compact: true
                             variant: "ghost"
                             iconName: "package"
-                            text: "Mod"
                             onClicked: root.openModsDialog(modelData.id)
                         }
                         AppButton {
@@ -392,7 +599,6 @@ Item {
                             compact: true
                             variant: "ghost"
                             iconName: "settings"
-                            text: "设置"
                             onClicked: root.openInstanceSettings(modelData.id)
                         }
                         AppButton {
@@ -408,7 +614,6 @@ Item {
                             compact: true
                             variant: "ghost"
                             iconName: "check"
-                            text: "设为启动目标"
                             onClicked: root.versionSelected(modelData.id)
                         }
                         AppButton {
@@ -446,6 +651,8 @@ Item {
                                 model: [
                                     { action: "favorite", icon: row.modelData.favorite ? "starFilled" : "star", label: row.modelData.favorite ? "取消收藏" : "收藏", danger: false },
                                     { action: "rename", icon: "pencil", label: "重命名", danger: false },
+                                    { action: "icon", icon: "cube", label: "更换图标…", danger: false },
+                                    { action: "settings", icon: "settings", label: "实例设置…", danger: false },
                                     { action: "copy", icon: "copy", label: "复制实例", danger: false },
                                     { action: "mods", icon: "package", label: "管理 Mod", danger: false },
                                     { action: "export", icon: "package", label: "导出整合包", danger: false },
@@ -535,11 +742,13 @@ Item {
                 }
             }
         }
+        }
     }
 
     Dialog {
         id: settingsDialog
         property string instanceId: ""
+        property string iconSource: "qrc:/assets/blocks/grass.png"
         readonly property var accountModel: [{id: "", name: "跟随主界面账户（默认）"}].concat(backend.accounts)
         property int accountIndex: 0
         modal: true
@@ -621,13 +830,33 @@ Item {
                 Text { text: "启动账户"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
                 ComboBox {
                     id: accountCombo
-                    palette: root.theme
                     model: settingsDialog.accountModel
                     textRole: "name"
                     currentIndex: settingsDialog.accountIndex
                     onActivated: settingsDialog.accountIndex = currentIndex
                     Layout.fillWidth: true
                 }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "图标"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                Rectangle {
+                    width: 32
+                    height: 32
+                    radius: 8
+                    color: root.theme.surfaceAlt
+                    Image { anchors.centerIn: parent; width: 24; height: 24; source: settingsDialog.iconSource; fillMode: Image.PreserveAspectFit }
+                }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    iconName: "cube"
+                    text: "更换图标…"
+                    onClicked: root.openIconDialog(settingsDialog.instanceId)
+                }
+                Item { Layout.fillWidth: true }
             }
 
             RowLayout {
@@ -689,6 +918,159 @@ Item {
             }
         }
     }
+    Dialog {
+        id: iconDialog
+        property string instanceId: ""
+        readonly property var options: backend.instanceIconOptions()
+        modal: true
+        anchors.centerIn: parent
+        width: 560
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            radius: 12
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    width: 40
+                    height: 40
+                    radius: 10
+                    color: root.theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "cube"; size: 20; color: root.theme.accentText }
+                }
+                ColumnLayout {
+                    spacing: 2
+                    Layout.fillWidth: true
+                    Text { text: "更换实例图标"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: iconDialog.instanceId + " · 与 PCL2 图标设置互通"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            GridLayout {
+                columns: 5
+                columnSpacing: 8
+                rowSpacing: 8
+                Layout.fillWidth: true
+
+                Repeater {
+                    model: iconDialog.options
+                    delegate: Rectangle {
+                        id: iconCell
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        height: 100
+                        radius: 10
+                        color: root.theme.surfaceAlt
+                        border.width: iconCellHover.hovered ? 1 : 0
+                        border.color: root.theme.accent
+                        HoverHandler { id: iconCellHover }
+
+                        readonly property string mainLabel: modelData.label.indexOf("（") > 0 ? modelData.label.split("（")[0] : modelData.label
+                        readonly property string subLabel: modelData.label.indexOf("（") > 0 ? modelData.label.split("（")[1].replace("）", "") : ""
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 2
+                            width: parent.width - 6
+                            Item {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.bottomMargin: 2
+                                Layout.preferredWidth: 34
+                                Layout.preferredHeight: 34
+                                Image {
+                                    anchors.fill: parent
+                                    visible: modelData.key !== "auto"
+                                    source: modelData.source
+                                    sourceSize.width: 64
+                                    sourceSize.height: 64
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: false
+                                }
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: modelData.key === "auto"
+                                    name: "layers"
+                                    size: 26
+                                    color: root.theme.accentText
+                                }
+                            }
+                            Text {
+                                text: iconCell.mainLabel
+                                color: root.theme.text
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                visible: iconCell.subLabel.length > 0
+                                text: iconCell.subLabel
+                                color: root.theme.mutedText
+                                font.pixelSize: 10
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (backend.setInstanceIcon(iconDialog.instanceId, modelData.key, "")) iconDialog.close()
+                            }
+                        }
+                    }
+                }
+            }
+
+            Callout {
+                palette: root.theme
+                Layout.fillWidth: true
+                text: "“自动”按版本类型选择（快照用命令方块、远古版本用圆石等）；整合包图标与自定义图片保存在版本目录的 PCL/Logo.png。"
+            }
+        }
+
+        footer: Item {
+            width: iconDialog.availableWidth
+            implicitHeight: 40
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme
+                    variant: "primary"
+                    iconName: "plus"
+                    text: "自定义图片…"
+                    onClicked: {
+                        iconFileDialog.targetInstanceId = iconDialog.instanceId
+                        iconFileDialog.open()
+                    }
+                }
+                AppButton {
+                    palette: root.theme
+                    text: "关闭"
+                    onClicked: iconDialog.close()
+                }
+            }
+        }
+    }
+
     Dialog {
         id: renameDialog
         property string instanceId: ""

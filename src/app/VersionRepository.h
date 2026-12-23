@@ -55,6 +55,8 @@ public:
 
     Q_INVOKABLE void refreshVersions();
     Q_INVOKABLE void refreshInstalled();
+    // 设置实例图标：key 为 "auto" / 内置图标 key / "customFile"（配合 filePath）；结果经 status 反馈
+    Q_INVOKABLE bool setInstanceIcon(const QString& id, const QString& key, const QString& filePath = QString());
     Q_INVOKABLE void installVersion(const QString& id, const QString& url, const QString& type);
     Q_INVOKABLE void installLoader(const QString& gameVersion, const QString& loader, const QString& loaderVersion = QString());
     // 重试最近一次失败的安装（版本或加载器），无可重试项返回 false
