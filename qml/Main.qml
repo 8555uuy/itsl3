@@ -17,7 +17,8 @@ ApplicationWindow {
     minimumHeight: 660
     title: "itsl3 · 我的世界启动器"
     property string selectedVersion: ""
-    property int pageIndex: 0
+    // 字符串页面路由：内置页用固定 id，后续插件页用 "plugin:<id>"
+    property string currentPageId: "home"
     property bool closing: false
     property bool allowClose: false
     readonly property bool maximized: visibility === Window.Maximized
@@ -88,18 +89,45 @@ ApplicationWindow {
         announcementDialog.open()
     }
 
-    readonly property var pageTitles: ["首页", "实例", "下载", "账号", "诊断", "提问题", "设置", "任务中心", "联机"]
-    readonly property var pageSubtitles: [
-        "选择账号与实例，一键启动游戏",
-        "收藏、重命名、复制、删除实例，一键校验并修复缺失文件",
-        "下载游戏版本与加载器，搜索 Modrinth / CurseForge 上的内容",
-        "管理离线账号与皮肤站外置登录",
-        "离线分析崩溃日志与启动错误",
-        "整理信息并生成 GitHub Issue 草稿",
-        "下载、启动与外观偏好",
-        "所有下载、修复、备份任务的进度与失败原因",
-        "陶瓦联机：创建或加入房间，和好友一起玩"
+    // 单一页面注册表：同时驱动侧边栏分组、顶栏标题/副标题与 StackLayout 定位
+    readonly property var builtinPages: [
+        { id: "home",        title: "首页",     subtitle: "选择账号与实例，一键启动游戏",                         icon: "home",     group: "game" },
+        { id: "instances",   title: "实例",     subtitle: "收藏、重命名、复制、删除实例，一键校验并修复缺失文件", icon: "cube",     group: "game" },
+        { id: "downloads",   title: "下载",     subtitle: "下载游戏版本与加载器，搜索 Modrinth / CurseForge 上的内容", icon: "download", group: "game" },
+        { id: "multiplayer", title: "联机",     subtitle: "陶瓦联机：创建或加入房间，和好友一起玩",               icon: "wifi",     group: "game" },
+        { id: "accounts",    title: "账号",     subtitle: "管理离线账号与皮肤站外置登录",                         icon: "user",     group: "support" },
+        { id: "diagnose",    title: "诊断",     subtitle: "离线分析崩溃日志与启动错误",                           icon: "pulse",    group: "support" },
+        { id: "feedback",    title: "提问题",   subtitle: "整理信息并生成 GitHub Issue 草稿",                     icon: "message",  group: "support" },
+        { id: "tasks",       title: "任务中心", subtitle: "所有下载、修复、备份任务的进度与失败原因",             icon: "download", group: "support" },
+        { id: "settings",    title: "设置",     subtitle: "下载、启动与外观偏好",                                 icon: "settings", group: "footer" }
     ]
+    readonly property var currentPage: pageInfo(currentPageId) || builtinPages[0]
+
+    function pageInfo(id) {
+        for (let i = 0; i < builtinPages.length; ++i)
+            if (builtinPages[i].id === id) return builtinPages[i]
+        return null
+    }
+
+    function pageListForGroup(group) {
+        const list = []
+        for (let i = 0; i < builtinPages.length; ++i)
+            if (builtinPages[i].group === group) list.push(builtinPages[i])
+        return list
+    }
+
+    function navigateTo(pageId) {
+        const id = (pageId || "").toString()
+        currentPageId = pageInfo(id) ? id : "home"
+    }
+
+    function pageStackIndex(id) {
+        for (let i = 0; i < pageStack.count; ++i) {
+            const item = pageStack.itemAt(i)
+            if (item && item.pageId === id) return i
+        }
+        return 0
+    }
 
     QtObject {
         id: theme
@@ -285,28 +313,15 @@ ApplicationWindow {
                     Layout.bottomMargin: 6
                 }
                 Repeater {
-                    model: [
-                        {title: "首页", icon: "home"},
-                        {title: "实例", icon: "cube"},
-                        {title: "下载", icon: "download"}
-                    ]
+                    model: window.pageListForGroup("game")
                     NavButton {
                         Layout.fillWidth: true
                         palette: theme
                         text: modelData.title
                         iconName: modelData.icon
-                        selected: window.pageIndex === index
-                        onClicked: window.pageIndex = index
+                        selected: window.currentPageId === modelData.id
+                        onClicked: window.navigateTo(modelData.id)
                     }
-                }
-
-                NavButton {
-                    Layout.fillWidth: true
-                    palette: theme
-                    text: "联机"
-                    iconName: "wifi"
-                    selected: window.pageIndex === 8
-                    onClicked: window.pageIndex = 8
                 }
 
                 Text {
@@ -320,33 +335,21 @@ ApplicationWindow {
                     Layout.bottomMargin: 6
                 }
                 Repeater {
-                    model: [
-                        {title: "账号", icon: "user"},
-                        {title: "诊断", icon: "pulse"},
-                        {title: "提问题", icon: "message"}
-                    ]
+                    model: window.pageListForGroup("support")
                     NavButton {
                         Layout.fillWidth: true
                         palette: theme
-                        text: modelData.title
+                        text: {
+                            if (modelData.id !== "tasks") return modelData.title
+                            let running = 0
+                            for (let i = 0; i < backend.tasksCenter.length; ++i)
+                                if (!backend.tasksCenter[i].failed) ++running
+                            return running > 0 ? "任务中心（" + running + "）" : "任务中心"
+                        }
                         iconName: modelData.icon
-                        selected: window.pageIndex === 3 + index
-                        onClicked: window.pageIndex = 3 + index
+                        selected: window.currentPageId === modelData.id
+                        onClicked: window.navigateTo(modelData.id)
                     }
-                }
-
-                NavButton {
-                    Layout.fillWidth: true
-                    palette: theme
-                    text: {
-                        let running = 0
-                        for (let i = 0; i < backend.tasksCenter.length; ++i)
-                            if (!backend.tasksCenter[i].failed) ++running
-                        return running > 0 ? "任务中心（" + running + "）" : "任务中心"
-                    }
-                    iconName: "download"
-                    selected: window.pageIndex === 7
-                    onClicked: window.pageIndex = 7
                 }
 
                 Item { Layout.fillHeight: true }
@@ -356,8 +359,8 @@ ApplicationWindow {
                     palette: theme
                     text: "设置"
                     iconName: "settings"
-                    selected: window.pageIndex === 6
-                    onClicked: window.pageIndex = 6
+                    selected: window.currentPageId === "settings"
+                    onClicked: window.navigateTo("settings")
                 }
 
                 Text {
@@ -411,7 +414,7 @@ ApplicationWindow {
                         spacing: 3
                         Text {
                             Layout.fillWidth: true
-                            text: window.pageTitles[window.pageIndex]
+                            text: window.currentPage.title
                             color: theme.text
                             font.pixelSize: 21
                             font.weight: Font.Bold
@@ -419,7 +422,7 @@ ApplicationWindow {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: window.pageSubtitles[window.pageIndex]
+                            text: window.currentPage.subtitle
                             color: theme.mutedText
                             font.pixelSize: 12
                             elide: Text.ElideRight
@@ -501,7 +504,7 @@ ApplicationWindow {
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: window.pageIndex = 3
+                            onClicked: window.navigateTo("accounts")
                         }
                     }
 
@@ -537,37 +540,39 @@ ApplicationWindow {
                 }
             }
 
-            // 页面区
+            // 页面区：按 pageId 与 StackLayout 子项匹配，后续插件页追加子项即可
             StackLayout {
+                id: pageStack
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: window.pageIndex
+                currentIndex: window.pageStackIndex(window.currentPageId)
                 HomePage {
+                    readonly property string pageId: "home"
                     theme: theme
                     repository: backend.repository
                     selectedVersion: window.selectedVersion
                     onVersionSelected: function(id) { window.selectedVersion = id }
-                    onNavigateRequested: function(index) { window.pageIndex = index }
+                    onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
                 }
                 InstancesPage {
+                    readonly property string pageId: "instances"
                     theme: theme
                     repository: backend.repository
                     selectedVersion: window.selectedVersion
                     onVersionSelected: function(id) { window.selectedVersion = id }
-                    onNavigateRequested: function(index) { window.pageIndex = index }
+                    onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
                 }
-                DownloadsPage { theme: theme; repository: backend.repository; selectedVersion: window.selectedVersion }
-                AccountsPage { theme: theme }
-                DiagnosePage { theme: theme }
-                FeedbackPage { theme: theme }
-                SettingsPage { theme: theme }
+                DownloadsPage { readonly property string pageId: "downloads"; theme: theme; repository: backend.repository; selectedVersion: window.selectedVersion }
+                AccountsPage { readonly property string pageId: "accounts"; theme: theme }
+                DiagnosePage { readonly property string pageId: "diagnose"; theme: theme }
+                FeedbackPage { readonly property string pageId: "feedback"; theme: theme }
+                SettingsPage { readonly property string pageId: "settings"; theme: theme }
                 TasksPage {
+                    readonly property string pageId: "tasks"
                     theme: theme
-                    onNavigateRequested: function(page) {
-                        window.pageIndex = page === "downloads" ? 2 : page === "instances" ? 1 : page === "settings" ? 6 : page === "multiplayer" ? 8 : 0
-                    }
+                    onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
                 }
-                MultiplayerPage { theme: theme }
+                MultiplayerPage { readonly property string pageId: "multiplayer"; theme: theme }
             }
 
             // 状态栏（弱化）

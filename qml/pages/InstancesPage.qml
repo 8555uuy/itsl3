@@ -11,7 +11,7 @@ Item {
     property string selectedVersion
     property string selectedFolder: ""
     signal versionSelected(string id)
-    signal navigateRequested(int index)
+    signal navigateRequested(string pageId)
 
     Connections {
         target: root.repository
@@ -738,7 +738,7 @@ Item {
                     variant: "primary"
                     iconName: "download"
                     text: "去下载中心"
-                    onClicked: root.navigateRequested(2)
+                    onClicked: root.navigateRequested("downloads")
                 }
             }
         }

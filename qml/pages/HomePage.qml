@@ -10,7 +10,7 @@ Item {
     property string selectedVersion
     property string logText: ""
     signal versionSelected(string id)
-    signal navigateRequested(int index)
+    signal navigateRequested(string pageId)
 
     readonly property bool hasInstances: repository.installed.length > 0
     readonly property string currentId: selectedVersion.length > 0 ? selectedVersion : (hasInstances ? repository.installed[0].id : "")
@@ -428,7 +428,7 @@ Item {
                         variant: "secondary"
                         iconName: "download"
                         text: "下载新版本"
-                        onClicked: root.navigateRequested(2)
+                        onClicked: root.navigateRequested("downloads")
                     }
                 }
 
@@ -666,7 +666,7 @@ Item {
                             variant: "secondary"
                             iconName: "download"
                             text: "前往下载中心"
-                            onClicked: root.navigateRequested(2)
+                            onClicked: root.navigateRequested("downloads")
                         }
                     }
                 }
