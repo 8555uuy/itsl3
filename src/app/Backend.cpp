@@ -1,4 +1,8 @@
 #include "Backend.h"
+#include "content/ContentProviderRegistry.h"
+#include "content/CurseForgeContentProvider.h"
+#include "content/CurseForgeSupport.h"
+#include "content/ModrinthContentProvider.h"
 #include "InstanceFiles.h"
 #include "InstanceIcon.h"
 #include "UpdateFeed.h"
@@ -110,127 +114,7 @@ QJsonObject pickContentVersion(const QJsonArray& versions, const QString& game, 
     return fallback;
 }
 
-// ---------------------------------------------------------------------------
-// CurseForge 源辅助函数
-// ---------------------------------------------------------------------------
-
-QString cfLoaderTag(const QString& loader) {
-    if (loader == "fabric" || loader == "quilt") return "Fabric";
-    if (loader == "forge") return "Forge";
-    if (loader == "neoforge") return "NeoForge";
-    return {};
-}
-
-// 把官方 API 或 cfwidget 的文件对象归一化为统一结构
-QJsonObject normalizeCfFile(const QJsonObject& file) {
-    QJsonObject out;
-    const qint64 fileId = static_cast<qint64>(file.value("id").toDouble());
-    QString filename = file.value("fileName").toString();
-    if (filename.isEmpty()) filename = file.value("name").toString();
-    QString display = file.value("displayName").toString();
-    if (display.isEmpty()) display = file.value("display").toString();
-    QString date = file.value("fileDate").toString();
-    if (date.isEmpty()) date = file.value("uploaded_at").toString();
-    QString type;
-    if (file.contains("releaseType")) {
-        const int release = static_cast<int>(file.value("releaseType").toDouble());
-        type = release == 1 ? "release" : release == 2 ? "beta" : "alpha";
-    } else {
-        type = file.value("type").toString();
-    }
-    QJsonArray gameVersions;
-    QJsonArray loaders;
-    for (const auto& tag : file.value("gameVersions").toArray(file.value("versions").toArray())) {
-        const QString name = tag.toString();
-        if (name.isEmpty()) continue;
-        gameVersions.append(name);
-        if (name == "Fabric" || name == "Forge" || name == "NeoForge" || name == "Quilt") loaders.append(name);
-    }
-    QString sha1;
-    for (const auto& hash : file.value("hashes").toArray()) {
-        const auto entry = hash.toObject();
-        if (entry.value("algorithm").toInt() == 1 || entry.value("algorithm").toString() == "SHA1") {
-            sha1 = entry.value("value").toString();
-        }
-    }
-    const QString downloadUrl = file.value("downloadUrl").toString();
-    out.insert("fileId", QString::number(fileId));
-    out.insert("filename", filename);
-    out.insert("versionName", display.isEmpty() ? filename : display);
-    out.insert("type", type);
-    out.insert("gameVersions", gameVersions);
-    out.insert("loaders", loaders);
-    out.insert("date", date);
-    out.insert("downloads", file.value("downloads").toDouble(file.value("downloads").toDouble()));
-    out.insert("size", file.value("fileLength").toDouble(file.value("filesize").toDouble()));
-    out.insert("url", downloadUrl);
-    out.insert("sha1", sha1);
-    return out;
-}
-
-// 从归一化文件列表中挑选适配目标实例的文件（优先正式版 + 最新发布时间）
-QJsonObject pickCurseforgeFile(const QJsonArray& files, const QString& game, const QString& loader, bool requireLoader) {
-    QJsonObject best;
-    QDateTime bestDate;
-    for (const auto& value : files) {
-        const auto file = value.toObject();
-        bool gameOk = false;
-        for (const auto& g : file.value("gameVersions").toArray()) {
-            if (g.toString() == game) {
-                gameOk = true;
-                break;
-            }
-        }
-        if (!gameOk) continue;
-        if (requireLoader) {
-            const QString tag = cfLoaderTag(loader == "neoforge" && game == "1.20.1" ? "forge" : loader);
-            bool loaderOk = tag.isEmpty();
-            for (const auto& l : file.value("loaders").toArray()) {
-                if (l.toString() == tag) {
-                    loaderOk = true;
-                    break;
-                }
-            }
-            if (!loaderOk) continue;
-        }
-        const QDateTime date = QDateTime::fromString(file.value("date").toString(), Qt::ISODateWithMs);
-        const bool bestIsRelease = !best.isEmpty() && best.value("type").toString() == "release";
-        const bool isRelease = file.value("type").toString() == "release";
-        if (best.isEmpty()
-            || (isRelease && !bestIsRelease)
-            || (isRelease == bestIsRelease && date.isValid() && (!bestDate.isValid() || date > bestDate))) {
-            best = file;
-            bestDate = date;
-        }
-    }
-    return best;
-}
-
-QString htmlToPlainText(const QString& html) {
-    if (!Qt::mightBeRichText(html)) return html;
-    QTextDocument document;
-    document.setHtml(html);
-    return document.toPlainText().simplified();
-}
-
-// 从用户输入中提取 CurseForge 项目引用（链接中的 slug 或裸 slug / 数字 ID）
-QString extractCfProjectRef(const QString& raw) {
-    const QString input = raw.trimmed();
-    if (input.isEmpty()) return {};
-    const QRegularExpression urlPattern(
-        "curseforge\\.com/minecraft/(?:mc-mods|shaderpacks|modpacks|mc-addons|mc-textures)/([0-9A-Za-z_-]+)");
-    const auto match = urlPattern.match(input);
-    if (match.hasMatch()) return match.captured(1);
-    // 裸输入只接受 slug 风格或纯数字，避免把长句当项目名
-    if (QRegularExpression("^[0-9A-Za-z_-]{2,64}$").match(input).hasMatch()) return input;
-    return {};
-}
-
-QString cfWidgetSegment(const QString& kind) {
-    if (kind == "shader") return "shaderpacks";
-    if (kind == "modpack") return "modpacks";
-    return "mc-mods";
-}
+// CurseForge 数据归一化辅助函数已移至 content/CurseForgeSupport.cpp，供安装侧与查询 provider 共用。
 
 const char* kMsClientId = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb";
 const char* kMsScope = "XboxLive.signin offline_access";
@@ -287,10 +171,23 @@ int copyDirectory(const QString& from, const QString& to) {
 }
 } // namespace
 
+Backend::~Backend() = default;
+
 Backend::Backend(QObject* parent) : QObject(parent) {
     AppPaths::ensureDirectories();
     m_contentSource = setting("download/contentSource", QString("modrinth")).toString() == "curseforge"
                           ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
+    // 注册内置内容源；后续外部插件通过同一注册表扩展
+    m_contentProviders = std::make_unique<ContentProviderRegistry>();
+    ContentHostServices providerServices;
+    providerServices.getMirroredJson = [this](const QString& url, ContentJsonCallback done) {
+        requestJsonUrls(urlCandidates(url), 0, done);
+    };
+    providerServices.getCfWidget = [this](const QString& kind, const QString& ref, ContentJsonCallback done) {
+        cfWidgetRequest(kind, ref, done);
+    };
+    m_contentProviders->registerProvider(std::make_unique<ModrinthContentProvider>(providerServices));
+    m_contentProviders->registerProvider(std::make_unique<CurseForgeContentProvider>(providerServices));
     connect(&m_repository, &VersionRepository::statusChanged, this, [this]() { setStatus(m_repository.status()); });
     connect(&m_repository, &VersionRepository::installFinished, this, [this](bool success, const QString& message) {
         if (success) {
@@ -2745,7 +2642,7 @@ void Backend::downloadFileUrls(const QStringList& urls, int index, const QString
 // cfwidget.com 公共项目接口（免 Key；首次查询可能需要缓存，返回 processing 时自动重试一次）
 void Backend::cfWidgetRequest(const QString& kind, const QString& projectRef,
                               std::function<void(const QJsonDocument&, const QString&)> done) {
-    const QString segment = projectRef.toInt() > 0 ? QStringLiteral("mc-mods") : cfWidgetSegment(kind);
+    const QString segment = projectRef.toInt() > 0 ? QStringLiteral("mc-mods") : curseforge::widgetSegment(kind);
     const QString ref = QString::fromLatin1(QUrl::toPercentEncoding(projectRef));
     QNetworkRequest request{QUrl("https://api.cfwidget.com/minecraft/" + segment + "/" + ref)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -2790,84 +2687,29 @@ void Backend::searchMods(const QString& query) {
 }
 
 void Backend::searchContentInternal(const QString& kind, const QString& query) {
-    if (kind != "mod" && kind != "shader" && kind != "modpack") return;
-    // 搜索框里直接粘贴 CurseForge 项目链接 / slug / 数字 ID 时走免 Key 解析
-    const QString cfRef = extractCfProjectRef(query.trimmed());
-    if (!cfRef.isEmpty()) {
-        searchContentByCfRef(kind, cfRef);
-        return;
-    }
-    QUrl url("https://api.modrinth.com/v2/search");
-    QUrlQuery parameters;
-    if (!query.trimmed().isEmpty()) parameters.addQueryItem("query", query.trimmed());
-    parameters.addQueryItem("limit", "24");
-    parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
-    url.setQuery(parameters);
-    setStatus("正在搜索 Modrinth（" + kind + "）…");
-    requestJsonUrls(urlCandidates(url.toString()), 0, [this, kind](const QJsonDocument& document, const QString& error) {
+    if (!m_contentProviders) return;
+    IContentProvider* provider = m_contentProviders->providerForQuery(kind, query);
+    if (!provider || !provider->supportsKind(kind)) return;
+    const QString providerId = provider->id();
+    setStatus(provider->searchStatusText(kind, query));
+    provider->search(kind, query, [this, kind, providerId](const QVariantList& results, const QString& error) {
         if (!error.isEmpty()) {
-            emit notice("Modrinth 搜索失败：" + error, true);
-            setStatus("Mod 搜索失败");
+            if (providerId == "curseforge") {
+                emit notice("CurseForge 项目解析失败：" + error, true);
+                setStatus("CurseForge 项目解析失败");
+            } else {
+                emit notice("Modrinth 搜索失败：" + error, true);
+                setStatus("Mod 搜索失败");
+            }
             return;
-        }
-        QVariantList results;
-        for (const auto& value : document.object().value("hits").toArray()) {
-            const auto hit = value.toObject();
-            results.push_back(QVariantMap{
-                {"id", hit.value("project_id").toString()},
-                {"slug", hit.value("slug").toString()},
-                {"title", hit.value("title").toString()},
-                {"description", hit.value("description").toString()},
-                {"downloads", hit.value("downloads").toInt()},
-                {"icon", hit.value("icon_url").toString()},
-                {"author", hit.value("author").toString()},
-                {"source", "modrinth"},
-                {"categories", hit.value("categories").toArray().toVariantList()}
-            });
         }
         m_contentResults.insert(kind, results);
         emit contentResultsChanged();
-        if (kind == "mod") {
+        if (kind == "mod" && providerId == "modrinth") {
             m_modResults = results;
             emit modResultsChanged();
         }
         setStatus(QString("找到 %1 个结果").arg(results.size()));
-    });
-}
-
-double cfDownloadsTotal(const QJsonValue& value) {
-    if (value.isObject()) return value.toObject().value("total").toDouble();
-    return value.toDouble();
-}
-
-// 免 Key：粘贴 CurseForge 项目链接 / slug / 数字 ID 后按项目解析（cfwidget）
-void Backend::searchContentByCfRef(const QString& kind, const QString& ref) {
-    setStatus("正在解析 CurseForge 项目 " + ref + "…");
-    cfWidgetRequest(kind, ref, [this, kind, ref](const QJsonDocument& document, const QString& error) {
-        if (!error.isEmpty() || !document.isObject()) {
-            emit notice("CurseForge 项目解析失败：" + (error.isEmpty() ? "返回格式异常" : error), true);
-            setStatus("CurseForge 项目解析失败");
-            return;
-        }
-        const auto project = document.object();
-        QVariantList results;
-        results.push_back(QVariantMap{
-            {"id", project.value("id").toDouble() > 0 ? QString::number(static_cast<qint64>(project.value("id").toDouble()))
-                                                      : ref},
-            {"slug", project.value("urls").toObject().value("cf").toString().section('/', -1)},
-            {"title", project.value("title").toString()},
-            {"description", project.value("summary").toString()},
-            {"downloads", static_cast<int>(cfDownloadsTotal(project.value("downloads")))},
-            {"icon", project.value("thumbnail").toString()},
-            {"author", project.value("members").toArray().isEmpty()
-                           ? QString()
-                           : project.value("members").toArray().first().toObject().value("title").toString()},
-            {"source", "curseforge"},
-            {"categories", QVariantList()}
-        });
-        m_contentResults.insert(kind, results);
-        emit contentResultsChanged();
-        setStatus("找到 1 个结果");
     });
 }
 
@@ -2880,14 +2722,12 @@ QString Backend::instanceLoader(const QString& id) const {
 }
 
 void Backend::openContentDetail(const QString& kind, const QString& projectId, const QString& source) {
-    if ((kind != "mod" && kind != "shader" && kind != "modpack") || projectId.trimmed().isEmpty()) return;
-    if (source == "curseforge") {
-        openContentDetailCurseforge(kind, projectId);
-        return;
-    }
+    if (!m_contentProviders || (kind != "mod" && kind != "shader" && kind != "modpack") || projectId.trimmed().isEmpty()) return;
+    IContentProvider* provider = m_contentProviders->find(source);
+    if (!provider || !provider->supportsKind(kind)) return;
+
     ++m_contentDetailGeneration;
     const int generation = m_contentDetailGeneration;
-    const QString id = projectId.trimmed();
     m_contentDetail.clear();
     m_contentVersions.clear();
     m_contentDetailBusy = true;
@@ -2901,79 +2741,26 @@ void Backend::openContentDetail(const QString& kind, const QString& projectId, c
         emit contentDetailChanged();
     };
 
-    const QString safeId = QString::fromLatin1(QUrl::toPercentEncoding(id));
-    requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + safeId), 0,
-                [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
+    provider->fetchProject(kind, projectId,
+                [this, generation, finishPart](const QVariantMap& detail, const QString& error) {
         if (generation != m_contentDetailGeneration) return;
-        if (!error.isEmpty() || !document.isObject()) {
+        if (!error.isEmpty() || detail.isEmpty()) {
             m_contentDetail = QVariantMap{{"error", error.isEmpty() ? QString("项目信息格式错误") : error}};
-            m_contentDetailPending = 1;
-            finishPart();
-            return;
+        } else {
+            m_contentDetail = detail;
         }
-        const auto project = document.object();
-        QVariantMap detail;
-        detail.insert("id", project.value("id").toString());
-        detail.insert("slug", project.value("slug").toString());
-        detail.insert("title", project.value("title").toString());
-        detail.insert("description", project.value("description").toString());
-        QString body = project.value("body").toString();
-        if (body.size() > 1200) body = body.left(1200) + "…";
-        detail.insert("body", body);
-        detail.insert("icon", project.value("icon_url").toString());
-        detail.insert("author", project.value("author").toString());
-        detail.insert("downloads", project.value("downloads").toDouble());
-        detail.insert("categories", project.value("categories").toArray().toVariantList());
-        detail.insert("loaders", project.value("loaders").toArray().toVariantList());
-        detail.insert("gameVersions", project.value("game_versions").toArray().toVariantList());
-        detail.insert("updated", project.value("updated").toString());
-        detail.insert("published", project.value("published").toString());
-        detail.insert("sourceUrl", project.value("source_url").toString());
-        detail.insert("issuesUrl", project.value("issues_url").toString());
-        detail.insert("wikiUrl", project.value("wiki_url").toString());
-        detail.insert("projectType", project.value("project_type").toString());
-        detail.insert("license", project.value("license").toObject().value("name").toString());
-        detail.insert("source", "modrinth");
-        m_contentDetail = detail;
         finishPart();
     });
 
-    requestJsonUrls(urlCandidates("https://api.modrinth.com/v2/project/" + safeId + "/version"), 0,
-                [this, generation, finishPart](const QJsonDocument& document, const QString& error) {
+    provider->fetchVersions(kind, projectId,
+                [this, generation, finishPart](const QVariantList& versions, const QString& error) {
         if (generation != m_contentDetailGeneration) return;
-        if (!error.isEmpty() || !document.isArray()) {
+        if (!error.isEmpty()) {
             m_contentVersions.clear();
-            if (m_contentDetail.isEmpty() && !error.isEmpty()) {
-                m_contentDetail = QVariantMap{{"error", error}};
-            }
-            finishPart();
-            return;
+            if (m_contentDetail.isEmpty()) m_contentDetail = QVariantMap{{"error", error}};
+        } else {
+            m_contentVersions = versions;
         }
-        QVariantList versions;
-        for (const auto& value : document.array()) {
-            const auto version = value.toObject();
-            QVariantMap entry;
-            entry.insert("id", version.value("id").toString());
-            entry.insert("name", version.value("version_number").toString());
-            entry.insert("versionName", version.value("name").toString());
-            entry.insert("type", version.value("version_type").toString());
-            entry.insert("gameVersions", version.value("game_versions").toArray().toVariantList());
-            entry.insert("loaders", version.value("loaders").toArray().toVariantList());
-            entry.insert("date", version.value("date_published").toString());
-            entry.insert("downloads", version.value("downloads").toDouble());
-            QJsonObject file;
-            for (const auto& f : version.value("files").toArray()) {
-                const auto obj = f.toObject();
-                if (file.isEmpty() || obj.value("primary").toBool(false)) file = obj;
-                if (obj.value("primary").toBool(false)) break;
-            }
-            entry.insert("filename", file.value("filename").toString());
-            entry.insert("size", file.value("size").toDouble());
-            entry.insert("url", file.value("url").toString());
-            entry.insert("sha1", file.value("hashes").toObject().value("sha1").toString());
-            versions.push_back(entry);
-        }
-        m_contentVersions = versions;
         finishPart();
     });
 }
@@ -2987,73 +2774,6 @@ void Backend::closeContentDetail() {
     emit contentDetailChanged();
 }
 
-void Backend::openContentDetailCurseforge(const QString& kind, const QString& projectId) {
-    ++m_contentDetailGeneration;
-    const int generation = m_contentDetailGeneration;
-    const QString id = projectId.trimmed();
-    m_contentDetail.clear();
-    m_contentVersions.clear();
-    m_contentDetailBusy = true;
-    m_contentDetailPending = 2;
-    emit contentDetailChanged();
-
-    auto finishPart = [this, generation]() {
-        if (generation != m_contentDetailGeneration) return;
-        if (m_contentDetailPending > 0) --m_contentDetailPending;
-        if (m_contentDetailPending == 0) m_contentDetailBusy = false;
-        emit contentDetailChanged();
-    };
-    auto collectVersions = [this](const QJsonArray& raw) {
-        QVariantList versions;
-        for (const auto& value : raw) {
-            const auto entry = normalizeCfFile(value.toObject());
-            if (entry.value("filename").toString().isEmpty()) continue;
-            versions.push_back(entry);
-        }
-        return versions;
-    };
-
-    // 免 Key 通道：cfwidget 一次返回项目详情 + 文件列表
-    cfWidgetRequest(kind, id, [this, generation, finishPart, collectVersions, id]
-                            (const QJsonDocument& document, const QString& error) {
-        if (generation != m_contentDetailGeneration) return;
-        const auto project = document.object();
-        if (!error.isEmpty() || project.isEmpty()
-            || (project.contains("error") && project.value("error").toBool())) {
-            m_contentDetail = QVariantMap{{"error", error.isEmpty() ? QString("项目信息格式错误") : error}};
-            m_contentDetailPending = 0;
-            m_contentDetailBusy = false;
-            finishPart();
-            return;
-        }
-        QVariantMap detail;
-        detail.insert("id", project.value("id").toDouble() > 0
-                                ? QString::number(static_cast<qint64>(project.value("id").toDouble())) : id);
-        detail.insert("slug", project.value("urls").toObject().value("cf").toString().section('/', -1));
-        detail.insert("title", project.value("title").toString());
-        detail.insert("description", project.value("summary").toString());
-        QString body = htmlToPlainText(project.value("description").toString());
-        if (body.size() > 1200) body = body.left(1200) + "…";
-        detail.insert("body", body);
-        detail.insert("icon", project.value("thumbnail").toString());
-        detail.insert("author", project.value("members").toArray().isEmpty()
-                                    ? QString()
-                                    : project.value("members").toArray().first().toObject().value("title").toString());
-        detail.insert("downloads", cfDownloadsTotal(project.value("downloads")));
-        QVariantList categories;
-        for (const auto& c : project.value("categories").toArray()) categories.push_back(c.toObject().value("name").toString());
-        detail.insert("categories", categories);
-        detail.insert("published", project.value("created_at").toString());
-        const auto links = project.value("urls").toObject();
-        detail.insert("wikiUrl", links.value("cf").toString());
-        detail.insert("source", "curseforge");
-        m_contentDetail = detail;
-        m_contentVersions = collectVersions(project.value("files").toArray());
-        m_contentDetailPending = 0;
-        m_contentDetailBusy = false;
-        finishPart();
-    });
-}
 
 void Backend::installContentVersion(const QString& kind, const QString& projectId, const QString& versionId,
                                     const QString& title, const QString& instanceId, const QString& source) {
@@ -3218,7 +2938,7 @@ void Backend::installContentProjectCurseforge(const QString& projectId, const QS
             for (const auto& value : document.object().value("files").toArray()) {
                 const auto file = value.toObject();
                 if (QString::number(static_cast<qint64>(file.value("id").toDouble())) == forcedVersionId) {
-                    onFile(normalizeCfFile(file));
+                    onFile(curseforge::normalizeFile(file));
                     return;
                 }
             }
@@ -3227,7 +2947,7 @@ void Backend::installContentProjectCurseforge(const QString& projectId, const QS
         return;
     }
     auto onFileList = [this, target, onFile, done](const QJsonArray& files) {
-        const auto picked = pickCurseforgeFile(files, target.gameVersion, target.loader, target.kind == "mod");
+        const auto picked = curseforge::pickFile(files, target.gameVersion, target.loader, target.kind == "mod");
         if (picked.isEmpty()) {
             done(false, QString("CurseForge 上未找到适配 Minecraft %1%2 的版本")
                             .arg(target.gameVersion, target.kind == "mod" ? " / " + target.loader : QString()));
@@ -3409,7 +3129,7 @@ void Backend::installModpackCurseforge(const QString& projectId, const QString& 
         QJsonObject chosen;
         QDateTime chosenDate;
         for (const auto& value : files) {
-            const auto file = normalizeCfFile(value.toObject());
+            const auto file = curseforge::normalizeFile(value.toObject());
             if (file.value("filename").toString().isEmpty()) continue;
             const QDateTime date = QDateTime::fromString(file.value("date").toString(), Qt::ISODateWithMs);
             const bool chosenIsRelease = !chosen.isEmpty() && chosen.value("type").toString() == "release";

@@ -51,6 +51,17 @@ if(ITSL3_BUILD_TESTS)
     target_include_directories(itsl3_icon_tests PRIVATE src/app)
     target_link_libraries(itsl3_icon_tests PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME itsl3_icon_tests COMMAND itsl3_icon_tests)
+
+    add_executable(itsl3_content_tests
+        tests/ContentProviderTests.cpp
+        src/app/content/ContentProviderRegistry.cpp
+        src/app/content/CurseForgeSupport.cpp
+        src/app/content/CurseForgeContentProvider.cpp
+        src/app/content/ModrinthContentProvider.cpp
+    )
+    target_include_directories(itsl3_content_tests PRIVATE src/app)
+    target_link_libraries(itsl3_content_tests PRIVATE Qt6::Core Qt6::Gui)
+    add_test(NAME itsl3_content_tests COMMAND itsl3_content_tests)
 endif()
 
 if(ITSL3_BUILD_APP)
@@ -69,6 +80,10 @@ if(ITSL3_BUILD_APP)
         src/app/VersionRepository.h src/app/VersionRepository.cpp
         src/app/GameLauncher.h src/app/GameLauncher.cpp
         src/app/InstanceIcon.h src/app/InstanceIcon.cpp
+        src/app/content/ContentProviderRegistry.h src/app/content/ContentProviderRegistry.cpp
+        src/app/content/CurseForgeSupport.h src/app/content/CurseForgeSupport.cpp
+        src/app/content/CurseForgeContentProvider.h src/app/content/CurseForgeContentProvider.cpp
+        src/app/content/ModrinthContentProvider.h src/app/content/ModrinthContentProvider.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp

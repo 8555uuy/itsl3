@@ -17,9 +17,11 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
 
 class QFile;
 class QTimer;
+class ContentProviderRegistry;
 
 class Backend : public QObject {
     Q_OBJECT
@@ -66,6 +68,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString announcementsStatus READ announcementsStatus NOTIFY announcementsChanged)
 public:
     explicit Backend(QObject* parent = nullptr);
+    ~Backend() override;
     VersionRepository* repository() { return &m_repository; }
     TerracottaManager* terracotta() { return &m_terracotta; }
     QVariantList accounts() const { return m_accounts.accounts(); }
@@ -333,11 +336,9 @@ private:
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
     void searchContentInternal(const QString& kind, const QString& query);
-    // CurseForge 免 Key 通道（cfwidget 解析项目链接 / slug / 数字 ID）
+    // CurseForge 免 Key 通道（cfwidget 解析项目链接 / slug / 数字 ID；供安装侧与查询 provider 共用）
     void cfWidgetRequest(const QString& kind, const QString& projectRef,
                          std::function<void(const QJsonDocument&, const QString&)> done);
-    void searchContentByCfRef(const QString& kind, const QString& ref);
-    void openContentDetailCurseforge(const QString& kind, const QString& projectId);
     void installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
                                          const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
                                          std::function<void(bool, const QString&)> done);
@@ -397,6 +398,7 @@ private:
     bool m_exportRunning = false;
     bool m_backupRunning = false;
     QNetworkAccessManager m_network;
+    std::unique_ptr<ContentProviderRegistry> m_contentProviders;
     QString m_status = "itsl3 已就绪";
     QVariantList m_modResults;
     QVariantMap m_contentResults;
