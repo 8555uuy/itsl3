@@ -1,7 +1,7 @@
 {
   "id": "jvm-tuner",
   "name": "JVM 参数调优助手",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "itsl3 官方",
   "description": "通过启动钩子注入 GC 调优预设、自定义 JVM/游戏参数与环境变量，可限定只对特定实例生效",
   "subtitle": "演示 launch.hook：启动前注入 JVM 参数与环境变量",
