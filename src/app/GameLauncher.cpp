@@ -2,6 +2,7 @@
 #include "AppPaths.h"
 #include "LaunchRules.h"
 #include "VersionJson.h"
+#include "launch/LaunchHookRegistry.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -9,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QSaveFile>
@@ -167,8 +169,27 @@ bool GameLauncher::launch(const QString& versionId, const QJsonObject& account,
         for (auto value : legacy) arguments << expand(value);
     }
 
+    QHash<QString, QString> hookEnv;
+    if (m_hooks) {
+        LaunchHookContext hookContext;
+        hookContext.versionId = versionId;
+        hookContext.gameVersion = json.value("inheritsFrom").toString(json.value("id").toString(versionId));
+        hookContext.instanceDir = instanceDir;
+        hookContext.javaPath = javaPath;
+        hookContext.account = account;
+        QString hookError;
+        if (!m_hooks->applyToArguments(arguments, mainClass, hookContext, hookError, hookEnv)) {
+            return fail(hookError);
+        }
+    }
+
     auto* process = new QProcess(this);
     process->setWorkingDirectory(instanceDir);
+    if (!hookEnv.isEmpty()) {
+        auto env = QProcessEnvironment::systemEnvironment();
+        for (auto it = hookEnv.constBegin(); it != hookEnv.constEnd(); ++it) env.insert(it.key(), it.value());
+        process->setProcessEnvironment(env);
+    }
     process->setStandardOutputFile(logPath);
     process->setStandardErrorFile(logPath, QIODevice::Append);
     const QString program = javaPath.isEmpty() ? "java" : javaPath;

@@ -108,11 +108,13 @@ int main() {
 
     // CurseForge CDN 直链构造：files/{id/1000}/{id%1000}/{filename}
     const auto cfUrls = DownloadSource::curseforgeFileCandidates(4573208, "appleskin-fabric-mc1.20-2.5.0.jar");
-    expect(cfUrls.size() == 2, "curseforge file candidates count");
+    expect(cfUrls.size() == 3, "curseforge file candidates count");
     expect(cfUrls[0] == "https://edge.forgecdn.net/files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar",
            "curseforge edge url");
     expect(cfUrls[1] == "https://mediafilez.forgecdn.net/files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar",
            "curseforge mediafilez fallback");
+    expect(cfUrls[2] == "https://mod.mcimirror.top/files/4573/208/appleskin-fabric-mc1.20-2.5.0.jar",
+           "curseforge mcim mirror fallback");
     expect(DownloadSource::curseforgeFileCandidates(1000, "a.jar")[0].find("/files/1/0/") != std::string::npos,
            "curseforge boundary id 1000");
     expect(DownloadSource::curseforgeFileCandidates(0, "a.jar").empty()

@@ -140,3 +140,7 @@ bash scripts/build-core.sh
 - `docs/VERIFICATION.md`：验证记录
 - `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
 - 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计
+
+## 数据与素材来源
+
+- 方块分类图标与中文模组词条索引来自 [PCL2](https://github.com/Meloong-Git/PCL)（中文词条源自 MC 百科，仅提取中文名与 Modrinth / CurseForge slug 映射用于搜索增强）。

@@ -13,8 +13,11 @@ QJsonObject normalizeFile(const QJsonObject& file);
 QJsonObject pickFile(const QJsonArray& files, const QString& game, const QString& loader, bool requireLoader);
 double downloadsTotal(const QJsonValue& value);
 QString htmlToPlainText(const QString& html);
-// 从用户输入中提取 CurseForge 项目引用（链接中的 slug 或裸 slug / 数字 ID）
+// 从用户输入中提取 CurseForge 直链引用（项目链接、cf:slug 前缀或纯数字 ID）；
+// 普通英文单词（如 sodium）不视为直链，避免抢占 Modrinth 关键词搜索。
 QString extractProjectRef(const QString& raw);
+// CurseForge 官方 API 的 classId（mod=6, shader=6552, modpack=4471）
+int classIdForKind(const QString& kind);
 QString widgetSegment(const QString& kind);
 
 } // namespace curseforge

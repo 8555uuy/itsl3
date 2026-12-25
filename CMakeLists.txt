@@ -58,10 +58,17 @@ if(ITSL3_BUILD_TESTS)
         src/app/content/CurseForgeSupport.cpp
         src/app/content/CurseForgeContentProvider.cpp
         src/app/content/ModrinthContentProvider.cpp
+        src/app/content/ModZhIndex.cpp
     )
+    qt_add_resources(itsl3_content_tests "mod_zh_test_assets" PREFIX "/" FILES assets/mod_zh_index.json)
     target_include_directories(itsl3_content_tests PRIVATE src/app)
     target_link_libraries(itsl3_content_tests PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME itsl3_content_tests COMMAND itsl3_content_tests)
+
+    add_executable(itsl3_launch_hook_tests tests/LaunchHookTests.cpp src/app/launch/LaunchHookRegistry.cpp)
+    target_include_directories(itsl3_launch_hook_tests PRIVATE src/app)
+    target_link_libraries(itsl3_launch_hook_tests PRIVATE Qt6::Core)
+    add_test(NAME itsl3_launch_hook_tests COMMAND itsl3_launch_hook_tests)
 endif()
 
 if(ITSL3_BUILD_APP)
@@ -84,6 +91,9 @@ if(ITSL3_BUILD_APP)
         src/app/content/CurseForgeSupport.h src/app/content/CurseForgeSupport.cpp
         src/app/content/CurseForgeContentProvider.h src/app/content/CurseForgeContentProvider.cpp
         src/app/content/ModrinthContentProvider.h src/app/content/ModrinthContentProvider.cpp
+        src/app/content/ModZhIndex.h src/app/content/ModZhIndex.cpp
+        src/app/launch/ILaunchHook.h
+        src/app/launch/LaunchHookRegistry.h src/app/launch/LaunchHookRegistry.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
@@ -123,6 +133,7 @@ if(ITSL3_BUILD_APP)
             assets/blocks/redstoneblock.png
             assets/blocks/lampon.png
             assets/blocks/lampoff.png
+            assets/mod_zh_index.json
     )
     qt_add_qml_module(itsl3
         URI itsl3

@@ -13,6 +13,9 @@ public:
     IContentProvider* defaultProvider() const;
     // 优先选择能直接接管该搜索词的 provider，否则返回默认源
     IContentProvider* providerForQuery(const QString& kind, const QString& query) const;
+    // 与 providerForQuery 类似，但普通关键词优先使用 preferredSource 指定的源
+    IContentProvider* providerForSearch(const QString& kind, const QString& query,
+                                        const QString& preferredSource) const;
     QStringList ids() const;
 
 private:

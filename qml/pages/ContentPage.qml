@@ -12,6 +12,11 @@ Item {
     property bool active: false
     property string selectedInstance: ""
     property var instanceOptions: []
+    property string selectedSource: "modrinth"
+    readonly property var sourceOptions: [
+        {label: "Modrinth", value: "modrinth"},
+        {label: "CurseForge", value: "curseforge"}
+    ]
     property string detailProjectId: ""
     property var detailEntry: ({})
 
@@ -55,15 +60,15 @@ Item {
                                       : root.kind === "shader" ? "没有找到匹配的光影"
                                       : "没有找到匹配的整合包"
     readonly property string emptyHint: root.kind === "mod"
-        ? "打开本页即自动展示下载量最高的 Mod，也可以直接搜索；选好目标实例后点“安装”，会自动匹配该实例的游戏版本与加载器并安装前置依赖。还支持粘贴 CurseForge 项目链接或数字 ID 直接安装。"
+        ? "支持 Modrinth 中英文搜索（如“机械动力”）与 CurseForge 关键词搜索；粘贴 CurseForge 链接、数字 ID 或输入 cf:slug 可直接解析项目。选好目标实例后点“安装”会自动匹配版本并安装前置依赖。"
         : root.kind === "shader"
-        ? "打开本页即自动展示热门光影，也可以直接搜索；安装后会放到目标实例的 shaderpacks 目录（需 Iris 或 OptiFine）。"
-        : "打开本页即自动展示热门整合包，也可以直接搜索；安装会自动下载整合包、安装对应游戏版本与加载器并创建实例。"
+        ? "可切换 Modrinth / CurseForge 搜索光影，或粘贴 CurseForge 链接直接解析；安装后会放到目标实例的 shaderpacks 目录（需 Iris 或 OptiFine）。"
+        : "可切换 Modrinth / CurseForge 搜索整合包；安装会自动下载整合包、安装对应游戏版本与加载器并创建实例。"
 
     function searchPlaceholder() {
-        if (root.kind === "mod") return "搜索 Modrinth 上的 Mod，或粘贴 CurseForge 项目链接"
-        if (root.kind === "shader") return "搜索光影，例如 Complementary、BSL"
-        return "搜索整合包，例如 Fabulously Optimized"
+        if (root.kind === "mod") return "搜索 Mod 关键词（支持中文），或粘贴 CurseForge 链接 / 数字 ID / cf:slug"
+        if (root.kind === "shader") return "搜索光影，例如 Complementary、BSL，或粘贴 CurseForge 链接"
+        return "搜索整合包，例如 Fabulously Optimized，或粘贴 CurseForge 链接"
     }
 
     function reloadInstances() {
@@ -107,7 +112,7 @@ Item {
     }
 
     function searchNow() {
-        backend.searchContent(root.kind, queryField.text)
+        backend.searchContentFrom(root.kind, queryField.text, root.selectedSource)
     }
 
     function refreshIfNeeded() {
@@ -148,6 +153,15 @@ Item {
             Layout.fillWidth: true
             spacing: 12
 
+            AppComboBox {
+                id: sourceBox
+                palette: root.theme
+                Layout.preferredWidth: 138
+                model: root.sourceOptions
+                textRole: "label"
+                currentIndex: 0
+                onActivated: root.selectedSource = root.sourceOptions[sourceBox.currentIndex].value
+            }
             Field {
                 id: queryField
                 palette: root.theme

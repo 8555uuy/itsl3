@@ -186,6 +186,10 @@ Backend::Backend(QObject* parent) : QObject(parent) {
     providerServices.getCfWidget = [this](const QString& kind, const QString& ref, ContentJsonCallback done) {
         cfWidgetRequest(kind, ref, done);
     };
+    providerServices.getCfApiJson = [this](const QString& url, ContentJsonCallback done) {
+        requestCurseforgeApi(url, done);
+    };
+    m_launcher.setHookRegistry(&m_launchHooks);
     m_contentProviders->registerProvider(std::make_unique<ModrinthContentProvider>(providerServices));
     m_contentProviders->registerProvider(std::make_unique<CurseForgeContentProvider>(providerServices));
     connect(&m_repository, &VersionRepository::statusChanged, this, [this]() { setStatus(m_repository.status()); });
@@ -2558,7 +2562,12 @@ void Backend::requestJsonUrls(const QStringList& urls, int index,
         }
         QJsonParseError parseError;
         const auto document = QJsonDocument::fromJson(data, &parseError);
-        if (parseError.error != QJsonParseError::NoError) {
+        if (parseError.error != QJsonParseError::NoError || document.isNull()) {
+            // 镜像偶发返回 HTML 错误页时也应继续回退下一个候选源
+            if (index + 1 < urls.size()) {
+                requestJsonUrls(urls, index + 1, done);
+                return;
+            }
             done({}, "服务返回的数据无法解析");
             return;
         }
@@ -2641,33 +2650,38 @@ void Backend::downloadFileUrls(const QStringList& urls, int index, const QString
 
 // cfwidget.com 公共项目接口（免 Key；首次查询可能需要缓存，返回 processing 时自动重试一次）
 void Backend::cfWidgetRequest(const QString& kind, const QString& projectRef,
-                              std::function<void(const QJsonDocument&, const QString&)> done) {
-    const QString segment = projectRef.toInt() > 0 ? QStringLiteral("mc-mods") : curseforge::widgetSegment(kind);
+                              std::function<void(const QJsonDocument&, const QString&)> done, int attempt) {
+    const QString segment = curseforge::widgetSegment(kind);
     const QString ref = QString::fromLatin1(QUrl::toPercentEncoding(projectRef));
     QNetworkRequest request{QUrl("https://api.cfwidget.com/minecraft/" + segment + "/" + ref)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
     request.setTransferTimeout(30000);
     auto* reply = m_network.get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, kind, projectRef, done]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, kind, projectRef, done, attempt]() {
         const auto data = reply->readAll();
         const auto error = reply->error();
+        const QString errorString = reply->errorString();
         reply->deleteLater();
         QJsonParseError parseError;
         const auto document = QJsonDocument::fromJson(data, &parseError);
         const auto object = document.object();
-        // cfwidget 对未缓存项目会返回 queued/processing，等待几秒重试一次
+        // cfwidget 对未缓存项目会返回 queued/processing，每 5 秒重试，最多 4 次（避免无限重试）
         const QString widgetMessage = object.value("message").toString().toLower();
         if (error == QNetworkReply::NoError && parseError.error == QJsonParseError::NoError
             && (widgetMessage.contains("process") || widgetMessage.contains("queue"))) {
-            QTimer::singleShot(5000, this, [this, kind, projectRef, done]() {
-                cfWidgetRequest(kind, projectRef, done);
-            });
+            if (attempt < 4) {
+                QTimer::singleShot(5000, this, [this, kind, projectRef, done, attempt]() {
+                    cfWidgetRequest(kind, projectRef, done, attempt + 1);
+                });
+            } else {
+                done({}, QStringLiteral("cfwidget 缓存仍未就绪，请稍后重试"));
+            }
             return;
         }
         if (error != QNetworkReply::NoError) {
             done({}, error == QNetworkReply::ContentNotFoundError ? "CurseForge 上没有找到该项目"
-                     : QString("cfwidget 请求失败：") + reply->errorString());
+                     : QString("cfwidget 请求失败：") + errorString);
             return;
         }
         if (parseError.error != QJsonParseError::NoError) {
@@ -2687,16 +2701,24 @@ void Backend::searchMods(const QString& query) {
 }
 
 void Backend::searchContentInternal(const QString& kind, const QString& query) {
+    searchContentFrom(kind, query, QString());
+}
+
+void Backend::searchContentFrom(const QString& kind, const QString& query, const QString& source) {
     if (!m_contentProviders) return;
-    IContentProvider* provider = m_contentProviders->providerForQuery(kind, query);
+    IContentProvider* provider = m_contentProviders->providerForSearch(kind, query, source);
     if (!provider || !provider->supportsKind(kind)) return;
     const QString providerId = provider->id();
+    const int generation = ++m_searchGeneration;
     setStatus(provider->searchStatusText(kind, query));
-    provider->search(kind, query, [this, kind, providerId](const QVariantList& results, const QString& error) {
+    provider->search(kind, query, [this, kind, query, providerId, generation](const QVariantList& results, const QString& error) {
+        if (generation != m_searchGeneration) return; // 忽略过期的慢响应
         if (!error.isEmpty()) {
             if (providerId == "curseforge") {
-                emit notice("CurseForge 项目解析失败：" + error, true);
-                setStatus("CurseForge 项目解析失败");
+                const bool isDirect = !curseforge::extractProjectRef(query).isEmpty();
+                emit notice((isDirect ? QStringLiteral("CurseForge 项目解析失败：")
+                                      : QStringLiteral("CurseForge 搜索失败：")) + error, true);
+                setStatus(isDirect ? "CurseForge 项目解析失败" : "CurseForge 搜索失败");
             } else {
                 emit notice("Modrinth 搜索失败：" + error, true);
                 setStatus("Mod 搜索失败");
@@ -2705,7 +2727,7 @@ void Backend::searchContentInternal(const QString& kind, const QString& query) {
         }
         m_contentResults.insert(kind, results);
         emit contentResultsChanged();
-        if (kind == "mod" && providerId == "modrinth") {
+        if (kind == "mod") {
             m_modResults = results;
             emit modResultsChanged();
         }
@@ -2912,14 +2934,132 @@ void Backend::downloadContentFile(const QJsonObject& version, const ContentTarge
 // CurseForge 源安装
 // ---------------------------------------------------------------------------
 
-void Backend::installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
-                                              const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
-                                              std::function<void(bool, const QString&)> done) {
-    if (seen->contains(projectId)) {
+void Backend::requestCurseforgeApi(const QString& officialUrl,
+                                   std::function<void(const QJsonDocument&, const QString&)> done) {
+    // 参考 PCL2 DlModRequest：优先 MCIM 免 Key 镜像（偶发 502 重试一次），再回退官方 API
+    QString mcimUrl = officialUrl;
+    mcimUrl.replace(QStringLiteral("https://api.curseforge.com/"), QStringLiteral("https://mod.mcimirror.top/curseforge/"));
+    QStringList urls{mcimUrl};
+    if (mcimUrl != officialUrl) urls << mcimUrl;
+    urls << officialUrl;
+    requestJsonUrls(urls, 0, done);
+}
+
+void Backend::installCurseforgeDependencies(const QStringList& depIds, int index,
+                                            const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                            std::function<void(bool, const QString&)> done) {
+    if (index >= depIds.size()) {
         done(true, {});
         return;
     }
-    seen->insert(projectId);
+    ContentTarget depTarget = target;
+    depTarget.kind = QStringLiteral("mod"); // CF 模组前置依赖一律放进 mods 目录
+    const QString depId = depIds.at(index);
+    installContentProjectCurseforge(depId, QString(), depTarget, seen,
+        [this, depIds, index, target, seen, done](bool ok, const QString& error) {
+            if (!ok) {
+                done(false, "前置依赖安装失败：" + error);
+                return;
+            }
+            installCurseforgeDependencies(depIds, index + 1, target, seen, done);
+        });
+}
+
+void Backend::installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
+                                              const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                              std::function<void(bool, const QString&)> done) {
+    const QString seenKey = QStringLiteral("cf:") + projectId;
+    if (seen->contains(seenKey)) {
+        done(true, {});
+        return;
+    }
+    seen->insert(seenKey);
+
+    // 非纯数字 ID（如 cf:slug）先通过 cfwidget 换取数字 projectId
+    if (projectId.toLongLong() <= 0) {
+        cfWidgetRequest(target.kind, projectId, [this, projectId, forcedVersionId, target, seen, done]
+                                                     (const QJsonDocument& doc, const QString& err) {
+            const qint64 realId = static_cast<qint64>(doc.object().value("id").toDouble());
+            if (!err.isEmpty() || realId <= 0) {
+                installCurseforgeViaWidget(projectId, forcedVersionId, target, seen, done);
+                return;
+            }
+            installContentProjectCurseforge(QString::number(realId), forcedVersionId, target, seen, done);
+        });
+        return;
+    }
+
+    // 主流程：走 MCIM 官方 API 文件接口，拿到 relationType=3 前置依赖并递归安装（照 PCL2）
+    const QString filesUrl = QString("https://api.curseforge.com/v1/mods/%1/files?pageSize=100").arg(projectId);
+    requestCurseforgeApi(filesUrl, [this, projectId, forcedVersionId, target, seen, done]
+                                   (const QJsonDocument& document, const QString& error) {
+        auto startFileWithDeps = [this, target, seen, done](const QJsonObject& normalized) {
+            QStringList depIds;
+            for (const auto& d : normalized.value("dependencies").toArray()) {
+                const auto obj = d.toObject();
+                if (obj.value("relationType").toInt() != 3) continue; // 3 = 必须前置依赖
+                const QString depModId = QString::number(static_cast<qint64>(obj.value("modId").toDouble()));
+                if (depModId != QStringLiteral("0") && !depIds.contains(depModId)) depIds.append(depModId);
+            }
+            if (depIds.isEmpty()) {
+                downloadContentFileCurseforge(normalized, target, done);
+                return;
+            }
+            installCurseforgeDependencies(depIds, 0, target, seen,
+                [this, normalized, target, done](bool ok, const QString& err) {
+                    if (!ok) {
+                        done(false, err);
+                        return;
+                    }
+                    downloadContentFileCurseforge(normalized, target, done);
+                });
+        };
+
+        if (error.isEmpty() && document.isObject() && document.object().value("data").isArray()) {
+            QJsonArray normalizedFiles;
+            QJsonObject directMatch;
+            for (const auto& v : document.object().value("data").toArray()) {
+                const auto raw = v.toObject();
+                const QString fid = QString::number(static_cast<qint64>(raw.value("id").toDouble()));
+                const auto norm = curseforge::normalizeFile(raw);
+                if (norm.value("filename").toString().isEmpty()) continue;
+                normalizedFiles.append(norm);
+                if (!forcedVersionId.isEmpty() && fid == forcedVersionId) directMatch = norm;
+            }
+            if (!forcedVersionId.isEmpty()) {
+                if (!directMatch.isEmpty()) {
+                    startFileWithDeps(directMatch);
+                    return;
+                }
+                // 指定版本不在最新 100 条内：请求单文件接口
+                requestCurseforgeApi(QString("https://api.curseforge.com/v1/mods/%1/files/%2").arg(projectId, forcedVersionId),
+                    [this, projectId, forcedVersionId, target, seen, startFileWithDeps, done](const QJsonDocument& single, const QString& sErr) {
+                        const auto data = single.object().value("data").toObject();
+                        if (!sErr.isEmpty() || data.isEmpty()) {
+                            installCurseforgeViaWidget(projectId, forcedVersionId, target, seen, done);
+                            return;
+                        }
+                        startFileWithDeps(curseforge::normalizeFile(data));
+                    });
+                return;
+            }
+            const auto picked = curseforge::pickFile(normalizedFiles, target.gameVersion, target.loader, target.kind == "mod");
+            if (picked.isEmpty()) {
+                installCurseforgeViaWidget(projectId, forcedVersionId, target, seen, done);
+                return;
+            }
+            startFileWithDeps(picked);
+            return;
+        }
+        // MCIM 不可用时回退原有 cfwidget 流程（不带依赖解析）
+        installCurseforgeViaWidget(projectId, forcedVersionId, target, seen, done);
+    });
+}
+
+void Backend::installCurseforgeViaWidget(const QString& projectId, const QString& forcedVersionId,
+                                         const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                         std::function<void(bool, const QString&)> done) {
+    Q_UNUSED(seen)
     auto onFile = [this, target, done](const QJsonObject& file) {
         const QString fileId = file.value("fileId").toString();
         if (fileId.isEmpty()) {
@@ -2928,13 +3068,13 @@ void Backend::installContentProjectCurseforge(const QString& projectId, const QS
         }
         downloadContentFileCurseforge(file, target, done);
     };
-    if (!forcedVersionId.isEmpty()) {
-        cfWidgetRequest(target.kind, projectId,
-                        [this, forcedVersionId, onFile, done](const QJsonDocument& document, const QString& error) {
-            if (!error.isEmpty()) {
-                done(false, "CurseForge 版本获取失败：" + error);
-                return;
-            }
+    cfWidgetRequest(target.kind, projectId,
+                    [this, projectId, forcedVersionId, target, onFile, done](const QJsonDocument& document, const QString& error) {
+        if (!error.isEmpty()) {
+            done(false, "CurseForge 版本获取失败：" + error);
+            return;
+        }
+        if (!forcedVersionId.isEmpty()) {
             for (const auto& value : document.object().value("files").toArray()) {
                 const auto file = value.toObject();
                 if (QString::number(static_cast<qint64>(file.value("id").toDouble())) == forcedVersionId) {
@@ -2943,10 +3083,12 @@ void Backend::installContentProjectCurseforge(const QString& projectId, const QS
                 }
             }
             done(false, "未找到 CurseForge 文件 " + forcedVersionId);
-        });
-        return;
-    }
-    auto onFileList = [this, target, onFile, done](const QJsonArray& files) {
+            return;
+        }
+        QJsonArray files;
+        for (const auto& value : document.object().value("files").toArray()) {
+            files.append(curseforge::normalizeFile(value.toObject()));
+        }
         const auto picked = curseforge::pickFile(files, target.gameVersion, target.loader, target.kind == "mod");
         if (picked.isEmpty()) {
             done(false, QString("CurseForge 上未找到适配 Minecraft %1%2 的版本")
@@ -2954,14 +3096,6 @@ void Backend::installContentProjectCurseforge(const QString& projectId, const QS
             return;
         }
         onFile(picked);
-    };
-    cfWidgetRequest(target.kind, projectId,
-                    [this, onFileList, done](const QJsonDocument& document, const QString& error) {
-        if (!error.isEmpty()) {
-            done(false, "CurseForge 版本列表获取失败：" + error);
-            return;
-        }
-        onFileList(document.object().value("files").toArray());
     });
 }
 
@@ -2971,7 +3105,8 @@ void Backend::downloadContentFileCurseforge(const QJsonObject& file, const Conte
     const QString fileId = file.value("fileId").toString();
     QStringList urls;
     const QString apiUrl = file.value("url").toString();
-    if (!apiUrl.isEmpty()) urls << apiUrl;
+    // 只接受 forgecdn 文件直链，防止把网页链接当 jar 下载
+    if (!apiUrl.isEmpty() && apiUrl.contains("forgecdn.net/")) urls << apiUrl;
     const auto constructed = itsl3::DownloadSource::curseforgeFileCandidates(
         fileId.toInt(), filename.toStdString());
     for (const auto& item : constructed) urls << QString::fromStdString(item);
@@ -3039,6 +3174,10 @@ void Backend::resolveVersionUrl(const QString& gameVersion,
 
 void Backend::installModpack(const QString& projectId, const QString& title, const QString& slug,
                              const QString& source) {
+    if (source == QLatin1String("curseforge")) {
+        installModpackCurseforge(projectId, title, slug);
+        return;
+    }
     if (m_contentBusy) {
         emit notice("已有内容安装任务正在运行，请等待完成", true);
         return;

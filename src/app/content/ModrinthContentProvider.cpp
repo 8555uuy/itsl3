@@ -1,39 +1,161 @@
 #include "ModrinthContentProvider.h"
+#include <algorithm>
+#include "ModZhIndex.h"
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QUrl>
 #include <QUrlQuery>
+#include <memory>
+
+namespace {
+QVariantMap mapHit(const QJsonObject& hit) {
+    const QString id = hit.value("project_id").toString(hit.value("id").toString());
+    return QVariantMap{
+        {"id", id},
+        {"slug", hit.value("slug").toString()},
+        {"title", hit.value("title").toString()},
+        {"description", hit.value("description").toString()},
+        {"downloads", hit.value("downloads").toInt()},
+        {"icon", hit.value("icon_url").toString()},
+        {"author", hit.value("author").toString()},
+        {"source", "modrinth"},
+        {"categories", hit.value("categories").toArray().toVariantList()}
+    };
+}
+
+bool containsCjk(const QString& text) {
+    for (const QChar c : text) if (c.unicode() >= 0x4e00 && c.unicode() <= 0x9fff) return true;
+    return false;
+}
+} // namespace
 
 void ModrinthContentProvider::search(const QString& kind, const QString& query,
                                     std::function<void(const QVariantList&, const QString&)> done) {
-    QUrl url("https://api.modrinth.com/v2/search");
-    QUrlQuery parameters;
-    if (!query.trimmed().isEmpty()) parameters.addQueryItem("query", query.trimmed());
-    parameters.addQueryItem("limit", "24");
-    parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
-    url.setQuery(parameters);
-    m_services.getMirroredJson(url.toString(), [kind, done](const QJsonDocument& document, const QString& error) {
-        if (!error.isEmpty() || !document.isObject()) {
-            done({}, error.isEmpty() ? QStringLiteral("搜索返回格式错误") : error);
+    // 普通关键词直接搜 Modrinth
+    if (!containsCjk(query)) {
+        QUrl url("https://api.modrinth.com/v2/search");
+        QUrlQuery parameters;
+        if (!query.trimmed().isEmpty()) parameters.addQueryItem("query", query.trimmed());
+        parameters.addQueryItem("limit", "24");
+        parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
+        url.setQuery(parameters);
+        m_services.getMirroredJson(url.toString(), [done](const QJsonDocument& document, const QString& error) {
+            if (!error.isEmpty() || !document.isObject()) {
+                done({}, error.isEmpty() ? QStringLiteral("搜索返回格式错误") : error);
+                return;
+            }
+            QVariantList results;
+            for (const auto& value : document.object().value("hits").toArray()) {
+                results.push_back(mapHit(value.toObject()));
+            }
+            done(results, {});
+        });
+        return;
+    }
+
+    // 中文 Mod 名：参考 PCL2 的 Wiki 词库映射，把中文译名映射为英文 slug 直接拉项目 + 英文关键词搜索合并
+    const auto matches = modzh::searchChinese(query, 8);
+    QStringList slugs;
+    QString keyword;
+    for (const auto& m : matches) {
+        if (!m.mrSlug.isEmpty() && !slugs.contains(m.mrSlug)) slugs.append(m.mrSlug);
+        if (keyword.isEmpty() && !m.englishWords.isEmpty()) keyword = m.englishWords.first();
+        if (keyword.isEmpty() && !m.mrSlug.isEmpty()) keyword = m.mrSlug.section('-', 0, 0);
+    }
+    if (slugs.isEmpty() && keyword.isEmpty()) {
+        // 词库未收录时退回原词直搜 Modrinth
+        QUrl url("https://api.modrinth.com/v2/search");
+        QUrlQuery parameters;
+        parameters.addQueryItem("query", query.trimmed());
+        parameters.addQueryItem("limit", "24");
+        parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
+        url.setQuery(parameters);
+        m_services.getMirroredJson(url.toString(), [done](const QJsonDocument& document, const QString& error) {
+            if (!error.isEmpty() || !document.isObject()) {
+                done({}, error.isEmpty() ? QStringLiteral("搜索返回格式错误") : error);
+                return;
+            }
+            QVariantList results;
+            for (const auto& value : document.object().value("hits").toArray()) results.push_back(mapHit(value.toObject()));
+            done(results, {});
+        });
+        return;
+    }
+
+    struct MergeState {
+        int pending = 0;
+        bool directOk = false;
+        bool searchOk = false;
+        QString directError;
+        QString searchError;
+        QStringList preferredSlugs;
+        QVariantList directItems;
+        QVariantList searchItems;
+        std::function<void(const QVariantList&, const QString&)> done;
+    };
+    auto state = std::make_shared<MergeState>();
+    state->done = done;
+    state->preferredSlugs = slugs;
+    auto finishOne = [state]() {
+        if (--state->pending > 0) return;
+        if (!state->directOk && !state->searchOk) {
+            state->done({}, state->searchError.isEmpty() ? state->directError : state->searchError);
             return;
         }
-        QVariantList results;
-        for (const auto& value : document.object().value("hits").toArray()) {
-            const auto hit = value.toObject();
-            results.push_back(QVariantMap{
-                {"id", hit.value("project_id").toString()},
-                {"slug", hit.value("slug").toString()},
-                {"title", hit.value("title").toString()},
-                {"description", hit.value("description").toString()},
-                {"downloads", hit.value("downloads").toInt()},
-                {"icon", hit.value("icon_url").toString()},
-                {"author", hit.value("author").toString()},
-                {"source", "modrinth"},
-                {"categories", hit.value("categories").toArray().toVariantList()}
+            // Modrinth 批量接口不保证按请求顺序返回，按词库命中的 slug 顺序重排
+            std::stable_sort(state->directItems.begin(), state->directItems.end(), [state](const QVariant& a, const QVariant& b) {
+                const int ia = state->preferredSlugs.indexOf(a.toMap().value("slug").toString());
+                const int ib = state->preferredSlugs.indexOf(b.toMap().value("slug").toString());
+                return (ia < 0 ? 9999 : ia) < (ib < 0 ? 9999 : ib);
             });
+            QVariantList merged = state->directItems;
+            QSet<QString> seen;
+        for (const auto& v : merged) seen.insert(v.toMap().value("id").toString());
+        for (const auto& v : state->searchItems) {
+            const QString id = v.toMap().value("id").toString();
+            if (id.isEmpty() || seen.contains(id)) continue;
+            seen.insert(id);
+            merged.append(v);
+            if (merged.size() >= 24) break;
         }
-        done(results, {});
-    });
+        state->done(merged, {});
+    };
+
+    // 先把待完成总数定好再发起请求，兼容同步返回的 mock / 缓存实现
+    state->pending = (!slugs.isEmpty() ? 1 : 0) + (!keyword.isEmpty() ? 1 : 0);
+    if (!slugs.isEmpty()) {
+        QJsonArray idsArray;
+        for (const auto& s : slugs) idsArray.append(s);
+        QUrl url("https://api.modrinth.com/v2/projects");
+        QUrlQuery params;
+        params.addQueryItem("ids", QString::fromUtf8(QJsonDocument(idsArray).toJson(QJsonDocument::Compact)));
+        url.setQuery(params);
+        m_services.getMirroredJson(url.toString(), [state, finishOne](const QJsonDocument& doc, const QString& err) {
+            state->directOk = err.isEmpty() && doc.isArray();
+            state->directError = err.isEmpty() ? QStringLiteral("项目批量查询格式错误") : err;
+            if (state->directOk) {
+                for (const auto& v : doc.array()) state->directItems.append(mapHit(v.toObject()));
+            }
+            finishOne();
+        });
+    }
+    if (!keyword.isEmpty()) {
+        QUrl url("https://api.modrinth.com/v2/search");
+        QUrlQuery parameters;
+        parameters.addQueryItem("query", keyword);
+        parameters.addQueryItem("limit", "24");
+        parameters.addQueryItem("facets", "[[\"project_type:" + kind + "\"]]");
+        url.setQuery(parameters);
+        m_services.getMirroredJson(url.toString(), [state, finishOne](const QJsonDocument& doc, const QString& err) {
+            state->searchOk = err.isEmpty() && doc.isObject();
+            state->searchError = err.isEmpty() ? QStringLiteral("搜索返回格式错误") : err;
+            if (state->searchOk) {
+                for (const auto& v : doc.object().value("hits").toArray()) state->searchItems.append(mapHit(v.toObject()));
+            }
+            finishOne();
+        });
+    }
 }
 
 void ModrinthContentProvider::fetchProject(

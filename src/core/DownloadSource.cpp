@@ -68,7 +68,8 @@ std::vector<std::string> DownloadSource::curseforgeFileCandidates(int fileId, co
     // CurseForge CDN 路径规则：files/{fileId/1000}/{fileId%1000}/{filename}
     const std::string path = "files/" + std::to_string(fileId / 1000) + "/" + std::to_string(fileId % 1000)
                              + "/" + filename;
-    // edge 主机会 302 到 mediafilez；两个候选互为备份（CurseForge 无国内镜像）
-    return {"https://edge.forgecdn.net/" + path, "https://mediafilez.forgecdn.net/" + path};
+    // edge 主机会 302 到 mediafilez；另附 MCIM 文件镜像兜底（与 PCL2 forgecdn 镜像替换规则一致）
+    return {"https://edge.forgecdn.net/" + path, "https://mediafilez.forgecdn.net/" + path,
+            "https://mod.mcimirror.top/" + path};
 }
 } // namespace itsl3

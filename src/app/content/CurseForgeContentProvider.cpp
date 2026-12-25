@@ -1,6 +1,9 @@
 #include "CurseForgeContentProvider.h"
 #include "CurseForgeSupport.h"
+#include "ModZhIndex.h"
 #include <QJsonArray>
+#include <QUrl>
+#include <QUrlQuery>
 
 bool CurseForgeContentProvider::handlesDirectQuery(const QString& kind, const QString& query) const {
     return supportsKind(kind) && !curseforge::extractProjectRef(query.trimmed()).isEmpty();
@@ -8,14 +11,67 @@ bool CurseForgeContentProvider::handlesDirectQuery(const QString& kind, const QS
 
 QString CurseForgeContentProvider::searchStatusText(const QString& kind, const QString& query) const {
     Q_UNUSED(kind)
-    return "正在解析 CurseForge 项目 " + curseforge::extractProjectRef(query) + "…";
+    const QString ref = curseforge::extractProjectRef(query);
+    if (ref.isEmpty()) return QStringLiteral("正在搜索 CurseForge…");
+    return "正在解析 CurseForge 项目 " + ref + "…";
 }
 
 void CurseForgeContentProvider::search(const QString& kind, const QString& query,
                                        std::function<void(const QVariantList&, const QString&)> done) {
     const QString ref = curseforge::extractProjectRef(query.trimmed());
     if (ref.isEmpty()) {
-        done({}, QStringLiteral("无效的 CurseForge 项目引用"));
+        // 关键词搜索：参考 PCL2 走 CurseForge 官方 API 格式（宿主注入 MCIM 免 Key 镜像）
+        if (!m_services.getCfApiJson) {
+            done({}, QStringLiteral("当前未配置 CurseForge 关键词搜索通道，可粘贴项目链接或数字 ID 解析"));
+            return;
+        }
+        QString keyword = query.trimmed();
+        bool hasChinese = false;
+        for (const QChar c : keyword) if (c.unicode() >= 0x4e00 && c.unicode() <= 0x9fff) { hasChinese = true; break; }
+        if (hasChinese) {
+            const auto matches = modzh::searchChinese(keyword, 1);
+            if (!matches.isEmpty() && !matches.first().englishWords.isEmpty()) {
+                keyword = matches.first().englishWords.first();
+            }
+        }
+        QUrl url("https://api.curseforge.com/v1/mods/search");
+        QUrlQuery params;
+        params.addQueryItem("gameId", "432");
+        params.addQueryItem("classId", QString::number(curseforge::classIdForKind(kind)));
+        params.addQueryItem("pageSize", "24");
+        params.addQueryItem("sortField", "2");
+        params.addQueryItem("sortOrder", "desc");
+        if (!keyword.isEmpty()) params.addQueryItem("searchFilter", keyword);
+        url.setQuery(params);
+        m_services.getCfApiJson(url.toString(), [done](const QJsonDocument& document, const QString& error) {
+            if (!error.isEmpty() || !document.isObject()) {
+                done({}, error.isEmpty() ? QStringLiteral("CurseForge 搜索返回格式错误") : error);
+                return;
+            }
+            QVariantList results;
+            for (const auto& value : document.object().value("data").toArray()) {
+                const auto item = value.toObject();
+                QVariantList categories;
+                for (const auto& c : item.value("categories").toArray()) {
+                    categories.append(c.toObject().value("name").toString());
+                }
+                QString author;
+                const auto authors = item.value("authors").toArray();
+                if (!authors.isEmpty()) author = authors.first().toObject().value("name").toString();
+                results.push_back(QVariantMap{
+                    {"id", QString::number(static_cast<qint64>(item.value("id").toDouble()))},
+                    {"slug", item.value("slug").toString()},
+                    {"title", item.value("name").toString()},
+                    {"description", item.value("summary").toString()},
+                    {"downloads", item.value("downloadCount").toDouble()},
+                    {"icon", item.value("logo").toObject().value("thumbnailUrl").toString()},
+                    {"author", author},
+                    {"source", "curseforge"},
+                    {"categories", categories}
+                });
+            }
+            done(results, {});
+        });
         return;
     }
     m_services.getCfWidget(kind, ref, [ref, done](const QJsonDocument& document, const QString& error) {

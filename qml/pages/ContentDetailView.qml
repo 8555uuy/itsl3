@@ -371,6 +371,21 @@ Item {
                                 }
                                 Item { Layout.fillWidth: true }
                                 AppButton {
+                                    visible: root.kind !== "modpack"
+                                    palette: root.theme
+                                    variant: "primary"
+                                    iconName: "download"
+                                    text: "安装适配当前实例的版本"
+                                    enabled: root.selectedInstance.length > 0 && !backend.contentBusy && !backend.repository.busy
+                                    onClicked: {
+                                        if (root.kind === "shader") {
+                                            backend.installShader(root.projectId, root.title, root.selectedInstance, root.sourceName)
+                                        } else {
+                                            backend.installMod(root.projectId, root.title, root.selectedInstance, root.sourceName)
+                                        }
+                                    }
+                                }
+                                AppButton {
                                     visible: root.kind === "modpack"
                                     palette: root.theme
                                     variant: "primary"
@@ -620,7 +635,7 @@ Item {
                                                         text: "安装"
                                                         enabled: ok && root.selectedInstance.length > 0
                                                         onClicked: backend.installContentVersion(root.kind, root.projectId,
-                                                                                                modelData.id, root.title,
+                                                                                                modelData.id || modelData.fileId || "", root.title,
                                                                                                 root.selectedInstance,
                                                                                                 root.sourceName)
                                                     }

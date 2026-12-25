@@ -2,6 +2,7 @@
 #include "content/CurseForgeContentProvider.h"
 #include "content/CurseForgeSupport.h"
 #include "content/ModrinthContentProvider.h"
+#include "content/ModZhIndex.h"
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -24,9 +25,10 @@ QByteArray cfProjectJson() {
     QJsonObject file1{
         {"id", 501.0}, {"fileName", "mod-a.jar"}, {"displayName", "Mod A 1.0"},
         {"releaseType", 1}, {"fileDate", "2026-01-02T00:00:00Z"},
-        {"gameVersions", QJsonArray{"1.20.1", "Forge"}}, {"fileLength", 1024.0}, {"downloads", 100.0},
+        {"gameVersions", QJsonArray{"1.20.1", "Forge", "Client"}}, {"fileLength", 1024.0}, {"downloads", 100.0},
         {"downloadUrl", "https://mediafilez.forgecdn.net/files/1/2/mod-a.jar"},
-        {"hashes", QJsonArray{QJsonObject{{"algorithm", 1}, {"value", "abc123"}}}}
+        {"hashes", QJsonArray{QJsonObject{{"algo", 1}, {"value", "abc123"}}}},
+        {"dependencies", QJsonArray{QJsonObject{{"modId", 306612.0}, {"relationType", 3}}}}
     };
     QJsonObject file2{
         {"id", 502.0}, {"fileName", ""}, // 无文件名应被过滤
@@ -67,7 +69,12 @@ int main() {
     check(registry.providerForQuery("mod", "https://www.curseforge.com/minecraft/mc-mods/sodium")->id() == "curseforge",
           "CF 链接应路由到 curseforge");
     check(registry.providerForQuery("mod", "306612")->id() == "curseforge", "数字 ID 应路由到 curseforge");
+    check(registry.providerForQuery("mod", "cf:jei")->id() == "curseforge", "cf: 前缀应路由到 curseforge");
+    check(registry.providerForQuery("mod", "sodium")->id() == "modrinth", "裸英文单词 sodium 必须走 Modrinth 搜索而非 CF slug");
     check(registry.providerForQuery("mod", "sodium fabric")->id() == "modrinth", "带空格关键词走 modrinth");
+    check(registry.providerForSearch("mod", "sodium", "curseforge")->id() == "curseforge", "显式选 CF 源时关键词走 CF");
+    check(registry.providerForSearch("mod", "https://www.curseforge.com/minecraft/mc-mods/sodium", "modrinth")->id() == "curseforge",
+          "即使默认选 Modrinth，粘贴 CF 链接仍走 CF 解析");
 
     // 2. Modrinth 搜索 / 详情 / 版本映射
     ContentHostServices mrServices;
@@ -118,7 +125,8 @@ int main() {
         pendingWidgetReply = done; // 模拟异步网络：先存起回调，不立即返回
     };
     CurseForgeContentProvider cf(cfServices);
-    check(cf.handlesDirectQuery("mod", "curse-test") && !cf.handlesDirectQuery("mod", "two words"), "CF 直链判定");
+    check(cf.handlesDirectQuery("mod", "cf:curse-test") && !cf.handlesDirectQuery("mod", "curse-test")
+          && !cf.handlesDirectQuery("mod", "two words"), "CF 直链判定（裸词不算直链）");
 
     QVariantMap cfDetail;
     QVariantList cfVersions;
@@ -131,10 +139,16 @@ int main() {
     check(cfDetail.value("id").toString() == "999001" && cfDetail.value("title").toString() == "Curse Test Mod"
           && cfDetail.value("body").toString() == "Hello Curse"
           && cfDetail.value("source").toString() == "curseforge", "CF 详情字段与 HTML 转纯文本");
+    const auto cfVer0 = cfVersions.first().toMap();
     check(cfVersions.size() == 1
-          && cfVersions.first().toMap().value("fileId").toString() == "501"
-          && cfVersions.first().toMap().value("sha1").toString() == "abc123"
-          && cfVersions.first().toMap().value("type").toString() == "release", "CF 版本归一化与过滤空文件名");
+          && cfVer0.value("fileId").toString() == "501"
+          && cfVer0.value("id").toString() == "501"
+          && cfVer0.value("name").toString() == "Mod A 1.0"
+          && cfVer0.value("sha1").toString() == "abc123"
+          && cfVer0.value("gameVersions").toList() == QVariantList{"1.20.1"}
+          && cfVer0.value("loaders").toList() == QVariantList{"Forge"}
+          && cfVer0.value("dependencies").toList().size() == 1
+          && cfVer0.value("type").toString() == "release", "CF 版本归一化：id/name 补齐、过滤 Client/Forge 假版本、algo 读 SHA1、保留依赖");
 
     // CF 直链搜索结果
     ContentHostServices cfSearchServices;
@@ -169,6 +183,56 @@ int main() {
             QJsonObject{{"filename", "a"}, {"type", "alpha"}, {"date", "2026-02-01T00:00:00.000Z"}, {"gameVersions", QJsonArray{"1.20.1"}}, {"loaders", QJsonArray{"Forge"}}}
         }, "1.20.1", "forge", true);
     check(picked.value("filename").toString() == "b", "pickFile 应优先 release 而非更新的 alpha");
+
+    // 6. CurseForge 关键词搜索（官方 API schema 经 MCIM 镜像）
+    ContentHostServices cfKwServices;
+    QString lastCfApiUrl;
+    cfKwServices.getCfApiJson = [&lastCfApiUrl](const QString& url, ContentJsonCallback done) {
+        lastCfApiUrl = url;
+        done(jsonDoc(R"({"data":[{"id":394468,"name":"Sodium","slug":"sodium","summary":"Rendering mod","downloadCount":50000000,"logo":{"thumbnailUrl":"https://media.forgecdn.net/icon.png"},"authors":[{"name":"jellysquid3"}],"categories":[{"name":"Performance"}]}]})"), {});
+    };
+    cfKwServices.getCfWidget = [](const QString&, const QString&, ContentJsonCallback) {
+        check(false, "CF 关键词搜索不应走 cfwidget");
+    };
+    CurseForgeContentProvider cfKw(cfKwServices);
+    QVariantList cfKwResults;
+    QString cfKwErr;
+    cfKw.search("mod", "sodium", [&](const QVariantList& r, const QString& e) { cfKwResults = r; cfKwErr = e; });
+    check(cfKwErr.isEmpty() && cfKwResults.size() == 1
+          && cfKwResults.first().toMap().value("title").toString() == "Sodium"
+          && cfKwResults.first().toMap().value("id").toString() == "394468"
+          && cfKwResults.first().toMap().value("source").toString() == "curseforge"
+          && lastCfApiUrl.contains("api.curseforge.com/v1/mods/search") && lastCfApiUrl.contains("classId=6"),
+          "CF 关键词搜索应调用官方 search 接口并正确映射字段");
+
+    // 7. 中文 Wiki 词库与 Modrinth 合并搜索
+    const auto zhMatches = modzh::searchChinese("机械动力", 8);
+    check(!zhMatches.isEmpty() && zhMatches.first().mrSlug == "create", "中文“机械动力”应映射到 create slug");
+    const auto zhNa = modzh::searchChinese("钠", 8);
+    bool hasSodiumSlug = false;
+    for (const auto& m : zhNa) if (m.mrSlug == "sodium") hasSodiumSlug = true;
+    check(hasSodiumSlug, "中文“钠”候选中应包含 sodium");
+
+    ContentHostServices zhMrServices;
+    QStringList zhUrls;
+    zhMrServices.getMirroredJson = [&zhUrls](const QString& url, ContentJsonCallback done) {
+        zhUrls.append(url);
+        if (url.contains("/v2/projects?")) {
+            done(jsonDoc(R"([{"id":"createId","slug":"create","title":"Create","downloads":100000,"icon_url":"","author":"simibubi","categories":[]},{"id":"dupId","slug":"create-fabric","title":"Create Fabric","downloads":50000,"icon_url":"","author":"x","categories":[]}])"), {});
+        } else {
+            done(jsonDoc(R"({"hits":[{"project_id":"dupId","slug":"create-fabric","title":"Create Fabric","downloads":50000},{"project_id":"otherId","slug":"create-addon","title":"Create Addon","downloads":10}]})"), {});
+        }
+    };
+    ModrinthContentProvider zhMr(zhMrServices);
+    QVariantList zhResults;
+    QString zhErr;
+    zhMr.search("mod", "机械动力", [&](const QVariantList& r, const QString& e) { zhResults = r; zhErr = e; });
+    check(zhErr.isEmpty() && zhResults.size() == 3
+          && zhResults.first().toMap().value("id").toString() == "createId"
+          && zhResults.at(1).toMap().value("id").toString() == "dupId"
+          && zhResults.at(2).toMap().value("id").toString() == "otherId"
+          && zhUrls.size() == 2,
+          "中文搜索应并发拉批量 slug 项目 + 英文关键词搜索并按 id 去重合并");
 
     if (failures > 0) {
         qWarning() << "ContentProviderTests FAILED:" << failures;

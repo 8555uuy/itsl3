@@ -4,6 +4,7 @@
 #include "GameLauncher.h"
 #include "GameRepair.h"
 #include "JavaManager.h"
+#include "launch/LaunchHookRegistry.h"
 #include "TerracottaManager.h"
 #include "VersionRepository.h"
 #include <QByteArray>
@@ -198,6 +199,10 @@ public:
 
     // 下载中心（Mod / 光影 / 整合包）
     Q_INVOKABLE void searchContent(const QString& kind, const QString& query);
+    // source 指定优先搜索源（"modrinth" / "curseforge"）；若 query 是 CF 链接/cf:/数字ID 则仍自动走 CF 直链解析
+    Q_INVOKABLE void searchContentFrom(const QString& kind, const QString& query, const QString& source);
+    // 供后续插件管理器注册的启动钩子入口（生命周期与 Backend 一致）
+    LaunchHookRegistry* launchHooks() { return &m_launchHooks; }
     Q_INVOKABLE void installMod(const QString& projectId, const QString& title, const QString& instanceId,
                                 const QString& source);
     Q_INVOKABLE void installShader(const QString& projectId, const QString& title, const QString& instanceId,
@@ -338,7 +343,15 @@ private:
     void searchContentInternal(const QString& kind, const QString& query);
     // CurseForge 免 Key 通道（cfwidget 解析项目链接 / slug / 数字 ID；供安装侧与查询 provider 共用）
     void cfWidgetRequest(const QString& kind, const QString& projectRef,
-                         std::function<void(const QJsonDocument&, const QString&)> done);
+                         std::function<void(const QJsonDocument&, const QString&)> done, int attempt = 0);
+    void requestCurseforgeApi(const QString& officialUrl,
+                              std::function<void(const QJsonDocument&, const QString&)> done);
+    void installCurseforgeViaWidget(const QString& projectId, const QString& forcedVersionId,
+                                    const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                    std::function<void(bool, const QString&)> done);
+    void installCurseforgeDependencies(const QStringList& depIds, int index,
+                                       const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
+                                       std::function<void(bool, const QString&)> done);
     void installContentProjectCurseforge(const QString& projectId, const QString& forcedVersionId,
                                          const ContentTarget& target, QSharedPointer<QSet<QString>> seen,
                                          std::function<void(bool, const QString&)> done);
@@ -391,6 +404,7 @@ private:
 
     AccountStore m_accounts;
     VersionRepository m_repository;
+    LaunchHookRegistry m_launchHooks;
     GameLauncher m_launcher;
     JavaManager m_java;
     TerracottaManager m_terracotta;
@@ -411,6 +425,7 @@ private:
     QVariantList m_contentVersions;
     bool m_contentDetailBusy = false;
     int m_contentDetailGeneration = 0;
+    int m_searchGeneration = 0;
     int m_contentDetailPending = 0;
     QSet<QString> m_avatarFetched;
     QSet<QString> m_avatarPending;

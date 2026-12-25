@@ -13,6 +13,8 @@ using ContentJsonCallback = std::function<void(const QJsonDocument&, const QStri
 struct ContentHostServices {
     std::function<void(const QString& officialUrl, ContentJsonCallback)> getMirroredJson;
     std::function<void(const QString& kind, const QString& projectRef, ContentJsonCallback)> getCfWidget;
+    // CurseForge 官方 API schema（api.curseforge.com/v1/...）请求，由宿主注入镜像与重试策略（免 Key 走 MCIM 镜像）
+    std::function<void(const QString& officialUrl, ContentJsonCallback)> getCfApiJson;
 };
 
 // 内容源统一接口（当前覆盖查询侧：搜索、项目详情、版本列表；安装与整合包解包仍由宿主执行）。
