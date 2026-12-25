@@ -5,6 +5,7 @@
 #include "GameRepair.h"
 #include "JavaManager.h"
 #include "launch/LaunchHookRegistry.h"
+#include "plugins/PluginManager.h"
 #include "TerracottaManager.h"
 #include "VersionRepository.h"
 #include <QByteArray>
@@ -67,7 +68,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool announcementsBusy READ announcementsBusy NOTIFY announcementsChanged)
     Q_PROPERTY(bool hasUnreadAnnouncements READ hasUnreadAnnouncements NOTIFY announcementsChanged)
     Q_PROPERTY(QString announcementsStatus READ announcementsStatus NOTIFY announcementsChanged)
+    Q_PROPERTY(PluginManager* pluginManager READ pluginManager CONSTANT)
 public:
+    PluginManager* pluginManager() { return m_plugins.get(); }
     explicit Backend(QObject* parent = nullptr);
     ~Backend() override;
     VersionRepository* repository() { return &m_repository; }
@@ -458,6 +461,7 @@ private:
     QObject* m_updateReply = nullptr;
     QString m_promptedUpdateVersion;
     QTimer* m_updateTimer = nullptr;
+    std::unique_ptr<PluginManager> m_plugins;
 
     // 公告
     QVariantList m_announcements;

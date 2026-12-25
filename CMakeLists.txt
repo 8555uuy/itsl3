@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.3.0 LANGUAGES C CXX)
+project(itsl3 VERSION 0.4.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -69,6 +69,17 @@ if(ITSL3_BUILD_TESTS)
     target_include_directories(itsl3_launch_hook_tests PRIVATE src/app)
     target_link_libraries(itsl3_launch_hook_tests PRIVATE Qt6::Core)
     add_test(NAME itsl3_launch_hook_tests COMMAND itsl3_launch_hook_tests)
+
+    add_executable(itsl3_plugin_tests
+        tests/PluginTests.cpp
+        src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
+        src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
+        src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+    )
+    set_target_properties(itsl3_plugin_tests PROPERTIES AUTOMOC ON)
+    target_include_directories(itsl3_plugin_tests PRIVATE src/app)
+    target_link_libraries(itsl3_plugin_tests PRIVATE itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network)
+    add_test(NAME itsl3_plugin_tests COMMAND itsl3_plugin_tests)
 endif()
 
 if(ITSL3_BUILD_APP)
@@ -94,6 +105,10 @@ if(ITSL3_BUILD_APP)
         src/app/content/ModZhIndex.h src/app/content/ModZhIndex.cpp
         src/app/launch/ILaunchHook.h
         src/app/launch/LaunchHookRegistry.h src/app/launch/LaunchHookRegistry.cpp
+        src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
+        src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
+        src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+        src/app/plugins/PluginView.h src/app/plugins/PluginView.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
@@ -103,11 +118,12 @@ if(ITSL3_BUILD_APP)
         src/app/Backend.h src/app/Backend.cpp
         src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
-    target_include_directories(itsl3 PRIVATE src/app)
+    target_include_directories(itsl3 PRIVATE src/app third_party/miniz)
     # 版本号从 project() 注入，避免 main.cpp 硬编码后忘记随版本更新
     target_compile_definitions(itsl3 PRIVATE ITSL3_VERSION="${PROJECT_VERSION}")
     target_link_libraries(itsl3 PRIVATE
         itsl3_core
+        itsl3_miniz
         Qt6::Quick
         Qt6::QuickControls2
         Qt6::Network
@@ -168,6 +184,8 @@ if(ITSL3_BUILD_APP)
             qml/pages/MultiplayerPage.qml
             qml/pages/FeedbackPage.qml
             qml/pages/SettingsPage.qml
+            qml/pages/PluginsPage.qml
+            qml/pages/PluginPageHost.qml
     )
     if(ITSL3_BUILD_TESTS)
         add_executable(itsl3_app_tests tests/AppTests.cpp src/app/VersionJson.cpp src/app/LaunchRules.cpp src/app/JavaCatalog.cpp src/app/InstanceFiles.cpp src/app/UpdateFeed.cpp src/core/AppVersion.cpp src/core/NeoForgeCatalog.cpp)

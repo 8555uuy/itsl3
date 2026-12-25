@@ -5,6 +5,7 @@
 #include "content/ModrinthContentProvider.h"
 #include "InstanceFiles.h"
 #include "InstanceIcon.h"
+#include "plugins/PluginManager.h"
 #include "UpdateFeed.h"
 #include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
@@ -231,6 +232,39 @@ Backend::Backend(QObject* parent) : QObject(parent) {
         setStatus(message);
         emitErrorWithActions(message, "launch");
     });
+    PluginHostServices pluginServices;
+    pluginServices.appVersion = appVersion();
+    pluginServices.listInstances = [this]() -> QVariantList {
+        QVariantList result;
+        const QVariantList installed = m_repository.installed();
+        for (const QVariant& item : installed) {
+            const QVariantMap map = item.toMap();
+            const QString id = map.value(QStringLiteral("id")).toString();
+            result.append(QVariantMap{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("name"), map.value(QStringLiteral("name"), id)},
+                {QStringLiteral("gameVersion"), instanceGameVersion(id)},
+                {QStringLiteral("loader"), instanceLoader(id)},
+                {QStringLiteral("favorite"), map.value(QStringLiteral("favorite"), false)},
+            });
+        }
+        return result;
+    };
+    pluginServices.launchInstance = [this](const QString& id) {
+        launch(id);
+        return true;
+    };
+    pluginServices.currentAccountName = [this]() {
+        const QString currentId = currentAccountId();
+        const QVariantList list = m_accounts.accounts();
+        for (const QVariant& v : list) {
+            const QVariantMap map = v.toMap();
+            if (map.value(QStringLiteral("id")).toString() == currentId)
+                return map.value(QStringLiteral("name")).toString();
+        }
+        return list.isEmpty() ? QString() : list.first().toMap().value(QStringLiteral("name")).toString();
+    };
+    m_plugins = std::make_unique<PluginManager>(AppPaths::dataRoot() + QStringLiteral("/plugins"), pluginServices, this);
     m_repository.setDownloadOptions(setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
                                     setting("download/shardCount", itsl3::DownloadScheduler::kDefaultShardCount).toInt());
     connect(this, &Backend::accountsChanged, this, &Backend::prefetchAvatars);

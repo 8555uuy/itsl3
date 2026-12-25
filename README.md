@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.3.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.4.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>
@@ -133,6 +133,39 @@ bash scripts/build-core.sh
 ```
 
 发布流程：交叉编译或 Windows 本机编译 → 打包 `itsl3-<版本>-win64.zip`（顶层目录 `itsl3-win64/`）→ 在 GitHub 创建 Release 并上传 → 计算 `sha256sum` → 更新 `update.json` 推送。启动器会下载安装包、校验 SHA-256、解压覆盖程序目录并重启；程序目录不可写（例如装在 `Program Files`）时会改为打开发布页。
+
+
+## 插件系统（QML 声明式插件）
+
+启动器支持安装 `.itslpack` 插件包（本质是标准 ZIP）：左侧「插件」页可导入本地包、从官方 `plugins.json` 源下载、启停、卸载，并为每个启用的插件在侧边栏生成 `plugin:<id>` 页面。
+
+- 插件入口通过独立 `QQmlContext` 加载，**不直接暴露 `backend`**；只提供 `host`（受控宿主接口）、`pluginInfo`（插件信息）与可选的 `appTheme`（主题色板）。
+- 权限声明在 `plugin.json` 中，安装前弹窗逐项确认；`host` 内部逐方法校验用户批准的权限。
+- 官方插件由 `plugins.json` 提供 SHA-256 与 Ed25519 签名（复用更新签名的项目公钥），本地导入插件标记为「未签名」并提示风险。
+- QML 插件不是沙箱，仅可解决加载期失败熔断卡片（重试/停用）；示例插件见 `examples/plugins/hello-itsl3/`。
+
+`plugin.json` 字段示例：
+
+```json
+{
+  "id": "hello-itsl3",
+  "name": "示例面板",
+  "version": "1.0.0",
+  "author": "itsl3",
+  "description": "演示插件",
+  "subtitle": "侧边栏/顶栏副标题",
+  "icon": "sparkle",
+  "entry": "Main.qml",
+  "minAppVersion": "0.4.0",
+  "permissions": ["instances.read", "game.launch", "account.read", "shell.openUrl"]
+}
+```
+
+打包方式：将 `plugin.json` 与 `Main.qml`（及插件自带子文件/子目录）放在 ZIP 根目录（或唯一的一层子目录内），压缩后扩展名改为 `.itslpack` 即可。
+
+`host` 常用方法：`hasPermission(name)`、`getInstances()`（需 `instances.read`）、`launchInstance(id)`（需 `game.launch`）、`currentAccountName()`（需 `account.read`）、`openUrl(url)`（需 `shell.openUrl`，仅 http/https）、`getStorage(key, fallback)` / `setStorage(key, value)`（插件独立存储）、`notify(message)`、`navigate(pageId)`。
+
+官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64）。
 
 ## 文档
 

@@ -1,9 +1,11 @@
 #include "Backend.h"
 #include "GlassShatter.h"
+#include "plugins/PluginView.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickWindow>
 #include <QFont>
 #include <QFontDatabase>
@@ -51,6 +53,8 @@ int main(int argc, char* argv[]) {
 #else
     QCoreApplication::setApplicationVersion("0.0.0");
 #endif
+
+    qmlRegisterType<PluginView>("itsl3.plugins", 1, 0, "PluginView");
 
     Backend backend;
     backend.setSetting("download/source", backend.setting("download/source", 0));

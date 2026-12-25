@@ -1,0 +1,17 @@
+{
+  "id": "hello-itsl3",
+  "name": "示例面板",
+  "version": "1.0.0",
+  "author": "itsl3 官方",
+  "description": "演示插件宿主接口：读取实例、权限检查、本地存储与消息通知",
+  "subtitle": "itsl3 QML 插件示例",
+  "icon": "sparkle",
+  "entry": "Main.qml",
+  "minAppVersion": "0.4.0",
+  "permissions": [
+    "instances.read",
+    "game.launch",
+    "account.read",
+    "shell.openUrl"
+  ]
+}

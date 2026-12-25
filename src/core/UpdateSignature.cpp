@@ -21,7 +21,7 @@ bool verifyEd25519(const std::uint8_t* message, std::size_t messageLength,
     // TweetNaCl 验签输入为 sm = 签名 || 原文
     std::vector<unsigned char> sm(signature, signature + 64);
     sm.reserve(64 + messageLength);
-    sm.insert(sm.end(), message, message + messageLength);
+    if (messageLength > 0 && message) sm.insert(sm.end(), message, message + messageLength);
     std::vector<unsigned char> m(sm.size());
     unsigned long long mlen = 0;
     return crypto_sign_open(m.data(), &mlen, sm.data(), static_cast<unsigned long long>(sm.size()), publicKey) == 0;

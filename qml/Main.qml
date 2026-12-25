@@ -99,13 +99,29 @@ ApplicationWindow {
         { id: "diagnose",    title: "诊断",     subtitle: "离线分析崩溃日志与启动错误",                           icon: "pulse",    group: "support" },
         { id: "feedback",    title: "提问题",   subtitle: "整理信息并生成 GitHub Issue 草稿",                     icon: "message",  group: "support" },
         { id: "tasks",       title: "任务中心", subtitle: "所有下载、修复、备份任务的进度与失败原因",             icon: "download", group: "support" },
+        { id: "plugins",     title: "插件",     subtitle: "安装、启停与管理 QML 扩展插件",                       icon: "plug",     group: "support" },
         { id: "settings",    title: "设置",     subtitle: "下载、启动与外观偏好",                                 icon: "settings", group: "footer" }
     ]
     readonly property var currentPage: pageInfo(currentPageId) || builtinPages[0]
+    readonly property var themePalette: theme
 
     function pageInfo(id) {
         for (let i = 0; i < builtinPages.length; ++i)
             if (builtinPages[i].id === id) return builtinPages[i]
+        if (id && id.indexOf("plugin:") === 0) {
+            const list = backend.pluginManager.pagePlugins || []
+            for (let i = 0; i < list.length; ++i) {
+                if (list[i].id === id) {
+                    return {
+                        id: list[i].id,
+                        title: list[i].title,
+                        subtitle: list[i].subtitle,
+                        icon: "plug",
+                        group: "plugins"
+                    }
+                }
+            }
+        }
         return null
     }
 
@@ -229,6 +245,16 @@ ApplicationWindow {
         function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
     }
 
+    Connections {
+        target: backend.pluginManager
+        function onNoticeRequested(message, error) { window.showNotice(message, error) }
+        function onNavigateRequested(pageId) { window.navigateTo(pageId) }
+        function onPagePluginsChanged() {
+            if (window.currentPageId.indexOf("plugin:") === 0 && !window.pageInfo(window.currentPageId))
+                window.navigateTo("plugins")
+        }
+    }
+
     // 应用界面整体容器：窗口为透明无边框，背景在这里绘制；
     // 关闭碎裂动画开始时整块隐藏，只留下碎片快照飞散
     Item {
@@ -349,6 +375,44 @@ ApplicationWindow {
                         iconName: modelData.icon
                         selected: window.currentPageId === modelData.id
                         onClicked: window.navigateTo(modelData.id)
+                    }
+                }
+
+                Text {
+                    visible: backend.pluginManager.pagePlugins.length > 0
+                    text: "扩展插件"
+                    color: theme.mutedText
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.6
+                    Layout.leftMargin: 10
+                    Layout.topMargin: 14
+                    Layout.bottomMargin: 6
+                }
+
+                ScrollView {
+                    visible: backend.pluginManager.pagePlugins.length > 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(pluginNavColumn.implicitHeight, 170)
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                    Column {
+                        id: pluginNavColumn
+                        width: parent.width
+                        spacing: 2
+                        Repeater {
+                            model: backend.pluginManager.pagePlugins
+                            NavButton {
+                                width: pluginNavColumn.width
+                                palette: theme
+                                text: modelData.title
+                                iconName: modelData.icon || "plug"
+                                selected: window.currentPageId === modelData.id
+                                onClicked: window.navigateTo(modelData.id)
+                            }
+                        }
                     }
                 }
 
@@ -573,6 +637,19 @@ ApplicationWindow {
                     onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
                 }
                 MultiplayerPage { readonly property string pageId: "multiplayer"; theme: theme }
+                PluginsPage {
+                    readonly property string pageId: "plugins"
+                    theme: theme
+                    onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
+                }
+                Repeater {
+                    model: backend.pluginManager.pagePlugins
+                    PluginPageHost {
+                        required property var modelData
+                        pluginData: modelData
+                        theme: window.themePalette
+                    }
+                }
             }
 
             // 状态栏（弱化）
