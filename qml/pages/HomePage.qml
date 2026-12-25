@@ -620,16 +620,23 @@ Item {
                                 }
                             }
 
+                            Badge {
+                                visible: backend.runningInstanceIds.indexOf(modelData.id) >= 0
+                                palette: root.theme
+                                text: "运行中"
+                                tone: "green"
+                            }
                             AppButton {
                                 palette: root.theme
                                 compact: true
-                                variant: "ghost"
-                                iconName: "play"
-                                text: "启动"
+                                variant: backend.runningInstanceIds.indexOf(modelData.id) >= 0 ? "secondary" : "ghost"
+                                iconName: backend.runningInstanceIds.indexOf(modelData.id) >= 0 ? "square" : "play"
+                                text: backend.runningInstanceIds.indexOf(modelData.id) >= 0 ? "终止" : "启动"
                                 enabled: !root.repository.busy
                                 onClicked: {
                                     root.versionSelected(modelData.id)
-                                    backend.launch(modelData.id)
+                                    if (backend.runningInstanceIds.indexOf(modelData.id) >= 0) backend.terminateInstance(modelData.id)
+                                    else backend.launch(modelData.id)
                                 }
                             }
                         }

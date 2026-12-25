@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.4.0 LANGUAGES C CXX)
+project(itsl3 VERSION 0.5.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -27,6 +27,8 @@ add_library(itsl3_core STATIC
     src/core/DownloadSource.cpp
     src/core/DownloadScheduler.cpp
     src/core/JavaRecommendation.cpp
+    src/core/JavaRequirement.cpp
+    src/core/LevelDat.cpp
     src/core/JavaRuntime.cpp
     src/core/LaunchPlan.cpp
     src/core/CrashDoctor.cpp
@@ -80,6 +82,20 @@ if(ITSL3_BUILD_TESTS)
     target_include_directories(itsl3_plugin_tests PRIVATE src/app)
     target_link_libraries(itsl3_plugin_tests PRIVATE itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network)
     add_test(NAME itsl3_plugin_tests COMMAND itsl3_plugin_tests)
+    add_executable(itsl3_launch_mod_tests
+        tests/LaunchModTests.cpp
+        src/app/launch/LaunchCommandBuilder.h src/app/launch/LaunchCommandBuilder.cpp
+        src/app/launch/NativesExtractor.h src/app/launch/NativesExtractor.cpp
+        src/app/mods/ModMetadata.h src/app/mods/ModMetadata.cpp
+        src/app/VersionJson.cpp src/app/LaunchRules.cpp
+        src/app/JavaCatalog.h src/app/JavaCatalog.cpp
+        src/app/JavaManager.h src/app/JavaManager.cpp
+        src/app/AppPaths.h src/app/AppPaths.cpp
+    )
+    set_target_properties(itsl3_launch_mod_tests PROPERTIES AUTOMOC ON)
+    target_include_directories(itsl3_launch_mod_tests PRIVATE src/app third_party/miniz)
+    target_link_libraries(itsl3_launch_mod_tests PRIVATE itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network)
+    add_test(NAME itsl3_launch_mod_tests COMMAND itsl3_launch_mod_tests)
 endif()
 
 if(ITSL3_BUILD_APP)
@@ -105,6 +121,9 @@ if(ITSL3_BUILD_APP)
         src/app/content/ModZhIndex.h src/app/content/ModZhIndex.cpp
         src/app/launch/ILaunchHook.h
         src/app/launch/LaunchHookRegistry.h src/app/launch/LaunchHookRegistry.cpp
+        src/app/launch/LaunchCommandBuilder.h src/app/launch/LaunchCommandBuilder.cpp
+        src/app/launch/NativesExtractor.h src/app/launch/NativesExtractor.cpp
+        src/app/mods/ModMetadata.h src/app/mods/ModMetadata.cpp
         src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
         src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
         src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
@@ -193,6 +212,45 @@ if(ITSL3_BUILD_APP)
         target_include_directories(itsl3_app_tests PRIVATE src/app)
         target_link_libraries(itsl3_app_tests PRIVATE Qt6::Core Qt6::Network)
         add_test(NAME itsl3_app_tests COMMAND itsl3_app_tests)
+    endif()
+    if(ITSL3_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+        add_executable(itsl3_backend_tests
+            tests/BackendSmokeTests.cpp
+            src/app/AppPaths.cpp
+            src/app/AccountStore.cpp
+            src/app/VersionJson.cpp
+            src/app/LaunchRules.cpp
+            src/app/VersionRepository.cpp
+            src/app/GameLauncher.cpp
+            src/app/InstanceIcon.cpp
+            src/app/content/ContentProviderRegistry.cpp
+            src/app/content/CurseForgeSupport.cpp
+            src/app/content/CurseForgeContentProvider.cpp
+            src/app/content/ModrinthContentProvider.cpp
+            src/app/content/ModZhIndex.cpp
+            src/app/launch/LaunchHookRegistry.cpp
+            src/app/launch/LaunchCommandBuilder.cpp
+            src/app/launch/NativesExtractor.cpp
+            src/app/mods/ModMetadata.cpp
+            src/app/plugins/PluginPackage.cpp
+            src/app/plugins/PluginHostApi.cpp
+            src/app/plugins/PluginManager.cpp
+            src/app/plugins/PluginView.cpp
+            src/app/GameRepair.cpp
+            src/app/InstanceFiles.cpp
+            src/app/JavaCatalog.cpp
+            src/app/JavaManager.cpp
+            src/app/TerracottaManager.cpp
+            src/app/Backend.cpp
+            src/app/UpdateFeed.cpp
+        )
+        qt_add_resources(itsl3_backend_tests "backend_smoke_assets" PREFIX "/" FILES assets/mod_zh_index.json)
+        set_target_properties(itsl3_backend_tests PROPERTIES AUTOMOC ON)
+        target_include_directories(itsl3_backend_tests PRIVATE src/app third_party/miniz)
+        target_compile_definitions(itsl3_backend_tests PRIVATE ITSL3_VERSION="${PROJECT_VERSION}")
+        target_link_libraries(itsl3_backend_tests PRIVATE
+            itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network Qt6::Quick Qt6::QuickControls2)
+        add_test(NAME itsl3_backend_tests COMMAND itsl3_backend_tests)
     endif()
 
     set_target_properties(itsl3 PROPERTIES

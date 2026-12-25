@@ -19,6 +19,7 @@ ApplicationWindow {
     property string selectedVersion: ""
     // 字符串页面路由：内置页用固定 id，后续插件页用 "plugin:<id>"
     property string currentPageId: "home"
+    property var lastCrashReport: ({})
     property bool closing: false
     property bool allowClose: false
     readonly property bool maximized: visibility === Window.Maximized
@@ -243,6 +244,11 @@ ApplicationWindow {
         function onUpdateDialogRequested() { window.requestUpdateDialog() }
         function onAnnouncementDialogRequested() { announcementDialog.open() }
         function onAnnouncementsChanged() { window.maybeShowAnnouncements() }
+        function onMinimizeWindowRequested() { window.showMinimized() }
+        function onGameCrashReported(report) {
+            window.lastCrashReport = report || ({})
+            crashDialog.open()
+        }
     }
 
     Connections {
@@ -608,6 +614,7 @@ ApplicationWindow {
             StackLayout {
                 id: pageStack
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Layout.fillHeight: true
                 currentIndex: window.pageStackIndex(window.currentPageId)
                 HomePage {
@@ -628,7 +635,7 @@ ApplicationWindow {
                 }
                 DownloadsPage { readonly property string pageId: "downloads"; theme: theme; repository: backend.repository; selectedVersion: window.selectedVersion }
                 AccountsPage { readonly property string pageId: "accounts"; theme: theme }
-                DiagnosePage { readonly property string pageId: "diagnose"; theme: theme }
+                DiagnosePage { id: diagnosePage; readonly property string pageId: "diagnose"; theme: theme }
                 FeedbackPage { readonly property string pageId: "feedback"; theme: theme }
                 SettingsPage { readonly property string pageId: "settings"; theme: theme }
                 TasksPage {
@@ -865,6 +872,132 @@ ApplicationWindow {
         onFinished: {
             window.allowClose = true
             window.close()
+        }
+    }
+
+    // 游戏异常退出 / 崩溃自动诊断弹窗
+    Dialog {
+        id: crashDialog
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(680, window.width - 60)
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+        parent: window.contentItem
+
+        background: Rectangle {
+            radius: 12
+            color: theme.surface
+            border.width: 1
+            border.color: theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                spacing: 10
+                Layout.fillWidth: true
+                Rectangle {
+                    width: 36; height: 36; radius: 10
+                    color: theme.accentSoft
+                    Icon { anchors.centerIn: parent; name: "circleAlert"; size: 19; color: theme.danger }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: "游戏异常退出诊断"; color: theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                    Text {
+                        text: (window.lastCrashReport.instanceId || "") + " · 退出码 " + (window.lastCrashReport.exitCode !== undefined ? window.lastCrashReport.exitCode : "?")
+                        color: theme.mutedText; font.pixelSize: 12
+                    }
+                }
+            }
+            Callout {
+                palette: theme
+                Layout.fillWidth: true
+                text: window.lastCrashReport.summary || "游戏异常退出"
+            }
+            Repeater {
+                model: (window.lastCrashReport.findings || []).slice(0, 3)
+                delegate: AppCard {
+                    required property var modelData
+                    palette: theme
+                    Layout.fillWidth: true
+                    padding: 10
+                    ColumnLayout {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 3
+                        Text { text: modelData.summary || ""; color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Text { text: modelData.suggestions || ""; color: theme.secondaryText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    }
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 150
+                radius: 8
+                color: theme.field
+                clip: true
+                ScrollView {
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    TextArea {
+                        readOnly: true
+                        text: window.lastCrashReport.logTail || ""
+                        color: theme.text
+                        font.family: theme.monoFamily
+                        font.pixelSize: 11
+                        wrapMode: TextArea.Wrap
+                    }
+                }
+            }
+            Text { text: "完整日志：" + (window.lastCrashReport.logPath || ""); color: theme.mutedText; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
+        }
+
+        footer: Item {
+            implicitHeight: 40
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: theme
+                    compact: true
+                    iconName: "fileText"
+                    text: "打开完整日志"
+                    onClicked: backend.openLocalFile(window.lastCrashReport.logPath || "")
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    iconName: "wrench"
+                    text: "校验并修复文件"
+                    enabled: !backend.repairRunning
+                    onClicked: {
+                        backend.repairInstance(window.lastCrashReport.instanceId || "")
+                        crashDialog.close()
+                    }
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    iconName: "pulse"
+                    text: "在诊断页分析"
+                    onClicked: {
+                        const tail = window.lastCrashReport.logTail || ""
+                        crashDialog.close()
+                        window.navigateTo("diagnose")
+                        diagnosePage.loadExternal(tail)
+                    }
+                }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    variant: "primary"
+                    text: "知道了"
+                    onClicked: crashDialog.close()
+                }
+            }
         }
     }
 

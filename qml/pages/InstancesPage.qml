@@ -10,6 +10,7 @@ Item {
     property var repository
     property string selectedVersion
     property string selectedFolder: ""
+    property string searchText: ""
     signal versionSelected(string id)
     signal navigateRequested(string pageId)
 
@@ -48,6 +49,37 @@ Item {
         }
     }
 
+    FileDialog {
+        id: localPackFileDialog
+        title: "选择本地整合包（支持 Modrinth / CurseForge / HMCL / MultiMC / MCBBS）"
+        nameFilters: ["整合包 (*.mrpack *.zip)", "所有文件 (*)"]
+        onAccepted: backend.importModpackFile(selectedFile.toString())
+    }
+
+    FileDialog {
+        id: skinFileDialog
+        title: "选择离线皮肤 PNG"
+        nameFilters: ["PNG 图片 (*.png)"]
+        onAccepted: offlineSkinField.text = root.urlToLocal(selectedFile)
+    }
+
+    FileDialog {
+        id: modJarImportDialog
+        title: "选择要导入的 Mod (.jar)"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Mod 文件 (*.jar)", "所有文件 (*)"]
+        onAccepted: backend.installLocalModFiles(modsDialog.instanceId, selectedFiles)
+    }
+
+    FolderDialog {
+        id: scriptExportFolderDialog
+        title: "选择启动脚本保存位置"
+        property string targetInstanceId: ""
+        onAccepted: {
+            backend.exportLaunchScript(targetInstanceId, root.urlToLocal(selectedFolder))
+        }
+    }
+
     // PCL2 式分文件夹：按实例来源目录归类，左侧切换文件夹
     function folderOptions() {
         const items = root.repository.installed || []
@@ -69,12 +101,35 @@ Item {
 
     function filteredItems() {
         const items = root.repository.installed || []
-        if (root.selectedFolder.length === 0) return items
+        const q = root.searchText.trim().toLowerCase()
         const out = []
         for (let i = 0; i < items.length; ++i) {
-            if ((items[i].folder || "__default__") === root.selectedFolder) out.push(items[i])
+            const it = items[i]
+            if (root.selectedFolder.length > 0 && (it.folder || "__default__") !== root.selectedFolder) continue
+            if (q.length > 0) {
+                const hay = (String(it.id || "") + " " + String(it.name || "") + " " + String(it.mainClass || "")).toLowerCase()
+                if (hay.indexOf(q) < 0) continue
+            }
+            out.push(it)
         }
         return out
+    }
+
+    function urlToLocal(u) {
+        let s = u.toString()
+        if (s.startsWith("file://")) {
+            s = decodeURIComponent(s.slice(7))
+            if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1)
+        }
+        return s
+    }
+
+    function showLaunchPreview(id) {
+        const m = backend.previewLaunchCommand(id)
+        cmdPreviewDialog.instanceId = id
+        cmdPreviewDialog.javaInfo = "Java " + (m.javaMajor || "?") + " · 要求区间：" + (m.javaRequirement || "自动") + " · 工作目录：" + (m.workingDirectory || "")
+        cmdPreviewDialog.cmdText = m.ok ? m.preview : ("启动命令构造失败：" + (m.error || "未知错误"))
+        cmdPreviewDialog.open()
     }
 
     function currentFolderInfo() {
@@ -114,6 +169,23 @@ Item {
                 break
             }
         }
+        isolatedSwitch.checked = cfg.isolated !== false
+        jvmArgsField.text = cfg.jvmArgs || ""
+        gameArgsField.text = cfg.gameArgs || ""
+        serverAddressField.text = cfg.serverAddress || ""
+        offlineSkinField.text = cfg.offlineSkinPath || ""
+        slimSkinSwitch.checked = cfg.offlineSkinSlim === true
+        preLaunchField.text = cfg.preLaunchCommand || ""
+        preLaunchWaitSwitch.checked = cfg.preLaunchCommandWait !== false
+        postLaunchField.text = cfg.postLaunchCommand || ""
+        minimizeSwitch.checked = cfg.minimizeOnStart === true
+        autoCheckSwitch.checked = cfg.autoCheckFiles !== false
+        dgpuSwitch.checked = cfg.preferDiscreteGpu !== false
+        const gc = cfg.gcMode || "auto"
+        settingsDialog.gcIndex = 0
+        for (let i = 0; i < settingsDialog.gcModel.length; ++i) {
+            if (settingsDialog.gcModel[i].value === gc) { settingsDialog.gcIndex = i; break }
+        }
         settingsDialog.open()
     }
 
@@ -125,6 +197,22 @@ Item {
         if (backend.saveInstanceConfig(settingsDialog.instanceId, nameField.text, javaField.text,
                                        isNaN(mem) ? 0 : mem, isNaN(w) ? 0 : w, isNaN(h) ? 0 : h,
                                        account.id)) {
+            const extras = {
+                "isolated": isolatedSwitch.checked,
+                "jvmArgs": jvmArgsField.text,
+                "gameArgs": gameArgsField.text,
+                "gcMode": settingsDialog.gcModel[settingsDialog.gcIndex].value,
+                "serverAddress": serverAddressField.text,
+                "offlineSkinPath": offlineSkinField.text,
+                "offlineSkinSlim": slimSkinSwitch.checked,
+                "preLaunchCommand": preLaunchField.text,
+                "preLaunchCommandWait": preLaunchWaitSwitch.checked,
+                "postLaunchCommand": postLaunchField.text,
+                "minimizeOnStart": minimizeSwitch.checked,
+                "autoCheckFiles": autoCheckSwitch.checked,
+                "preferDiscreteGpu": dgpuSwitch.checked
+            }
+            backend.saveInstanceExtras(settingsDialog.instanceId, extras)
             settingsDialog.close()
         }
     }
@@ -188,6 +276,7 @@ Item {
     function startExport() {
         const opts = {}
         for (const key in exportDialog.checks) opts[key] = exportDialog.checks[key]
+        opts["format"] = exportDialog.formatIndex === 1 ? "legacy" : "mrpack"
         if (backend.exportModpack(exportDialog.instanceId, exportDialog.outputDir,
                                   exportNameField.text, exportVersionField.text, opts)) {
             exportDialog.close()
@@ -212,6 +301,9 @@ Item {
         else if (action === "icon") root.openIconDialog(id)
         else if (action === "settings") root.openInstanceSettings(id)
         else if (action === "repair") backend.repairInstance(id)
+        else if (action === "script") backend.exportLaunchScript(id, "")
+        else if (action === "preview") root.showLaunchPreview(id)
+        else if (action === "terminate") backend.terminateInstance(id)
         else if (action === "delete") root.openDeleteDialog(id)
     }
 
@@ -241,6 +333,7 @@ Item {
         RowLayout {
             Layout.maximumWidth: 100000
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 12
             Text {
                 text: "共 " + root.repository.installed.length + " 个实例"
@@ -249,11 +342,21 @@ Item {
                 font.weight: Font.DemiBold
             }
             Text {
-                text: "左侧按文件夹切换实例；图标与 PCL2 一致（整合包自带图标，快照/远古等自动区分），“更多”可更换图标"
+                text: "左侧按文件夹切换；更多操作在 ⋯ 菜单"
                 color: root.theme.mutedText
                 font.pixelSize: 13
+                elide: Text.ElideRight
+                Layout.minimumWidth: 0
             }
             Item { Layout.fillWidth: true }
+            AppButton {
+                palette: root.theme
+                compact: true
+                variant: "ghost"
+                iconName: "package"
+                text: "导入整合包"
+                onClicked: localPackFileDialog.open()
+            }
             AppButton {
                 palette: root.theme
                 compact: true
@@ -356,6 +459,7 @@ Item {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             spacing: 14
 
@@ -447,6 +551,7 @@ Item {
 
         AppCard {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             palette: root.theme
             padding: 14
@@ -467,12 +572,15 @@ Item {
                     elide: Text.ElideRight
                     Layout.maximumWidth: 260
                 }
-                Text {
-                    text: root.currentFolderInfo().folder
-                    color: root.theme.mutedText
-                    font.pixelSize: 11
-                    elide: Text.ElideMiddle
-                    Layout.fillWidth: true
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 8 }
+                Field {
+                    id: instanceSearchField
+                    palette: root.theme
+                    Layout.preferredWidth: 200
+                    Layout.minimumWidth: 120
+                    Layout.maximumWidth: 220
+                    placeholderText: "搜索实例名称或版本…"
+                    onTextChanged: root.searchText = text
                 }
             }
 
@@ -532,6 +640,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 4
                             RowLayout {
+                                Layout.fillWidth: true
                                 spacing: 8
                                 Text {
                                     text: modelData.name || modelData.id
@@ -540,13 +649,14 @@ Item {
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
-                                    Layout.minimumWidth: 80
+                                    Layout.minimumWidth: 60
                                 }
                                 Text {
-                                    visible: (modelData.name || modelData.id) !== modelData.id
+                                    visible: (modelData.name || modelData.id) !== modelData.id && row.width > 680
                                     text: modelData.id
                                     color: root.theme.mutedText
                                     font.pixelSize: 12
+                                    Layout.minimumWidth: 0
                                 }
                                 Badge {
                                     visible: modelData.favorite === true
@@ -559,6 +669,12 @@ Item {
                                     palette: root.theme
                                     text: "原目录引用"
                                     tone: "teal"
+                                }
+                                Badge {
+                                    visible: backend.runningInstanceIds.indexOf(modelData.id) >= 0
+                                    palette: root.theme
+                                    text: "运行中"
+                                    tone: "green"
                                 }
                                 Badge {
                                     visible: root.selectedVersion === modelData.id
@@ -579,7 +695,7 @@ Item {
                                 }
                             }
                             Text {
-                                text: modelData.mainClass || "等待版本信息补全"
+                                text: ((modelData.name || modelData.id) !== modelData.id ? (modelData.id + " · ") : "") + (modelData.mainClass || "等待版本信息补全")
                                 color: root.theme.secondaryText
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -618,12 +734,14 @@ Item {
                         }
                         AppButton {
                             palette: root.theme
-                            variant: root.selectedVersion === modelData.id ? "primary" : "secondary"
-                            iconName: "play"
-                            text: "启动"
+                            variant: backend.runningInstanceIds.indexOf(modelData.id) >= 0
+                                     ? "secondary" : (root.selectedVersion === modelData.id ? "primary" : "secondary")
+                            iconName: backend.runningInstanceIds.indexOf(modelData.id) >= 0 ? "square" : "play"
+                            text: backend.runningInstanceIds.indexOf(modelData.id) >= 0 ? "终止" : "启动"
                             onClicked: {
                                 root.versionSelected(modelData.id)
-                                backend.launch(modelData.id)
+                                if (backend.runningInstanceIds.indexOf(modelData.id) >= 0) backend.terminateInstance(modelData.id)
+                                else backend.launch(modelData.id)
                             }
                         }
                     }
@@ -659,6 +777,8 @@ Item {
                                     { action: "backup", icon: "hardDrive", label: "备份与恢复", danger: false },
                                     { action: "tools", icon: "hardDrive", label: "存档 / 截图 / 配置", danger: false },
                                     { action: "repair", icon: "wrench", label: "校验并修复文件", danger: false },
+                                    { action: "preview", icon: "terminal", label: "预览启动命令", danger: false },
+                                    { action: "script", icon: "terminal", label: "导出启动脚本", danger: false },
                                     { action: "delete", icon: "trash", label: "删除实例", danger: true }
                                 ]
                                 delegate: Rectangle {
@@ -718,7 +838,7 @@ Item {
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "还没有可用的实例"
+                    text: root.searchText.length > 0 ? "没有匹配的实例" : "还没有可用的实例"
                     color: root.theme.text
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
@@ -749,11 +869,19 @@ Item {
         id: settingsDialog
         property string instanceId: ""
         property string iconSource: "qrc:/assets/blocks/grass.png"
+        property int tabIndex: 0
+        property int gcIndex: 0
         readonly property var accountModel: [{id: "", name: "跟随主界面账户（默认）"}].concat(backend.accounts)
+        readonly property var gcModel: [
+            {label: "跟随全局（当前：" + backend.setting("launch/gcMode", "auto") + "）", value: "auto"},
+            {label: "自动 / G1GC（Mojang 调优）", value: "g1"},
+            {label: "ZGC（低延迟）", value: "zgc"},
+            {label: "不添加 GC 参数", value: "none"}
+        ]
         property int accountIndex: 0
         modal: true
         anchors.centerIn: parent
-        width: 540
+        width: 660
         padding: 20
         closePolicy: Popup.CloseOnEscape
 
@@ -766,7 +894,7 @@ Item {
 
         contentItem: ColumnLayout {
             Layout.maximumWidth: 100000
-            spacing: 12
+            spacing: 10
 
             RowLayout {
                 spacing: 10
@@ -795,106 +923,234 @@ Item {
             }
 
             RowLayout {
+                spacing: 8
                 Layout.fillWidth: true
-                spacing: 10
-                Text { text: "显示名称"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                Field {
-                    id: nameField
+                AppButton {
                     palette: root.theme
-                    Layout.fillWidth: true
-                    placeholderText: "留空时显示版本号"
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text { text: "Java 路径"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                Field {
-                    id: javaField
-                    palette: root.theme
-                    Layout.fillWidth: true
-                    placeholderText: "留空自动选择最合适的 Java；也可填写 javaw.exe 路径"
+                    compact: true
+                    variant: settingsDialog.tabIndex === 0 ? "primary" : "ghost"
+                    text: "基础设置"
+                    onClicked: settingsDialog.tabIndex = 0
                 }
                 AppButton {
                     palette: root.theme
                     compact: true
-                    text: "浏览…"
-                    onClicked: instanceJavaDialog.open()
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text { text: "启动账户"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                ComboBox {
-                    id: accountCombo
-                    model: settingsDialog.accountModel
-                    textRole: "name"
-                    currentIndex: settingsDialog.accountIndex
-                    onActivated: settingsDialog.accountIndex = currentIndex
-                    Layout.fillWidth: true
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text { text: "图标"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                Rectangle {
-                    width: 32
-                    height: 32
-                    radius: 8
-                    color: root.theme.surfaceAlt
-                    Image { anchors.centerIn: parent; width: 24; height: 24; source: settingsDialog.iconSource; fillMode: Image.PreserveAspectFit }
-                }
-                AppButton {
-                    palette: root.theme
-                    compact: true
-                    iconName: "cube"
-                    text: "更换图标…"
-                    onClicked: root.openIconDialog(settingsDialog.instanceId)
+                    variant: settingsDialog.tabIndex === 1 ? "primary" : "ghost"
+                    text: "高级参数与启动"
+                    onClicked: settingsDialog.tabIndex = 1
                 }
                 Item { Layout.fillWidth: true }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text { text: "内存上限"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                Field {
-                    id: memoryField
-                    palette: root.theme
-                    Layout.fillWidth: true
-                    placeholderText: "留空跟随全局（当前 " + backend.setting("launch/memoryMb", 4096) + " MB）"
+                AppButton {
+                    visible: settingsDialog.tabIndex === 1
+                    palette: root.theme; compact: true; variant: "secondary"; iconName: "terminal"
+                    text: "预览命令"
+                    onClicked: root.showLaunchPreview(settingsDialog.instanceId)
                 }
-                Text { text: "MB"; color: root.theme.mutedText; font.pixelSize: 12 }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text { text: "窗口尺寸"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
-                Field {
-                    id: widthField
-                    palette: root.theme
-                    Layout.fillWidth: true
-                    placeholderText: "宽 · 全局 " + backend.setting("launch/width", 854)
-                }
-                Text { text: "×"; color: root.theme.mutedText; font.pixelSize: 13 }
-                Field {
-                    id: heightField
-                    palette: root.theme
-                    Layout.fillWidth: true
-                    placeholderText: "高 · 全局 " + backend.setting("launch/height", 480)
+                AppButton {
+                    visible: settingsDialog.tabIndex === 1
+                    palette: root.theme; compact: true; variant: "secondary"; iconName: "save"
+                    text: "导出脚本…"
+                    onClicked: {
+                        scriptExportFolderDialog.targetInstanceId = settingsDialog.instanceId
+                        scriptExportFolderDialog.open()
+                    }
                 }
             }
 
-            Callout {
+            StackLayout {
                 Layout.fillWidth: true
-                palette: root.theme
-                text: "留空或填 0 表示跟随设置页的全局值；实例设置只对这个实例生效，下次启动时应用。"
+                currentIndex: settingsDialog.tabIndex
+
+                // Tab 0: 基础设置
+                ScrollView {
+                    Layout.preferredHeight: 410
+                    Layout.fillWidth: true
+                    clip: true
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: settingsDialog.availableWidth - 8
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "显示名称"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            Field { id: nameField; palette: root.theme; Layout.fillWidth: true; placeholderText: "留空时显示版本号" }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "Java 路径"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            Field { id: javaField; palette: root.theme; Layout.fillWidth: true; placeholderText: "留空自动按 Java 区间选择；也可指定 javaw.exe 路径" }
+                            AppButton { palette: root.theme; compact: true; text: "浏览…"; onClicked: instanceJavaDialog.open() }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "启动账户"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            ComboBox {
+                                id: accountCombo
+                                model: settingsDialog.accountModel
+                                textRole: "name"
+                                currentIndex: settingsDialog.accountIndex
+                                onActivated: settingsDialog.accountIndex = currentIndex
+                                Layout.fillWidth: true
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "图标"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            Rectangle {
+                                width: 32; height: 32; radius: 8
+                                color: root.theme.surfaceAlt
+                                Image { anchors.centerIn: parent; width: 24; height: 24; source: settingsDialog.iconSource; fillMode: Image.PreserveAspectFit }
+                            }
+                            AppButton {
+                                palette: root.theme; compact: true; iconName: "cube"; text: "更换图标…"
+                                onClicked: root.openIconDialog(settingsDialog.instanceId)
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "内存上限"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            Field {
+                                id: memoryField; palette: root.theme; Layout.fillWidth: true
+                                placeholderText: "留空跟随全局（当前 " + backend.setting("launch/memoryMb", 4096) + " MB）"
+                            }
+                            Text { text: "MB"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "窗口尺寸"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            Field {
+                                id: widthField; palette: root.theme; Layout.fillWidth: true
+                                placeholderText: "宽 · 全局 " + backend.setting("launch/width", 854)
+                            }
+                            Text { text: "×"; color: root.theme.mutedText; font.pixelSize: 13 }
+                            Field {
+                                id: heightField; palette: root.theme; Layout.fillWidth: true
+                                placeholderText: "高 · 全局 " + backend.setting("launch/height", 480)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { text: "版本隔离（独立游戏目录）"; color: root.theme.text; font.pixelSize: 13 }
+                                Text { text: "开启：存档/Mod/配置放在独立实例目录；关闭：与版本目录共享 .minecraft 结构（保留各自 natives）"; color: root.theme.mutedText; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            }
+                            AppSwitch { id: isolatedSwitch; palette: root.theme }
+                        }
+                        Callout {
+                            Layout.fillWidth: true
+                            palette: root.theme
+                            text: "留空或填 0 表示跟随设置页全局值。关闭版本隔离后关闭隔离前产生的旧存档仍保留在原实例目录中，可手动移回。"
+                        }
+                    }
+                }
+
+                // Tab 1: 高级参数与启动
+                ScrollView {
+                    id: advancedScroll
+                    Layout.preferredHeight: 410
+                    Layout.fillWidth: true
+                    clip: true
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: advancedScroll.availableWidth
+                        spacing: 9
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Text { text: "垃圾回收器"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                            ComboBox {
+                                model: settingsDialog.gcModel
+                                textRole: "label"
+                                currentIndex: settingsDialog.gcIndex
+                                onActivated: settingsDialog.gcIndex = currentIndex
+                                Layout.fillWidth: true
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Text { text: "自定义 JVM 参数（覆盖全局同名参数，支持 -Xmx 覆盖内存上限）"; color: root.theme.secondaryText; font.pixelSize: 12 }
+                            Field { id: jvmArgsField; palette: root.theme; Layout.fillWidth: true; placeholderText: "例如 -XX:+UnlockExperimentalVMOptions -Dsun.java2d.opengl=true" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Text { text: "自定义游戏参数（引号感知拆分与去重）"; color: root.theme.secondaryText; font.pixelSize: 12 }
+                            Field { id: gameArgsField; palette: root.theme; Layout.fillWidth: true; placeholderText: "例如 --fullscreen 或 --demo" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Text { text: "自动进服服务器（1.20.2+ 用 Quick Play，旧版 --server/--port）"; color: root.theme.secondaryText; font.pixelSize: 12 }
+                            Field { id: serverAddressField; palette: root.theme; Layout.fillWidth: true; placeholderText: "例如 play.example.com 或 play.example.com:25565，留空不进服" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Text { text: "离线自定义皮肤（打包为临时资源包，无需重启即可换肤）"; color: root.theme.secondaryText; font.pixelSize: 12 }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Field { id: offlineSkinField; palette: root.theme; Layout.fillWidth: true; placeholderText: "选择 64×64 PNG 皮肤，留空不启用" }
+                                AppButton { palette: root.theme; compact: true; text: "选择…"; onClicked: skinFileDialog.open() }
+                                Text { text: "纤细"; color: root.theme.mutedText; font.pixelSize: 12 }
+                                AppSwitch { id: slimSkinSwitch; palette: root.theme }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "启动前命令"; color: root.theme.secondaryText; font.pixelSize: 12; Layout.fillWidth: true }
+                                Text { text: "等待执行完成"; color: root.theme.mutedText; font.pixelSize: 11 }
+                                AppSwitch { id: preLaunchWaitSwitch; palette: root.theme }
+                            }
+                            Field { id: preLaunchField; palette: root.theme; Layout.fillWidth: true; placeholderText: "例如连接 VPN / 启动加速脚本；失败会中止启动并提示" }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Text { text: "游戏启动后命令（不阻塞游戏）"; color: root.theme.secondaryText; font.pixelSize: 12 }
+                            Field { id: postLaunchField; palette: root.theme; Layout.fillWidth: true; placeholderText: "可选，例如性能监控工具命令" }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 20
+                            RowLayout {
+                                spacing: 8
+                                AppSwitch { id: minimizeSwitch; palette: root.theme }
+                                Text { text: "启动后最小化窗口"; color: root.theme.text; font.pixelSize: 12 }
+                            }
+                            RowLayout {
+                                spacing: 8
+                                AppSwitch { id: autoCheckSwitch; palette: root.theme }
+                                Text { text: "启动前校验文件"; color: root.theme.text; font.pixelSize: 12 }
+                            }
+                            RowLayout {
+                                visible: Qt.platform.os === "windows"
+                                spacing: 8
+                                AppSwitch { id: dgpuSwitch; palette: root.theme }
+                                Text { text: "独显优先"; color: root.theme.text; font.pixelSize: 12 }
+                            }
+                        }
+                        Text { text: "提示：路径含 ! 或 ; 会在启动前拦截并提示；开关类修改在点击“保存”后生效。"; color: root.theme.mutedText; font.pixelSize: 11 }
+                    }
+                }
             }
         }
 
@@ -1287,6 +1543,7 @@ Item {
         property string instanceId: ""
         property var mods: []
         property string search: ""
+        property var checkedMap: ({})
         readonly property var filtered: {
             const q = String(search === undefined ? "" : search).trim().toLowerCase()
             const list = mods === undefined ? [] : mods
@@ -1295,7 +1552,8 @@ Item {
             for (let i = 0; i < list.length; ++i) {
                 const m = list[i]
                 if (String(m.name || "").toLowerCase().indexOf(q) >= 0
-                    || String(m.file || "").toLowerCase().indexOf(q) >= 0) {
+                    || String(m.file || "").toLowerCase().indexOf(q) >= 0
+                    || String(m.description || "").toLowerCase().indexOf(q) >= 0) {
                     out.push(m)
                 }
             }
@@ -1306,15 +1564,52 @@ Item {
             for (let i = 0; i < mods.length; ++i) if (mods[i].enabled) ++n
             return n
         }
+        readonly property int updateCount: {
+            let n = 0
+            for (let i = 0; i < mods.length; ++i) if (mods[i].hasUpdate) ++n
+            return n
+        }
+        readonly property var checkedFiles: {
+            const out = []
+            for (const k in checkedMap) if (checkedMap[k]) out.push(k)
+            return out
+        }
 
         function refresh() {
             mods = backend.instanceMods(instanceId)
+            const next = {}
+            for (let i = 0; i < mods.length; ++i) {
+                if (checkedMap[mods[i].file]) next[mods[i].file] = true
+            }
+            checkedMap = next
+        }
+
+        function reloadCached() {
+            const list = backend.cachedInstanceMods(instanceId)
+            if (list && list.length > 0 || mods.length === 0) mods = list
+            else mods = backend.instanceMods(instanceId)
+        }
+
+        function toggleCheck(file, val) {
+            const c = Object.assign({}, checkedMap)
+            c[file] = val
+            checkedMap = c
+        }
+
+        Connections {
+            target: backend
+            function onInstanceModsChanged(id) {
+                if (id === modsDialog.instanceId) modsDialog.reloadCached()
+            }
+            function onModUpdatesChanged(id) {
+                if (id === modsDialog.instanceId) modsDialog.mods = backend.instanceMods(id)
+            }
         }
 
         modal: true
         anchors.centerIn: parent
-        width: 660
-        height: 560
+        width: 780
+        height: 668
         padding: 20
         closePolicy: Popup.CloseOnEscape
 
@@ -1327,7 +1622,7 @@ Item {
 
         contentItem: ColumnLayout {
             Layout.maximumWidth: 100000
-            spacing: 12
+            spacing: 10
 
             RowLayout {
                 spacing: 10
@@ -1346,20 +1641,91 @@ Item {
                     Text { text: "管理 Mod"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
                     Text {
                         text: root.instanceLabel(modsDialog.instanceId) + " · 已启用 " + modsDialog.enabledCount + " / " + modsDialog.mods.length
+                              + (modsDialog.updateCount > 0 ? " · " + modsDialog.updateCount + " 个可更新" : "")
                         color: root.theme.mutedText
                         font.pixelSize: 12
                         elide: Text.ElideMiddle
                         Layout.fillWidth: true
                     }
                 }
+                Badge { visible: modsDialog.updateCount > 0; palette: root.theme; text: modsDialog.updateCount + " 个更新"; tone: "amber" }
             }
 
-            Field {
-                id: modSearchField
+            RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
+                Field {
+                    id: modSearchField
+                    Layout.fillWidth: true
+                    palette: root.theme
+                    placeholderText: "搜索 Mod 名称、文件名或简介"
+                    onTextChanged: modsDialog.search = text
+                }
+                AppButton {
+                    palette: root.theme; compact: true; iconName: "plus"; text: "导入 Mod"
+                    onClicked: modJarImportDialog.open()
+                }
+                AppButton {
+                    palette: root.theme; compact: true; iconName: "refresh"
+                    text: backend.modUpdatesChecking ? "检查中…" : "检查更新"
+                    enabled: !backend.modUpdatesChecking
+                    onClicked: backend.checkModUpdates(modsDialog.instanceId)
+                }
+                AppButton {
+                    visible: modsDialog.updateCount > 0
+                    palette: root.theme; compact: true; variant: "primary"; iconName: "arrowRight"
+                    text: "更新全部 (" + modsDialog.updateCount + ")"
+                    onClicked: {
+                        const files = []
+                        for (let i = 0; i < modsDialog.mods.length; ++i)
+                            if (modsDialog.mods[i].hasUpdate) files.push(modsDialog.mods[i].file)
+                        backend.updateInstanceMods(modsDialog.instanceId, files)
+                    }
+                }
+            }
+
+            AppProgress {
+                visible: backend.modUpdatesChecking
                 palette: root.theme
-                placeholderText: "搜索文件名或 Mod 名称"
-                onTextChanged: modsDialog.search = text
+                Layout.fillWidth: true
+                value: backend.modUpdatesProgress
+                running: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                AppButton {
+                    palette: root.theme; compact: true; variant: "ghost"
+                    text: modsDialog.checkedFiles.length === modsDialog.filtered.length && modsDialog.filtered.length > 0 ? "取消全选" : "全选"
+                    onClicked: {
+                        const c = {}
+                        const selectAll = !(modsDialog.checkedFiles.length === modsDialog.filtered.length && modsDialog.filtered.length > 0)
+                        for (let i = 0; i < modsDialog.filtered.length; ++i) c[modsDialog.filtered[i].file] = selectAll
+                        modsDialog.checkedMap = c
+                    }
+                }
+                Text { text: "已选 " + modsDialog.checkedFiles.length; color: root.theme.mutedText; font.pixelSize: 11 }
+                AppButton {
+                    palette: root.theme; compact: true; text: "批量启用"
+                    enabled: modsDialog.checkedFiles.length > 0
+                    onClicked: backend.setModsEnabledBatch(modsDialog.instanceId, modsDialog.checkedFiles, true)
+                }
+                AppButton {
+                    palette: root.theme; compact: true; text: "批量禁用"
+                    enabled: modsDialog.checkedFiles.length > 0
+                    onClicked: backend.setModsEnabledBatch(modsDialog.instanceId, modsDialog.checkedFiles, false)
+                }
+                AppButton {
+                    palette: root.theme; compact: true; text: "批量删除"
+                    enabled: modsDialog.checkedFiles.length > 0
+                    onClicked: backend.deleteInstanceModsBatch(modsDialog.instanceId, modsDialog.checkedFiles)
+                }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme; compact: true; variant: "ghost"; iconName: "folder"; text: "Mod 目录"
+                    onClicked: backend.openInstanceModsDir(modsDialog.instanceId)
+                }
             }
 
             Rectangle {
@@ -1375,7 +1741,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     visible: modsDialog.filtered.length === 0
-                    text: modsDialog.mods.length === 0 ? "实例还没有安装 Mod\n到下载页搜索并安装，或点击下方“打开 Mod 目录”手动放入"
+                    text: modsDialog.mods.length === 0 ? "实例还没有安装 Mod\n可点击“导入 Mod”或直接拖入 .jar 文件，也可到下载页搜索"
                                                        : "没有匹配的 Mod"
                     color: root.theme.mutedText
                     font.pixelSize: 13
@@ -1392,16 +1758,21 @@ Item {
                         id: modRow
                         required property var modelData
                         width: modsList.width
-                        height: 58
+                        height: 62
                         radius: 9
-                        color: root.theme.surfaceAlt
-                        opacity: modelData.enabled ? 1 : 0.55
+                        color: modelData.hasUpdate ? Qt.alpha(root.theme.accent, 0.08) : root.theme.surfaceAlt
+                        opacity: modelData.enabled ? 1 : 0.6
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
+                            anchors.leftMargin: 10
                             anchors.rightMargin: 12
                             spacing: 10
+
+                            CheckBox {
+                                checked: modsDialog.checkedMap[modRow.modelData.file] === true
+                                onToggled: modsDialog.toggleCheck(modRow.modelData.file, checked)
+                            }
 
                             Rectangle {
                                 implicitWidth: 34
@@ -1432,21 +1803,36 @@ Item {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
-                                Text {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: modRow.modelData.name + ((modRow.modelData.version || "").length > 0 ? " " + modRow.modelData.version : "")
-                                    color: root.theme.text
-                                    font.pixelSize: 13
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
+                                    spacing: 6
+                                    Text {
+                                        text: modRow.modelData.name + ((modRow.modelData.version || "").length > 0 ? " " + modRow.modelData.version : "")
+                                        color: root.theme.text
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 340
+                                    }
+                                    Badge {
+                                        visible: !!modRow.modelData.loader && modRow.modelData.loader !== "legacy"
+                                        palette: root.theme; text: modRow.modelData.loader || ""; tone: "teal"
+                                    }
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: modRow.modelData.file
-                                    color: root.theme.mutedText
+                                    text: (modRow.modelData.hasUpdate ? ("有更新 → " + (modRow.modelData.updateVersion || "") + " · ") : "") + modRow.modelData.file
+                                    color: modRow.modelData.hasUpdate ? root.theme.accentText : root.theme.mutedText
                                     font.pixelSize: 11
                                     elide: Text.ElideMiddle
                                 }
+                            }
+
+                            AppButton {
+                                visible: !!modRow.modelData.hasUpdate
+                                palette: root.theme; compact: true; variant: "secondary"
+                                text: "更新"
+                                onClicked: backend.updateInstanceMods(modsDialog.instanceId, [modRow.modelData.file])
                             }
 
                             Text {
@@ -1460,11 +1846,19 @@ Item {
                                 palette: root.theme
                                 checked: modRow.modelData.enabled
                                 onToggled: {
-                                    if (backend.setModEnabled(modsDialog.instanceId, modRow.modelData.file, checked)) {
-                                        modsDialog.refresh()
-                                    } else {
-                                        checked = !checked
+                                    backend.setModEnabled(modsDialog.instanceId, modRow.modelData.file, checked)
+                                    // 乐观更新当前行显示，权威列表由 onInstanceModsChanged 刷新
+                                    const next = modsDialog.mods.slice()
+                                    for (let i = 0; i < next.length; ++i) {
+                                        if (next[i].file === modRow.modelData.file) {
+                                            const copy = Object.assign({}, next[i])
+                                            copy.enabled = checked
+                                            copy.file = checked ? copy.file.replace(/\.disabled$/, "") : (copy.file + ".disabled")
+                                            next[i] = copy
+                                            break
+                                        }
                                     }
+                                    modsDialog.mods = next
                                 }
                             }
 
@@ -1475,11 +1869,27 @@ Item {
                                 iconName: "trash"
                                 text: ""
                                 onClicked: {
-                                    if (backend.deleteInstanceMod(modsDialog.instanceId, modRow.modelData.file)) {
-                                        modsDialog.refresh()
-                                    }
+                                    backend.deleteInstanceMod(modsDialog.instanceId, modRow.modelData.file)
+                                    modsDialog.mods = modsDialog.mods.filter(m => m.file !== modRow.modelData.file)
                                 }
                             }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: modDrop.containsDrag
+                    radius: 10
+                    color: Qt.alpha(root.theme.accent, 0.12)
+                    border.width: 2
+                    border.color: root.theme.accent
+                    Text { anchors.centerIn: parent; text: "松开鼠标以导入 Mod (.jar)"; color: root.theme.accentText; font.weight: Font.Bold }
+                    DropArea {
+                        id: modDrop
+                        anchors.fill: parent
+                        onDropped: function(drop) {
+                            if (drop.urls) backend.installLocalModFiles(modsDialog.instanceId, drop.urls)
                         }
                     }
                 }
@@ -1491,13 +1901,6 @@ Item {
             RowLayout {
                 anchors.right: parent.right
                 spacing: 8
-                AppButton {
-                    palette: root.theme
-                    variant: "secondary"
-                    iconName: "folder"
-                    text: "打开 Mod 目录"
-                    onClicked: backend.openInstanceModsDir(modsDialog.instanceId)
-                }
                 AppButton {
                     palette: root.theme
                     text: "关闭"
@@ -1641,7 +2044,7 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 2
                                         Text {
-                                            text: worldRow.modelData.name
+                                            text: worldRow.modelData.title || worldRow.modelData.name
                                             color: root.theme.text
                                             font.pixelSize: 13
                                             font.weight: Font.DemiBold
@@ -1649,7 +2052,8 @@ Item {
                                             Layout.fillWidth: true
                                         }
                                         Text {
-                                            text: toolsDialog.fmtSize(worldRow.modelData.size) + " · " + toolsDialog.fmtTime(worldRow.modelData.modified)
+                                            text: (worldRow.modelData.versionName ? ("MC " + worldRow.modelData.versionName + " · ") : "")
+                                                  + toolsDialog.fmtSize(worldRow.modelData.size) + " · " + toolsDialog.fmtTime(worldRow.modelData.modified)
                                             color: root.theme.mutedText
                                             font.pixelSize: 11
                                         }
@@ -1887,7 +2291,9 @@ Item {
         property var packItems: []
         property var checks: ({})
         property string outputDir: ""
+        property int formatIndex: 0
         function refresh() {
+            formatIndex = 0
             exportDialog.packItems = backend.exportPackItems(exportDialog.instanceId)
             const c = {}
             for (const item of exportDialog.packItems) {
@@ -1941,7 +2347,9 @@ Item {
                     spacing: 2
                     Text { text: "导出整合包"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
                     Text {
-                        text: root.instanceLabel(exportDialog.instanceId) + " · 按 MCBBS 整合包标准打包，PCL2 / HMCL 可直接导入"
+                        text: root.instanceLabel(exportDialog.instanceId) + (exportDialog.formatIndex === 0
+                              ? " · Modrinth 标准 .mrpack，PCL2 / HMCL / Modrinth 通用"
+                              : " · 经典 MCBBS zip 格式，兼容旧启动器")
                         color: root.theme.mutedText
                         font.pixelSize: 12
                         elide: Text.ElideMiddle
@@ -1971,6 +2379,18 @@ Item {
                     palette: root.theme
                     Layout.fillWidth: true
                     placeholderText: "1.0.0"
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text { text: "导出格式"; color: root.theme.secondaryText; font.pixelSize: 13; Layout.preferredWidth: 84 }
+                ComboBox {
+                    model: ["Modrinth .mrpack（推荐，在线链接+离线回退）", "经典 zip（全部打进 overrides）"]
+                    currentIndex: exportDialog.formatIndex
+                    onActivated: exportDialog.formatIndex = currentIndex
+                    Layout.fillWidth: true
                 }
             }
 
@@ -2032,7 +2452,9 @@ Item {
             Callout {
                 Layout.fillWidth: true
                 palette: root.theme
-                text: "导出内容按勾选打包；游戏本体文件、库与存档体积大时可先取消勾选地图，导出速度更快。"
+                text: exportDialog.formatIndex === 0
+                      ? "Modrinth 格式优先通过 Modrinth 哈希反查在线下载链接；反查不到或离线的 Mod 会自动放入 overrides/mods 保证完整可玩。"
+                      : "导出内容按勾选打包进 overrides；体积较大时可先取消勾选地图，导出速度更快。"
             }
         }
 
@@ -2400,6 +2822,105 @@ Item {
                         if (backend.importExternalGame(importDialog.selectedDir, importDialog.selectedRoot, importDialog.linkMode)) importDialog.close()
                     }
                 }
+            }
+        }
+    }
+
+    // 拖拽本地整合包（.mrpack / .zip）或 Mod（.jar）到实例页即可导入
+    DropArea {
+        id: pageDropArea
+        anchors.fill: parent
+        onEntered: function(drag) { if (!modsDialog.opened) root.dropOverlayVisible = drag.hasUrls }
+        onExited: root.dropOverlayVisible = false
+        onDropped: function(drop) {
+            root.dropOverlayVisible = false
+            if (modsDialog.opened) return
+            if (!drop.urls) return
+            for (let i = 0; i < drop.urls.length; ++i) {
+                const u = drop.urls[i].toString().toLowerCase()
+                if (u.endsWith(".mrpack") || u.endsWith(".zip")) {
+                    backend.importModpackFile(drop.urls[i].toString())
+                    return
+                }
+            }
+            const jars = []
+            for (let j = 0; j < drop.urls.length; ++j) {
+                if (drop.urls[j].toString().toLowerCase().endsWith(".jar")) jars.push(drop.urls[j].toString())
+            }
+            if (jars.length > 0) {
+                if (!root.selectedVersion) { backend.notify("请先选择一个实例再拖入 Mod，或将 .jar 拖到 Mod 管理窗口内", true); return }
+                backend.installLocalModFiles(root.selectedVersion, jars)
+            }
+        }
+    }
+    property bool dropOverlayVisible: false
+    Rectangle {
+        anchors.fill: parent
+        visible: root.dropOverlayVisible
+        z: 90
+        radius: 12
+        color: Qt.alpha(root.theme.accent, 0.12)
+        border.width: 2
+        border.color: root.theme.accent
+        Text {
+            anchors.centerIn: parent
+            text: "松开以导入整合包（.mrpack / .zip）或 Mod（.jar 导入当前选中实例）"
+            color: root.theme.accentText
+            font.pixelSize: 16
+            font.weight: Font.Bold
+        }
+    }
+
+    // 启动命令预览弹窗
+    Dialog {
+        id: cmdPreviewDialog
+        property string instanceId: ""
+        property string cmdText: ""
+        property string javaInfo: ""
+        modal: true
+        anchors.centerIn: parent
+        width: 780
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle {
+            radius: 10
+            color: root.theme.surface
+            border.width: 1
+            border.color: root.theme.border
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text { text: "启动命令预览（" + cmdPreviewDialog.instanceId + "）"; color: root.theme.text; font.pixelSize: 15; font.weight: Font.Bold }
+            Text { text: cmdPreviewDialog.javaInfo; color: root.theme.mutedText; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 250
+                radius: 8
+                color: root.theme.field
+                ScrollView {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    TextArea {
+                        readOnly: true
+                        text: cmdPreviewDialog.cmdText
+                        wrapMode: TextArea.Wrap
+                        color: root.theme.text
+                        font.family: root.theme.monoFamily
+                        font.pixelSize: 11
+                    }
+                }
+            }
+        }
+        footer: Item {
+            implicitHeight: 38
+            RowLayout {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    palette: root.theme; compact: true; iconName: "copy"; text: "复制命令"
+                    onClicked: { backend.copyText(cmdPreviewDialog.cmdText); backend.notify("启动命令已复制到剪贴板", false) }
+                }
+                AppButton { palette: root.theme; compact: true; variant: "primary"; text: "关闭"; onClicked: cmdPreviewDialog.close() }
             }
         }
     }

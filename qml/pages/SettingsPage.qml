@@ -611,6 +611,7 @@ Item {
                                             spacing: 7
                                             Text { text: "Java " + modelData.major; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
                                             Text { text: modelData.vendor; color: root.theme.mutedText; font.pixelSize: 12 }
+                                            Text { text: (modelData.arch || (modelData.is64Bit ? "x64" : "x86")); color: modelData.is64Bit ? root.theme.mutedText : root.theme.warning; font.pixelSize: 11 }
                                             Rectangle {
                                                 visible: modelData.managed
                                                 implicitWidth: managedLabel.implicitWidth + 12
@@ -649,9 +650,15 @@ Item {
                             Text { text: "下载 Java 运行时"; color: root.theme.text; font.pixelSize: 14 }
                             Text { text: "Eclipse Temurin JRE，保存到数据目录 runtimes 并校验 SHA-256"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.maximumWidth: 100000 }
                         }
-                        AppButton { palette: root.theme; compact: true; text: "Java 8"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(8) }
-                        AppButton { palette: root.theme; compact: true; text: "Java 17"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(17) }
-                        AppButton { palette: root.theme; compact: true; text: "Java 21"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(21) }
+                        Flow {
+                            Layout.maximumWidth: 100000
+                            spacing: 6
+                            AppButton { palette: root.theme; compact: true; text: "Java 8"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(8) }
+                            AppButton { palette: root.theme; compact: true; text: "Java 11"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(11) }
+                            AppButton { palette: root.theme; compact: true; text: "Java 16"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(16) }
+                            AppButton { palette: root.theme; compact: true; text: "Java 17"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(17) }
+                            AppButton { palette: root.theme; compact: true; text: "Java 21"; enabled: !backend.javaDownloading; onClicked: backend.downloadJava(21) }
+                        }
                     }
 
                     ColumnLayout {
@@ -748,6 +755,95 @@ Item {
                                 value: backend.setting("launch/height", 480)
                                 onValueModified: backend.setSetting("launch/height", value)
                             }
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 12; Layout.bottomMargin: 4; height: 1; color: root.theme.border }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "垃圾回收器（GC）"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "默认自动使用 G1GC（含 Mojang 调优参数）；ZGC 需 Java 15+，实例设置可单独覆盖"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                        ComboBox {
+                            id: gcCombo
+                            Layout.preferredWidth: 180
+                            model: [
+                                {label: "自动（推荐 G1GC）", value: "auto"},
+                                {label: "强制 G1GC", value: "g1"},
+                                {label: "ZGC（低延迟）", value: "zgc"},
+                                {label: "不添加 GC 参数", value: "none"}
+                            ]
+                            textRole: "label"
+                            currentIndex: {
+                                const v = backend.setting("launch/gcMode", "auto")
+                                for (let i = 0; i < model.length; ++i) if (model[i].value === v) return i
+                                return 0
+                            }
+                            onActivated: backend.setSetting("launch/gcMode", model[currentIndex].value)
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        spacing: 5
+                        Text { text: "全局自定义 JVM 参数"; color: root.theme.text; font.pixelSize: 14 }
+                        Field {
+                            Layout.fillWidth: true
+                            palette: root.theme
+                            placeholderText: "例如 -XX:+UseStringDeduplication（实例设置中的参数可覆盖同名参数）"
+                            text: backend.setting("launch/jvmArgs", "")
+                            onEditingFinished: backend.setSetting("launch/jvmArgs", text)
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        spacing: 5
+                        Text { text: "全局自定义游戏参数"; color: root.theme.text; font.pixelSize: 14 }
+                        Field {
+                            Layout.fillWidth: true
+                            palette: root.theme
+                            placeholderText: "例如 --fullscreen（支持引号包裹含空格的参数，自动去重）"
+                            text: backend.setting("launch/gameArgs", "")
+                            onEditingFinished: backend.setSetting("launch/gameArgs", text)
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        spacing: 5
+                        Text { text: "默认自动进服地址"; color: root.theme.text; font.pixelSize: 14 }
+                        Field {
+                            Layout.fillWidth: true
+                            palette: root.theme
+                            placeholderText: "例如 mc.example.com 或 mc.example.com:25565，留空不自动进服（支持 Quick Play）"
+                            text: backend.setting("launch/serverAddress", "")
+                            onEditingFinished: backend.setSetting("launch/serverAddress", text)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "启动游戏时最小化启动器"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "游戏进程独立运行并实时写入日志文件，关闭启动器也不会杀死游戏"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.setting("launch/minimizeOnStart", false)
+                            onToggled: backend.setSetting("launch/minimizeOnStart", checked)
                         }
                     }
                 }

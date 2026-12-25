@@ -7,6 +7,10 @@
 #include "InstanceIcon.h"
 #include "plugins/PluginManager.h"
 #include "UpdateFeed.h"
+#include "VersionJson.h"
+#include "mods/ModMetadata.h"
+#include "itsl3/JavaRequirement.h"
+#include "itsl3/LevelDat.h"
 #include "itsl3/AppVersion.h"
 #include "itsl3/CrashDoctor.h"
 #include "itsl3/DownloadSource.h"
@@ -42,11 +46,13 @@
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QStringList>
-#include <QSysInfo>
 #include <QTextDocument>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -55,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/0.2.2 (modrinth content; contact: local)";
+const char* kUserAgent = "itsl3/0.5.0 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -170,9 +176,85 @@ int copyDirectory(const QString& from, const QString& to) {
     }
     return count;
 }
+
+qint64 availablePhysicalMemoryMb() {
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX status;
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) return static_cast<qint64>(status.ullAvailPhys / (1024 * 1024));
+    return -1;
+#else
+    QFile meminfo(QStringLiteral("/proc/meminfo"));
+    if (meminfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!meminfo.atEnd()) {
+            const QString line = QString::fromLatin1(meminfo.readLine());
+            if (line.startsWith(QStringLiteral("MemAvailable:"))) {
+                const auto parts = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+                if (parts.size() >= 2) return parts[1].toLongLong() / 1024;
+            }
+        }
+    }
+    return -1;
+#endif
+}
+
+QString fileHashHex(const QString& path, QCryptographicHash::Algorithm algo) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(algo);
+    while (!file.atEnd()) hash.addData(file.read(1024 * 1024));
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+// 在 zip 解压根目录（或单层子目录）中寻找包含指定标志文件的根目录
+QString locateModpackRoot(const QString& extractDir, const QStringList& markers) {
+    auto hasMarker = [](const QString& dir, const QStringList& names) {
+        for (const QString& n : names) {
+            if (QFileInfo::exists(dir + QLatin1Char('/') + n)) return true;
+        }
+        return false;
+    };
+    if (hasMarker(extractDir, markers)) return extractDir;
+    const QDir top(extractDir);
+    const auto subDirs = top.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& sub : subDirs) {
+        if (hasMarker(extractDir + QLatin1Char('/') + sub, markers))
+            return extractDir + QLatin1Char('/') + sub;
+    }
+    return extractDir;
+}
+
+bool hasAnyOf(const QString& text, const QString& chars) {
+    for (const QChar c : text) if (chars.contains(c) || c.isSpace()) return true;
+    return false;
+}
+
+QString quoteBatArg(const QString& arg) {
+    if (hasAnyOf(arg, QStringLiteral("&|<>^\"()")))
+        return QLatin1Char('"') + QString(arg).replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"');
+    return arg;
+}
+
+QString quoteShArg(const QString& arg) {
+    if (hasAnyOf(arg, QStringLiteral("\"'$`\\"))) {
+        QString out = QStringLiteral("'");
+        for (const QChar c : arg) out += (c == QLatin1Char('\'')) ? QStringLiteral("'\\''") : QString(c);
+        return out + QLatin1Char('\'');
+    }
+    return arg;
+}
+
+QString readLogTail(const QString& path, qint64 maxBytes) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    if (file.size() > maxBytes) file.seek(file.size() - maxBytes);
+    return QString::fromUtf8(file.readAll());
+}
 } // namespace
 
-Backend::~Backend() = default;
+Backend::~Backend() {
+    m_launcher.detachAll();
+}
 
 Backend::Backend(QObject* parent) : QObject(parent) {
     AppPaths::ensureDirectories();
@@ -225,12 +307,24 @@ Backend::Backend(QObject* parent) : QObject(parent) {
         }
     });
     connect(&m_launcher, &GameLauncher::gameStarted, this, [this](const QString& id, const QString& log) {
-        setStatus(id + " 已启动");
-        emit notice("游戏进程已启动。日志：" + log, false);
+        setStatus(id + " 运行中");
+        emit runningInstancesChanged();
+        markTasksCenterDirty();
+        const QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+        const bool minimize = ini.contains("launch/minimizeOnStart")
+                                  ? ini.value("launch/minimizeOnStart").toBool()
+                                  : setting("launch/minimizeOnStart", false).toBool();
+        if (minimize) emit minimizeWindowRequested();
+        Q_UNUSED(log);
+    });
+    connect(&m_launcher, &GameLauncher::gameExited, this, &Backend::handleGameExited);
+    connect(&m_launcher, &GameLauncher::runningChanged, this, [this]() {
+        emit runningInstancesChanged();
+        markTasksCenterDirty();
     });
     connect(&m_launcher, &GameLauncher::startFailed, this, [this](const QString& message) {
         setStatus(message);
-        emitErrorWithActions(message, "launch");
+        emitErrorWithActions(message, "launch", m_lastAttemptedLaunchId);
     });
     PluginHostServices pluginServices;
     pluginServices.appVersion = appVersion();
@@ -455,8 +549,65 @@ QVariantMap Backend::instanceConfig(const QString& id) const {
         {"memoryMb", settings.value("launch/memoryMb", 0).toInt()},
         {"width", settings.value("launch/width", 0).toInt()},
         {"height", settings.value("launch/height", 0).toInt()},
-        {"accountId", settings.value("launch/accountId").toString()}
+        {"accountId", settings.value("launch/accountId").toString()},
+        {"isolated", settings.value("instance/isolated", true).toBool()},
+        {"jvmArgs", settings.value("launch/jvmArgs").toString()},
+        {"gameArgs", settings.value("launch/gameArgs").toString()},
+        {"gcMode", settings.value("launch/gcMode", QStringLiteral("auto")).toString()},
+        {"serverAddress", settings.value("launch/serverAddress").toString()},
+        {"preLaunchCommand", settings.value("launch/preLaunchCommand").toString()},
+        {"preLaunchCommandWait", settings.value("launch/preLaunchCommandWait", true).toBool()},
+        {"postLaunchCommand", settings.value("launch/postLaunchCommand").toString()},
+        {"minimizeOnStart", settings.value("launch/minimizeOnStart", false).toBool()},
+        {"autoCheckFiles", settings.value("launch/autoCheckFiles", true).toBool()},
+        {"preferDiscreteGpu", settings.value("launch/preferDiscreteGpu", true).toBool()},
+        {"offlineSkinPath", settings.value("instance/offlineSkinPath").toString()},
+        {"offlineSkinSlim", settings.value("instance/offlineSkinSlim", false).toBool()},
+        {"external", !settings.value("external/runDir").toString().isEmpty()}
     };
+}
+
+bool Backend::saveInstanceExtras(const QString& id, const QVariantMap& values) {
+    if (!instanceExists(id)) return false;
+    QDir().mkpath(AppPaths::instanceDir(id));
+    static const QHash<QString, QString> keys = {
+        {QStringLiteral("isolated"), QStringLiteral("instance/isolated")},
+        {QStringLiteral("jvmArgs"), QStringLiteral("launch/jvmArgs")},
+        {QStringLiteral("gameArgs"), QStringLiteral("launch/gameArgs")},
+        {QStringLiteral("gcMode"), QStringLiteral("launch/gcMode")},
+        {QStringLiteral("serverAddress"), QStringLiteral("launch/serverAddress")},
+        {QStringLiteral("preLaunchCommand"), QStringLiteral("launch/preLaunchCommand")},
+        {QStringLiteral("preLaunchCommandWait"), QStringLiteral("launch/preLaunchCommandWait")},
+        {QStringLiteral("postLaunchCommand"), QStringLiteral("launch/postLaunchCommand")},
+        {QStringLiteral("minimizeOnStart"), QStringLiteral("launch/minimizeOnStart")},
+        {QStringLiteral("autoCheckFiles"), QStringLiteral("launch/autoCheckFiles")},
+        {QStringLiteral("preferDiscreteGpu"), QStringLiteral("launch/preferDiscreteGpu")},
+        {QStringLiteral("offlineSkinPath"), QStringLiteral("instance/offlineSkinPath")},
+        {QStringLiteral("offlineSkinSlim"), QStringLiteral("instance/offlineSkinSlim")},
+    };
+    QSettings settings(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+        const QString iniKey = keys.value(it.key());
+        if (iniKey.isEmpty()) continue;
+        const QVariant v = it.value();
+        if (!v.isValid() || (v.typeId() == QMetaType::QString && v.toString().isEmpty())
+            || (v.typeId() == QMetaType::QString && v.toString() == QLatin1String("auto") && it.key() == QLatin1String("gcMode"))) {
+            if (!(it.key() == QLatin1String("isolated")) && !(it.key() == QLatin1String("autoCheckFiles"))
+                && !(it.key() == QLatin1String("preLaunchCommandWait"))) {
+                settings.remove(iniKey);
+                continue;
+            }
+        }
+        if (v.typeId() == QMetaType::Bool) settings.setValue(iniKey, v.toBool());
+        else settings.setValue(iniKey, v.toString().trimmed());
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        emit notice("保存实例高级设置失败", true);
+        return false;
+    }
+    emit settingsChanged();
+    return true;
 }
 
 bool Backend::saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
@@ -643,8 +794,6 @@ bool Backend::instanceExists(const QString& id) const {
 }
 
 namespace {
-
-// 校验 Mod 文件名：仅允许 jar / jar.disabled，且不含路径成分
 QString validModFileName(const QString& fileName) {
     const QString name = fileName.trimmed();
     if (name.isEmpty() || name.startsWith(".") || name.contains('/') || name.contains('\\')) return QString();
@@ -653,154 +802,73 @@ QString validModFileName(const QString& fileName) {
     return name;
 }
 
-QVariantMap parseModMetadata(const QString& jarPath) {
-    QVariantMap meta;
-    const QString tmp = AppPaths::dataRoot() + "/cache/modmeta";
-    QDir().mkpath(tmp);
-    const std::string zip = jarPath.toStdString();
-    std::string error;
-    bool fabric = false;
-    const auto entryNames = itsl3::ZipArchive::entries(zip, &error);
-    for (const auto& entry : entryNames) {
-        if (entry == "fabric.mod.json") { fabric = true; break; }
-    }
-    QString entryName = fabric ? "fabric.mod.json" : "META-INF/mods.toml";
-    QFile::remove(tmp + "/" + entryName);
-    if (!itsl3::ZipArchive::extractEntry(zip, entryName.toStdString(), tmp.toStdString(), &error)) {
-        entryName = "mcmod.info";
-        QFile::remove(tmp + "/" + entryName);
-        if (!itsl3::ZipArchive::extractEntry(zip, entryName.toStdString(), tmp.toStdString(), &error)) {
-            return meta;
-        }
-    }
-    QFile metaFile(tmp + "/" + entryName);
-    if (!metaFile.open(QIODevice::ReadOnly)) return meta;
-    const QByteArray data = metaFile.readAll();
-    metaFile.close();
-
-    if (fabric) {
-        const auto document = QJsonDocument::fromJson(data);
-        if (!document.isObject()) return meta;
-        const auto object = document.object();
-        meta["name"] = object.value("name").toString(object.value("id").toString());
-        meta["version"] = object.value("version").toString();
-        meta["description"] = object.value("description").toString();
-        meta["iconEntry"] = object.value("icon").toString();
-        return meta;
-    }
-    // mods.toml / mcmod.info：抽最常用的两个字段
-    const QString text = QString::fromUtf8(data);
-    if (entryName == "META-INF/mods.toml") {
-        static const QRegularExpression namePattern("\"?displayName\"?\\s*=\\s*\"([^\"]+)\"");
-        static const QRegularExpression idPattern("\"?modId\"?\\s*=\\s*\"([^\"]+)\"");
-        static const QRegularExpression versionPattern("\"?version\"?\\s*=\\s*\"([^\"]+)\"");
-        static const QRegularExpression logoPattern("\"?logoFile\"?\\s*=\\s*\"([^\"]+)\"");
-        const auto match = namePattern.match(text);
-        const auto idMatch = idPattern.match(text);
-        const auto versionMatch = versionPattern.match(text);
-        const auto logoMatch = logoPattern.match(text);
-        QString version = versionMatch.hasMatch() ? versionMatch.captured(1) : QString();
-        // Forge 的 ${file.jarVersion} 占位符需要从 MANIFEST.MF 的 Implementation-Version 取值
-        if (version.contains("${")) {
-            QFile manifest(tmp + "/META-INF/MANIFEST.MF");
-            QFile::remove(tmp + "/META-INF/MANIFEST.MF");
-            if (itsl3::ZipArchive::extractEntry(zip, "META-INF/MANIFEST.MF", tmp.toStdString(), &error)) {
-                if (manifest.open(QIODevice::ReadOnly)) {
-                    static const QRegularExpression implVersion("^Implementation-Version:\\s*(.+)$",
-                                                                QRegularExpression::MultilineOption);
-                    const auto implMatch = implVersion.match(QString::fromUtf8(manifest.readAll()));
-                    manifest.close();
-                    if (implMatch.hasMatch()) version = implMatch.captured(1).trimmed();
-                }
-            }
-        }
-        if (version.contains("${")) version.clear();
-        meta["name"] = match.hasMatch() ? match.captured(1) : (idMatch.hasMatch() ? idMatch.captured(1) : QString());
-        meta["version"] = version;
-        meta["iconEntry"] = logoMatch.hasMatch() ? logoMatch.captured(1) : QString();
-        return meta;
-    }
-    const auto document = QJsonDocument::fromJson(data);
-    if (document.isArray() && document.array().size() > 0) {
-        const auto mod = document.array().first().toObject();
-        meta["name"] = mod.value("name").toString();
-        meta["version"] = mod.value("version").toString();
-        meta["iconEntry"] = mod.value("logoFile").toString();
-    }
-    return meta;
+QString modIconCacheDir() {
+    return AppPaths::dataRoot() + "/cache/modicons";
 }
-
-QString extractModIcon(const QString& jarPath, const QString& iconEntry, const QString& fileName) {
-    if (iconEntry.trimmed().isEmpty()) return QString();
-    const QString iconsDir = AppPaths::dataRoot() + "/cache/modicons";
-    QDir().mkpath(iconsDir);
-    const QString cacheKey = QString::fromLatin1(
-        QCryptographicHash::hash((jarPath + "|" + iconEntry).toUtf8(), QCryptographicHash::Md5).toHex());
-    const QString cached = iconsDir + "/" + cacheKey + ".png";
-    if (QFile::exists(cached)) return cached;
-    const QString tmp = AppPaths::dataRoot() + "/cache/modmeta";
-    const QString extracted = tmp + "/" + iconEntry;
-    QFile::remove(extracted);
-    std::string error;
-    if (!itsl3::ZipArchive::extractEntry(jarPath.toStdString(), iconEntry.toStdString(), tmp.toStdString(), &error)) {
-        return QString();
-    }
-    if (!QFile::rename(extracted, cached)) {
-        QFile::remove(extracted);
-        return QString();
-    }
-    return cached;
-}
-
 } // namespace
 
 QVariantList Backend::instanceMods(const QString& id) {
-    QVariantList list;
-    if (!instanceExists(id)) return list;
-    const QString dir = instanceRunDir(id) + "/mods";
-    QDirIterator it(dir, {"*.jar", "*.jar.disabled"}, QDir::Files);
-    while (it.hasNext()) {
-        it.next();
-        const QFileInfo info = it.fileInfo();
-        QVariantMap item;
-        item["file"] = info.fileName();
-        item["enabled"] = info.suffix() == "jar";
-        item["size"] = info.size();
-        item["modified"] = info.lastModified().toMSecsSinceEpoch();
-        const auto meta = parseModMetadata(info.absoluteFilePath());
-        item["name"] = meta.value("name").toString().isEmpty() ? info.completeBaseName() : meta.value("name").toString();
-        item["version"] = meta.value("version").toString();
-        item["description"] = meta.value("description").toString();
-        item["iconFile"] = extractModIcon(info.absoluteFilePath(), meta.value("iconEntry").toString(), info.fileName());
-        list.push_back(item);
-    }
-    std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
-        const auto x = a.toMap();
-        const auto y = b.toMap();
-        if (x.value("enabled").toBool() != y.value("enabled").toBool()) {
-            return x.value("enabled").toBool();
-        }
-        return x.value("name").toString().compare(y.value("name").toString(), Qt::CaseInsensitive) < 0;
-    });
+    if (!instanceExists(id)) return {};
+    const QVariantList list = modmeta::instanceModsList(instanceRunDir(id), m_modUpdatesByInstance.value(id), modIconCacheDir());
+    m_modListCache[id] = list;
     return list;
 }
 
+QVariantList Backend::cachedInstanceMods(const QString& id) const {
+    return m_modListCache.value(id);
+}
+
+void Backend::scanInstanceMods(const QString& id) {
+    if (!instanceExists(id)) return;
+    const QString runDir = instanceRunDir(id);
+    const QVariantMap updates = m_modUpdatesByInstance.value(id);
+    const QString icons = modIconCacheDir();
+    const int gen = ++m_modScanGenerations[id];
+    QThreadPool::globalInstance()->start([this, id, runDir, updates, icons, gen]() {
+        const QVariantList list = modmeta::instanceModsList(runDir, updates, icons);
+        QMetaObject::invokeMethod(this, [this, id, list, gen]() {
+            if (m_modScanGenerations.value(id) != gen) return;
+            m_modListCache[id] = list;
+            emit instanceModsChanged(id);
+        }, Qt::QueuedConnection);
+    });
+}
+
+namespace {
+// 归一化目标文件名与当前实际存在的源文件路径（兼容传入 .jar 或 .jar.disabled）
+bool resolveModTogglePaths(const QString& dir, const QString& input, bool enabled, QString& srcPath, QString& dstPath) {
+    QString base = validModFileName(input);
+    if (base.isEmpty()) return false;
+    if (base.endsWith(QLatin1String(".disabled"))) base.chop(9);
+    const QString desired = enabled ? base : base + QLatin1String(".disabled");
+    dstPath = dir + QLatin1Char('/') + desired;
+    if (QFileInfo::exists(dstPath)) { srcPath.clear(); return true; } // 已处于目标状态
+    const QString direct = dir + QLatin1Char('/') + input;
+    const QString alt1 = dir + QLatin1Char('/') + base;
+    const QString alt2 = dir + QLatin1Char('/') + base + QLatin1String(".disabled");
+    for (const QString& cand : {direct, alt1, alt2}) {
+        if (QFileInfo::exists(cand)) { srcPath = cand; return true; }
+    }
+    return false;
+}
+} // namespace
+
 bool Backend::setModEnabled(const QString& id, const QString& fileName, bool enabled) {
-    const QString name = validModFileName(fileName);
-    if (!instanceExists(id) || name.isEmpty()) return false;
+    if (!instanceExists(id)) return false;
     const QString dir = instanceRunDir(id) + "/mods";
-    QFile file(dir + "/" + name);
-    const QString target = enabled ? name.left(name.size() - QString(".disabled").size())
-                                   : name + ".disabled";
-    if (QFile::exists(dir + "/" + target)) {
-        emit notice("已存在同名 Mod：" + target, true);
+    QString src, dst;
+    if (!resolveModTogglePaths(dir, fileName, enabled, src, dst)) {
+        emit notice("找不到 Mod 文件：" + fileName, true);
         return false;
     }
-    // QFile::rename 的目标必须是绝对路径（相对路径会解析到进程工作目录）
-    if (!file.rename(dir + "/" + target)) {
+    if (src.isEmpty()) return true; // 已是目标状态
+    QFile file(src);
+    if (!file.rename(dst)) {
         emit notice("无法修改 Mod 状态：" + file.errorString(), true);
         return false;
     }
+    m_modListCache.remove(id);
+    scanInstanceMods(id);
     return true;
 }
 
@@ -811,7 +879,220 @@ bool Backend::deleteInstanceMod(const QString& id, const QString& fileName) {
         emit notice("删除 Mod 失败（文件可能被游戏占用）", true);
         return false;
     }
+    auto updates = m_modUpdatesByInstance.value(id);
+    updates.remove(name);
+    m_modUpdatesByInstance[id] = updates;
+    m_modListCache.remove(id);
+    scanInstanceMods(id);
     return true;
+}
+
+bool Backend::setModsEnabledBatch(const QString& id, const QStringList& files, bool enabled) {
+    if (!instanceExists(id)) return false;
+    int okCount = 0;
+    const QString dir = instanceRunDir(id) + "/mods";
+    for (const QString& raw : files) {
+        QString src, dst;
+        if (!resolveModTogglePaths(dir, raw, enabled, src, dst)) continue;
+        if (src.isEmpty() || QFile::rename(src, dst)) ++okCount;
+    }
+    m_modListCache.remove(id);
+    scanInstanceMods(id);
+    emit notice(QString("已%1 %2 个 Mod").arg(enabled ? QStringLiteral("启用") : QStringLiteral("禁用")).arg(okCount), okCount == 0);
+    return okCount > 0;
+}
+
+int Backend::deleteInstanceModsBatch(const QString& id, const QStringList& files) {
+    if (!instanceExists(id)) return 0;
+    int removed = 0;
+    auto updates = m_modUpdatesByInstance.value(id);
+    for (const QString& raw : files) {
+        const QString name = validModFileName(raw);
+        if (name.isEmpty()) continue;
+        if (QFile::remove(instanceRunDir(id) + "/mods/" + name)) {
+            ++removed;
+            updates.remove(name);
+        }
+    }
+    m_modUpdatesByInstance[id] = updates;
+    m_modListCache.remove(id);
+    emit modUpdatesChanged(id);
+    scanInstanceMods(id);
+    emit notice(QString("已删除 %1 个 Mod").arg(removed), removed == 0);
+    return removed;
+}
+
+int Backend::installLocalModFiles(const QString& id, const QStringList& paths) {
+    if (!instanceExists(id)) return 0;
+    const QString modsDir = instanceRunDir(id) + "/mods";
+    QDir().mkpath(modsDir);
+    int installed = 0;
+    for (const QString& rawPath : paths) {
+        QString path = rawPath.trimmed();
+        if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
+        const QFileInfo info(path);
+        if (!info.isFile() || !info.fileName().toLower().endsWith(".jar")) continue;
+        const QString target = modsDir + "/" + info.fileName();
+        if (info.absoluteFilePath() == QFileInfo(target).absoluteFilePath()) continue;
+        QFile::remove(target);
+        if (QFile::copy(info.absoluteFilePath(), target)) ++installed;
+    }
+    if (installed > 0) {
+        m_modListCache.remove(id);
+        scanInstanceMods(id);
+    }
+    emit notice(QString("已导入 %1 个本地 Mod（拖入 .jar 文件也可安装）").arg(installed), installed == 0);
+    return installed;
+}
+
+QVariantMap Backend::modUpdatesFor(const QString& id) const {
+    return m_modUpdatesByInstance.value(id);
+}
+
+void Backend::checkModUpdates(const QString& id) {
+    if (!instanceExists(id) || m_modUpdatesChecking) {
+        if (m_modUpdatesChecking) emit notice("已有 Mod 更新检查正在进行中", false);
+        return;
+    }
+    const QString modsDir = instanceRunDir(id) + "/mods";
+    const QStringList files = QDir(modsDir).entryList({QStringLiteral("*.jar")}, QDir::Files, QDir::Name);
+    if (files.isEmpty()) {
+        emit notice("该实例 mods 目录中没有已启用的 Mod", false);
+        return;
+    }
+    m_modUpdatesChecking = true;
+    m_modUpdatesProgress = 0;
+    emit modUpdatesStateChanged();
+    setContentStatus("正在计算 Mod 哈希以检查更新…");
+
+    QThreadPool::globalInstance()->start([this, id, modsDir, files]() {
+        QMap<QString, QString> hashToFile;
+        QJsonArray hashes;
+        for (int i = 0; i < files.size(); ++i) {
+            const QString sha1 = fileHashHex(modsDir + "/" + files[i], QCryptographicHash::Sha1).toLower();
+            if (!sha1.isEmpty()) {
+                hashToFile[sha1] = files[i];
+                hashes.append(sha1);
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, id, hashToFile, hashes]() {
+            const InstanceInfo info = instanceInfo(id);
+            QJsonObject body;
+            body.insert(QStringLiteral("query_index"), QStringLiteral("sha1"));
+            body.insert(QStringLiteral("hashes"), hashes);
+            QJsonArray gameVersions;
+            if (!info.gameVersion.isEmpty()) gameVersions.append(info.gameVersion);
+            if (!gameVersions.isEmpty()) body.insert(QStringLiteral("game_versions"), gameVersions);
+            if (!info.loader.isEmpty() && info.loader != QLatin1String("vanilla")) {
+                body.insert(QStringLiteral("loaders"), QJsonArray{"fabric", "forge", "neoforge", "quilt"});
+            }
+            QNetworkRequest req(QUrl(QStringLiteral("https://api.modrinth.com/v2/version_files/update")));
+            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+            req.setTransferTimeout(30000);
+            auto* reply = m_network.post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+            connect(reply, &QNetworkReply::finished, this, [this, reply, id, hashToFile]() {
+                reply->deleteLater();
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (reply->error() != QNetworkReply::NoError || status >= 400) {
+                    m_modUpdatesChecking = false;
+                    m_modUpdatesProgress = 100;
+                    emit modUpdatesStateChanged();
+                    setContentStatus(QString());
+                    emit notice(QStringLiteral("Mod 更新检查失败：Modrinth 接口暂不可用（") + QString::number(status) + QStringLiteral("）"), true);
+                    return;
+                }
+                const auto doc = QJsonDocument::fromJson(reply->readAll());
+                QVariantMap byFile;
+                if (doc.isObject()) {
+                    const auto obj = doc.object();
+                    for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                        const QString localFile = hashToFile.value(it.key().toLower());
+                        if (localFile.isEmpty()) continue;
+                        const auto ver = it.value().toObject();
+                        // 若返回版本的某个文件哈希等于本地哈希，说明已经是最新（常见于多文件版本）
+                        bool alreadyLatest = false;
+                        QJsonObject chosenFile;
+                        for (const auto& fv : ver.value(QStringLiteral("files")).toArray()) {
+                            const auto f = fv.toObject();
+                            const QString fsha1 = f.value(QStringLiteral("hashes")).toObject().value(QStringLiteral("sha1")).toString().toLower();
+                            if (fsha1 == it.key().toLower()) alreadyLatest = true;
+                            if (chosenFile.isEmpty() || f.value(QStringLiteral("primary")).toBool()) chosenFile = f;
+                        }
+                        if (alreadyLatest || chosenFile.isEmpty()) continue;
+                        QVariantMap infoMap;
+                        infoMap[QStringLiteral("file")] = localFile;
+                        infoMap[QStringLiteral("versionNumber")] = ver.value(QStringLiteral("version_number")).toString();
+                        infoMap[QStringLiteral("versionType")] = ver.value(QStringLiteral("version_type")).toString();
+                        infoMap[QStringLiteral("url")] = chosenFile.value(QStringLiteral("url")).toString();
+                        infoMap[QStringLiteral("filename")] = chosenFile.value(QStringLiteral("filename")).toString();
+                        infoMap[QStringLiteral("sha1")] = chosenFile.value(QStringLiteral("hashes")).toObject().value(QStringLiteral("sha1")).toString().toLower();
+                        infoMap[QStringLiteral("size")] = static_cast<double>(chosenFile.value(QStringLiteral("size")).toInteger());
+                        if (!infoMap.value(QStringLiteral("url")).toString().isEmpty()) byFile[localFile] = infoMap;
+                    }
+                }
+                m_modUpdatesByInstance[id] = byFile;
+                m_modUpdatesChecking = false;
+                m_modUpdatesProgress = 100;
+                emit modUpdatesStateChanged();
+                emit modUpdatesChanged(id);
+                m_modListCache.remove(id);
+                scanInstanceMods(id);
+                setContentStatus(QString());
+                emit notice(byFile.isEmpty() ? QStringLiteral("Mod 更新检查完成：所有 Mod 均已是最新或暂无 Modrinth 更新")
+                                            : QStringLiteral("发现 %1 个 Mod 有可用更新").arg(byFile.size()), false);
+            });
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Backend::updateInstanceMods(const QString& id, const QStringList& files) {
+    if (!instanceExists(id)) return;
+    const QVariantMap all = m_modUpdatesByInstance.value(id);
+    QStringList todo;
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (files.isEmpty() || files.contains(it.key())) todo << it.key();
+    }
+    if (todo.isEmpty()) {
+        emit notice("没有需要更新的 Mod", false);
+        return;
+    }
+    const QString modsDir = instanceRunDir(id) + "/mods";
+    auto queue = QSharedPointer<QStringList>::create(todo);
+    auto index = QSharedPointer<int>::create(0);
+    auto failed = QSharedPointer<int>::create(0);
+    auto remaining = QSharedPointer<QVariantMap>::create(all);
+    auto step = QSharedPointer<std::function<void()>>::create();
+    *step = [this, id, modsDir, queue, index, failed, remaining, step]() {
+        if (*index >= queue->size()) {
+            m_modUpdatesByInstance[id] = *remaining;
+            emit modUpdatesChanged(id);
+            m_modListCache.remove(id);
+            scanInstanceMods(id);
+            emit notice(QStringLiteral("Mod 更新完成，成功更新 %1 个%2").arg(queue->size() - *failed)
+                            .arg(*failed > 0 ? QStringLiteral("，失败 %1 个").arg(*failed) : QString()), *failed == queue->size());
+            return;
+        }
+        const QString oldName = queue->at(*index);
+        ++(*index);
+        const QVariantMap upd = remaining->value(oldName).toMap();
+        QString newName = sanitizeFileName(upd.value(QStringLiteral("filename")).toString());
+        if (!newName.toLower().endsWith(".jar")) newName = oldName;
+        const QString url = upd.value(QStringLiteral("url")).toString();
+        const QString sha1 = upd.value(QStringLiteral("sha1")).toString();
+        const QString target = modsDir + "/" + newName;
+        downloadFileUrls(urlCandidates(url), 0, target, sha1, [this, oldName, newName, modsDir, remaining, failed, step](bool ok, const QString&) {
+            if (ok) {
+                if (newName != oldName) QFile::remove(modsDir + "/" + oldName);
+                remaining->remove(oldName);
+            } else {
+                ++(*failed);
+            }
+            (*step)();
+        });
+    };
+    setStatus("正在更新实例 Mod…");
+    (*step)();
 }
 
 bool Backend::openInstanceModsDir(const QString& id) {
@@ -847,9 +1128,14 @@ QVariantList Backend::instanceWorlds(const QString& id) {
         QDirIterator sizeIt(info.absoluteFilePath(), QDir::Files, QDirIterator::Subdirectories);
         while (sizeIt.hasNext()) { sizeIt.next(); total += sizeIt.fileInfo().size(); }
         QVariantMap item;
+        const auto lv = itsl3::LevelDat::parseFile(it.filePath().toStdString() + "/level.dat");
         item["name"] = info.fileName();
+        item["title"] = lv.valid && !lv.levelName.empty() ? QString::fromStdString(lv.levelName) : info.fileName();
+        item["versionName"] = lv.valid ? QString::fromStdString(lv.versionName) : QString();
         item["size"] = total;
-        item["modified"] = info.lastModified().toMSecsSinceEpoch();
+        item["lastTimePlayed"] = lv.valid ? static_cast<qint64>(lv.lastTimePlayed) : 0;
+        item["modified"] = lv.valid && lv.lastTimePlayed > 0 ? static_cast<qint64>(lv.lastTimePlayed)
+                                                             : info.lastModified().toMSecsSinceEpoch();
         list.push_back(item);
     }
     std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
@@ -1047,6 +1333,226 @@ QVariantList Backend::exportPackItems(const QString& id) const {
 
 bool Backend::exportModpack(const QString& id, const QString& outputDir, const QString& packName,
                             const QString& packVersion, const QVariantMap& options) {
+    const QString format = options.value(QStringLiteral("format"), QStringLiteral("mrpack")).toString().toLower();
+    if (format == QLatin1String("legacy") || format == QLatin1String("mcbbs") || format == QLatin1String("zip")) {
+        exportLegacyMcbbsPack(id, outputDir, packName, packVersion, options);
+        return true;
+    }
+    if (m_exportRunning) {
+        emit notice("已有导出任务进行中，请等待完成", true);
+        return false;
+    }
+    if (!instanceExists(id)) {
+        emit notice("实例不存在或尚未安装完成：" + id, true);
+        return false;
+    }
+    const QString name = packName.trimmed();
+    if (name.isEmpty()) {
+        emit notice("请填写整合包名称", true);
+        return false;
+    }
+    if (!QDir().mkpath(outputDir)) {
+        emit notice("导出位置不可用：" + outputDir, true);
+        return false;
+    }
+    const QString instanceRoot = instanceRunDir(id);
+    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.0.0") : packVersion.trimmed();
+    const bool wantOptions = options.value("options", false).toBool();
+    const bool wantMods = options.value("mods", true).toBool();
+    const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
+    const bool wantConfig = options.value("config", true).toBool();
+    const bool wantSaves = options.value("saves", false).toBool();
+    const bool wantResourcepacks = options.value("resourcepacks", true).toBool();
+    const bool wantShaderpacks = options.value("shaderpacks", true).toBool();
+    const bool wantServers = options.value("servers", true).toBool();
+
+    struct CopyDir { QString from; QString to; };
+    QVector<CopyDir> dirs;
+    QVector<QPair<QString, QString>> files;
+    if (wantOptions && QFile::exists(instanceRoot + "/options.txt"))
+        files << qMakePair(instanceRoot + "/options.txt", QString("overrides/options.txt"));
+    if (wantConfig) dirs << CopyDir{instanceRoot + "/config", "overrides/config"};
+    if (wantSaves) dirs << CopyDir{instanceRoot + "/saves", "overrides/saves"};
+    if (wantResourcepacks) dirs << CopyDir{instanceRoot + "/resourcepacks", "overrides/resourcepacks"};
+    if (wantShaderpacks) dirs << CopyDir{instanceRoot + "/shaderpacks", "overrides/shaderpacks"};
+    if (wantServers) {
+        for (const char* fileName : {"servers.dat", "servers.dat_old"}) {
+            if (QFile::exists(instanceRoot + "/" + fileName))
+                files << qMakePair(instanceRoot + "/" + fileName, "overrides/" + QString(fileName));
+        }
+    }
+
+    struct ModHash { QString fileName; QString path; QString sha1; QString sha512; qint64 size; };
+    QVector<ModHash> enabledMods;
+    QVector<QPair<QString, QString>> overrideMods; // {源路径, overrides 内路径}
+    if (wantMods) {
+        const QDir mdir(instanceRoot + "/mods");
+        for (const QFileInfo& fi : mdir.entryInfoList({QStringLiteral("*.jar")}, QDir::Files, QDir::Name)) {
+            enabledMods.append({fi.fileName(), fi.absoluteFilePath(),
+                                fileHashHex(fi.absoluteFilePath(), QCryptographicHash::Sha1),
+                                fileHashHex(fi.absoluteFilePath(), QCryptographicHash::Sha512), fi.size()});
+        }
+    }
+    if (wantModsDisabled) {
+        const QDir mdir(instanceRoot + "/mods");
+        for (const QFileInfo& fi : mdir.entryInfoList({QStringLiteral("*.jar.disabled")}, QDir::Files, QDir::Name)) {
+            overrideMods.append({fi.absoluteFilePath(), "overrides/mods/" + fi.fileName()});
+        }
+    }
+
+    const auto info = instanceInfo(id);
+    QJsonObject dependencies;
+    dependencies.insert(QStringLiteral("minecraft"), info.gameVersion);
+    if (info.loader != QLatin1String("vanilla") && !info.loader.isEmpty()) {
+        QString key = info.loader;
+        if (key == QLatin1String("fabric")) key = QStringLiteral("fabric-loader");
+        else if (key == QLatin1String("quilt")) key = QStringLiteral("quilt-loader");
+        dependencies.insert(key, loaderVersionFor(id, info.loader));
+    }
+    const QJsonObject indexTemplate{
+        {QStringLiteral("formatVersion"), 1},
+        {QStringLiteral("game"), QStringLiteral("minecraft")},
+        {QStringLiteral("versionId"), version},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("dependencies"), dependencies}
+    };
+
+    QString zipName = sanitizeFileName(name);
+    if (!packVersion.trimmed().isEmpty()) zipName += "-" + sanitizeFileName(packVersion.trimmed());
+    QString outPath = outputDir + "/" + zipName + ".mrpack";
+    if (QFileInfo::exists(outPath))
+        outPath = outputDir + "/" + zipName + "-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".mrpack";
+
+    auto runStage = [this, outPath, name, overrideMods, dirs, files](const QJsonObject& indexObj, const QVector<QPair<QString, QString>>& overrideHashMods) {
+        QVector<QPair<QString, QString>> allOverrideMods = overrideMods;
+        for (const auto& entry : overrideHashMods) allOverrideMods.append({entry.first, entry.second});
+        auto indexTemplateCopy = indexObj;
+        setStatus("正在导出 Modrinth 整合包：" + name);
+        QThreadPool::globalInstance()->start([this, outPath, name, allOverrideMods, dirs, files, indexTemplateCopy]() {
+            QString error;
+            std::string zipError;
+            do {
+                QTemporaryDir staging;
+                if (!staging.isValid()) { error = "无法创建临时目录"; break; }
+                const QString stageRoot = staging.path();
+                for (const auto& item : files) {
+                    QDir().mkpath(QFileInfo(stageRoot + "/" + item.second).absolutePath());
+                    if (!QFile::copy(item.first, stageRoot + "/" + item.second)) {
+                        error = "复制文件失败：" + item.first;
+                        break;
+                    }
+                }
+                for (const auto& dir : dirs) {
+                    if (error.size() > 0) break;
+                    if (!QFileInfo(dir.from).isDir()) continue;
+                    QDirIterator it(dir.from, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+                    while (it.hasNext()) {
+                        it.next();
+                        const QString relative = QDir(dir.from).relativeFilePath(it.filePath());
+                        const QString target = stageRoot + "/" + dir.to + "/" + relative;
+                        QDir().mkpath(QFileInfo(target).absolutePath());
+                        if (!QFile::copy(it.filePath(), target)) {
+                            error = "复制文件失败：" + it.filePath();
+                            break;
+                        }
+                    }
+                }
+                for (const auto& mod : allOverrideMods) {
+                    const QString target = stageRoot + "/" + mod.second;
+                    QDir().mkpath(QFileInfo(target).absolutePath());
+                    if (!QFile::copy(mod.first, target)) { error = "复制文件失败：" + mod.first; break; }
+                }
+
+                if (!error.isEmpty()) break;
+                QFile idx(stageRoot + "/modrinth.index.json");
+                if (!idx.open(QIODevice::WriteOnly)) { error = "无法写入 modrinth.index.json"; break; }
+                idx.write(QJsonDocument(indexTemplateCopy).toJson(QJsonDocument::Indented));
+                idx.close();
+                if (!itsl3::ZipArchive::compressDirectory(outPath.toStdString(), stageRoot.toStdString(), &zipError)) {
+                    error = "压缩失败：" + QString::fromStdString(zipError);
+                    break;
+                }
+            } while (false);
+            const bool success = error.isEmpty();
+            m_exportRunning = false;
+            emit exportChanged();
+            emit notice(success ? "整合包已导出（标准 Modrinth .mrpack，PCL2 / HMCL / Modrinth 均可导入）：" + outPath
+                                : "导出整合包失败：" + error, !success);
+            setStatus(success ? "itsl3 已就绪" : "导出整合包失败");
+        });
+    };
+
+    m_exportRunning = true;
+    emit exportChanged();
+
+    // 反查 Modrinth 下载地址：能反查到的写入 index files（不占包体积），查不到的全量打入 overrides 保底
+    auto finalizeWithMap = [enabledMods, runStage, indexTemplate](const QMap<QString, QJsonObject>& bySha512) {
+        QJsonArray indexFiles;
+        QVector<QPair<QString, QString>> overrideModsList;
+        for (const auto& m : enabledMods) {
+            const auto ver = bySha512.value(m.sha512.toLower());
+            QJsonObject chosen;
+            for (const auto& fv : ver.value(QStringLiteral("files")).toArray()) {
+                const auto f = fv.toObject();
+                if (chosen.isEmpty() || f.value(QStringLiteral("primary")).toBool()) chosen = f;
+            }
+            QString url;
+            if (!chosen.isEmpty()) {
+                const auto urls = chosen.value(QStringLiteral("url")).toString();
+                if (!urls.isEmpty()) url = urls;
+            }
+            if (!url.isEmpty()) {
+                QJsonObject hashes;
+                hashes.insert(QStringLiteral("sha1"), m.sha1);
+                hashes.insert(QStringLiteral("sha512"), m.sha512);
+                QJsonObject item;
+                item.insert(QStringLiteral("path"), QStringLiteral("mods/") + m.fileName);
+                item.insert(QStringLiteral("hashes"), hashes);
+                item.insert(QStringLiteral("downloads"), QJsonArray{url});
+                item.insert(QStringLiteral("fileSize"), static_cast<double>(m.size));
+                item.insert(QStringLiteral("env"), QJsonObject{{QStringLiteral("client"), QStringLiteral("required")},
+                                                               {QStringLiteral("server"), QStringLiteral("required")}});
+                indexFiles.append(item);
+            } else {
+                overrideModsList.append({m.path, QStringLiteral("overrides/mods/") + m.fileName});
+            }
+        }
+        QJsonObject idxObj = indexTemplate;
+        idxObj.insert(QStringLiteral("files"), indexFiles);
+        runStage(idxObj, overrideModsList);
+    };
+
+    if (enabledMods.isEmpty()) {
+        finalizeWithMap({});
+        return true;
+    }
+    QJsonArray hashList;
+    for (const auto& m : enabledMods) hashList.append(m.sha512);
+    QNetworkRequest req(QUrl(QStringLiteral("https://api.modrinth.com/v2/version_files")));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    req.setTransferTimeout(30000);
+    setStatus("正在匹配 Modrinth 在线下载链接…");
+    auto* reply = m_network.post(req, QJsonDocument(QJsonObject{
+        {QStringLiteral("hashes"), hashList}, {QStringLiteral("algorithm"), QStringLiteral("sha512")}
+    }).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [reply, finalizeWithMap]() {
+        reply->deleteLater();
+        QMap<QString, QJsonObject> byHash;
+        if (reply->error() == QNetworkReply::NoError) {
+            const auto doc = QJsonDocument::fromJson(reply->readAll());
+            if (doc.isObject()) {
+                const auto obj = doc.object();
+                for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) byHash.insert(it.key().toLower(), it.value().toObject());
+            }
+        }
+        finalizeWithMap(byHash);
+    });
+    return true;
+}
+
+bool Backend::exportLegacyMcbbsPack(const QString& id, const QString& outputDir, const QString& packName,
+                            const QString& packVersion, const QVariantMap& options) {
     if (m_exportRunning) {
         emit notice("已有导出任务进行中，请等待完成", true);
         return false;
@@ -1171,7 +1677,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
         } while (false);
         const bool success = error.isEmpty();
         const QString resultMessage = success
-            ? "整合包已导出：" + zipPath + "（PCL2 / HMCL 可直接导入）"
+            ? "整合包已导出（经典 zip 格式）：" + zipPath + "（PCL2 / HMCL 可导入）"
             : "导出整合包失败：" + error;
         m_exportRunning = false;
         emit exportChanged();
@@ -1571,7 +2077,10 @@ QString Backend::externalRunDir(const QString& id) const {
 
 QString Backend::instanceRunDir(const QString& id) const {
     const QString ext = externalRunDir(id);
-    return (!ext.isEmpty() && QFileInfo::exists(ext)) ? ext : AppPaths::instanceDir(id);
+    if (!ext.isEmpty() && QFileInfo::exists(ext)) return ext;
+    const QSettings ini(AppPaths::instanceConfigPath(id), QSettings::IniFormat);
+    if (!ini.value("instance/isolated", true).toBool()) return AppPaths::versionsDir() + "/" + id;
+    return AppPaths::instanceDir(id);
 }
 
 QString Backend::loaderVersionFor(const QString& instanceId, const QString& loader) const {
@@ -1585,6 +2094,12 @@ QString Backend::loaderVersionFor(const QString& instanceId, const QString& load
                 return name.section(':', 2, 2);
             }
             if (loader == "quilt" && name.startsWith("org.quiltmc:quilt-loader:")) {
+                return name.section(':', 2, 2);
+            }
+            if (loader == "forge" && name.startsWith("net.minecraftforge:forge:")) {
+                return name.section(':', 2, 2).section('-', 0, 0);
+            }
+            if (loader == "neoforge" && name.startsWith("net.neoforged:neoforge:")) {
                 return name.section(':', 2, 2);
             }
         }
@@ -1814,7 +2329,8 @@ void Backend::emitErrorWithActions(const QString& message, const QString& kind, 
     m_lastFailedMessage = message;
     markTasksCenterDirty();
     QVariantList actions;
-    if (kind == "install" || kind == "repair" || kind == "backup" || kind == "terracotta") actions << QVariantMap{{"id", "retry"}, {"label", "重试"}};
+    if (kind == "install" || kind == "repair" || kind == "backup" || kind == "terracotta" || kind == "launch")
+        actions << QVariantMap{{"id", "retry"}, {"label", "重试"}};
     actions << QVariantMap{{"id", "openLogs"}, {"label", "打开日志文件夹"}};
     emit actionNotice(message, true, actions);
 }
@@ -1846,6 +2362,10 @@ void Backend::runNoticeAction(const QString& actionId) {
     }
     if (kind == "terracotta") {
         m_terracotta.retry();
+        return;
+    }
+    if (kind == "launch") {
+        if (!m_lastFailedId.isEmpty()) launch(m_lastFailedId);
         return;
     }
 }
@@ -2230,6 +2750,11 @@ void Backend::msStepProfile(const QString& mcToken, const QString& msRefresh, qi
 }
 
 void Backend::launch(const QString& versionId) {
+    m_lastAttemptedLaunchId = versionId;
+    if (m_launcher.isRunning(versionId)) {
+        emit notice("该实例已在运行中（若需重开请先关闭游戏窗口，或在实例页点击“终止”）：" + versionId, true);
+        return;
+    }
     // 启动前自动文件完整性检查（可在设置中关闭）：逐文件 SHA-1 校验，
     // 缺失或损坏的文件自动补下（修复早期版本安装不完整的情况），完成后自动启动
     if (m_fileCheckPending) {
@@ -2237,6 +2762,7 @@ void Backend::launch(const QString& versionId) {
         return;
     }
     if (!m_skipFileCheck && setting("launch/autoCheckFiles", true).toBool()
+        && instanceConfig(versionId).value("autoCheckFiles", true).toBool()
         && !isExternalInstance(versionId) // 外部引用实例不自动改动其他启动器管理的目录
         && !m_repair.running() && !m_repository.busy() && instanceExists(versionId)) {
         m_fileCheckPending = true;
@@ -2303,25 +2829,149 @@ void Backend::onPreLaunchCheckFinished(bool success, const QString& message) {
     if (!version.isEmpty()) launch(version);
 }
 
+void Backend::resolveJavaRequirement(const QString& versionId, int* minMajor, int* maxMajor,
+                                     int* preferredMajor, int* downloadFeature, QString* desc) const {
+    itsl3::JavaRequirementInput in;
+    const InstanceInfo info = instanceInfo(versionId);
+    in.gameVersion = info.gameVersion.toStdString();
+    in.loader = info.loader.toStdString();
+    in.loaderVersion = loaderVersionFor(versionId, info.loader).toStdString();
+    const QJsonObject json = VersionJson::resolve(AppPaths::versionsDir(), versionId);
+    in.releaseTime = json.value(QStringLiteral("releaseTime")).toString().toStdString();
+    in.jsonJavaMajor = json.value(QStringLiteral("javaVersion")).toObject().value(QStringLiteral("majorVersion")).toInt();
+    for (const auto& lib : json.value(QStringLiteral("libraries")).toArray()) {
+        if (lib.toObject().value(QStringLiteral("name")).toString().contains(QStringLiteral("optifine"), Qt::CaseInsensitive)) {
+            in.optiFine = true;
+            break;
+        }
+    }
+    const auto range = itsl3::JavaRequirement::compute(in);
+    if (minMajor) *minMajor = range.minMajor;
+    if (maxMajor) *maxMajor = range.maxMajor;
+    if (preferredMajor) *preferredMajor = range.preferredMajor;
+    if (desc) *desc = QString::fromStdString(range.description());
+    if (downloadFeature) {
+        int feature = range.preferredMajor;
+        if (feature != 8 && feature != 11 && feature != 16 && feature != 17 && feature != 21) {
+            if (feature < 11) feature = 8;
+            else if (feature < 16) feature = 11;
+            else if (feature < 17) feature = 16;
+            else if (feature < 21) feature = 17;
+            else feature = 21;
+        }
+        *downloadFeature = feature;
+    }
+}
+
+LaunchBuildSpec Backend::buildLaunchSpec(const QString& versionId, const QJsonObject& account,
+                                         const QString& javaPath, int javaMajor) const {
+    const QVariantMap cfg = instanceConfig(versionId);
+    const QJsonObject resolved = VersionJson::resolve(AppPaths::versionsDir(), versionId);
+    LaunchBuildSpec spec;
+    spec.resolvedJson = resolved;
+    spec.versionId = versionId;
+    spec.gameVersion = instanceInfo(versionId).gameVersion;
+    if (spec.gameVersion.isEmpty()) spec.gameVersion = versionId;
+    spec.jarId = VersionJson::clientJarId(resolved, versionId);
+    spec.instanceDir = instanceRunDir(versionId);
+    spec.nativesDir = AppPaths::versionsDir() + QLatin1Char('/') + versionId + QStringLiteral("/natives");
+    spec.versionsDir = AppPaths::versionsDir();
+    spec.librariesDir = AppPaths::librariesDir();
+    spec.assetsDir = AppPaths::assetsDir();
+    spec.appVersion = appVersion();
+    spec.account = account;
+    spec.javaPath = javaPath;
+    spec.javaMajor = javaMajor;
+
+    const int mem = cfg.value(QStringLiteral("memoryMb")).toInt();
+    spec.memoryMb = mem > 0 ? mem : setting(QStringLiteral("launch/memoryMb"), 4096).toInt();
+    const int w = cfg.value(QStringLiteral("width")).toInt();
+    spec.width = w > 0 ? w : setting(QStringLiteral("launch/width"), 854).toInt();
+    const int h = cfg.value(QStringLiteral("height")).toInt();
+    spec.height = h > 0 ? h : setting(QStringLiteral("launch/height"), 480).toInt();
+
+    QStringList jvmParts;
+    const QString globalJvm = setting(QStringLiteral("launch/jvmArgs"), QString()).toString().trimmed();
+    if (!globalJvm.isEmpty()) jvmParts << globalJvm;
+    const QString instJvm = cfg.value(QStringLiteral("jvmArgs")).toString().trimmed();
+    if (!instJvm.isEmpty()) jvmParts << instJvm;
+    spec.customJvmArgs = jvmParts.join(QLatin1Char(' '));
+
+    QStringList gameParts;
+    const QString globalGame = setting(QStringLiteral("launch/gameArgs"), QString()).toString().trimmed();
+    if (!globalGame.isEmpty()) gameParts << globalGame;
+    const QString instGame = cfg.value(QStringLiteral("gameArgs")).toString().trimmed();
+    if (!instGame.isEmpty()) gameParts << instGame;
+    spec.customGameArgs = gameParts.join(QLatin1Char(' '));
+
+    QString gc = cfg.value(QStringLiteral("gcMode")).toString().trimmed();
+    if (gc.isEmpty() || gc == QLatin1String("auto")) gc = setting(QStringLiteral("launch/gcMode"), QStringLiteral("auto")).toString();
+    spec.gcMode = gc.isEmpty() ? QStringLiteral("auto") : gc;
+    spec.serverAddress = cfg.value(QStringLiteral("serverAddress")).toString().trimmed();
+    if (spec.serverAddress.isEmpty()) spec.serverAddress = setting(QStringLiteral("launch/serverAddress"), QString()).toString().trimmed();
+    spec.offlineSkinPng = cfg.value(QStringLiteral("offlineSkinPath")).toString().trimmed();
+    spec.offlineSkinSlim = cfg.value(QStringLiteral("offlineSkinSlim"), false).toBool();
+    return spec;
+}
+
+void Backend::startPreLaunchCommandThen(const QString& versionId, const QString& command, bool wait, std::function<void()> next) {
+    const QString cmd = command.trimmed();
+    if (cmd.isEmpty()) {
+        next();
+        return;
+    }
+    if (!wait) {
+#ifdef Q_OS_WIN
+        QProcess::startDetached(QStringLiteral("cmd.exe"), {QStringLiteral("/c"), cmd}, instanceRunDir(versionId));
+#else
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd}, instanceRunDir(versionId));
+#endif
+        next();
+        return;
+    }
+    setStatus("正在执行启动前命令…");
+    auto* proc = new QProcess(this);
+    proc->setWorkingDirectory(instanceRunDir(versionId));
+    auto* timer = new QTimer(proc);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, proc, [proc]() { proc->kill(); });
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, versionId, proc, timer, next](int exitCode, QProcess::ExitStatus status) {
+                timer->stop();
+                const QString output = QString::fromLocal8Bit(proc->readAllStandardOutput() + proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                if (status != QProcess::NormalExit || exitCode != 0) {
+                    const QString msg = QStringLiteral("启动前命令执行失败（退出码 %1）%2")
+                                            .arg(exitCode)
+                                            .arg(output.isEmpty() ? QString() : QStringLiteral("：\n") + output.right(500));
+                    emitErrorWithActions(msg, "launch", versionId);
+                    return;
+                }
+                next();
+            });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, timer, versionId](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart) return;
+        timer->stop();
+        proc->deleteLater();
+        emitErrorWithActions(QStringLiteral("启动前命令无法启动，请检查命令是否正确"), "launch", versionId);
+    });
+#ifdef Q_OS_WIN
+    proc->start(QStringLiteral("cmd.exe"), {QStringLiteral("/c"), cmd});
+#else
+    proc->start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
+#endif
+    timer->start(120000);
+}
+
 void Backend::launchWithAccount(const QString& versionId, const QJsonObject& account) {
     const auto config = instanceConfig(versionId);
     QString javaPath = config.value("javaPath").toString().trimmed();
     if (javaPath.isEmpty()) javaPath = setting("launch/javaPath").toString().trimmed();
-    const int memoryMb = [&] {
-        const int value = config.value("memoryMb").toInt();
-        return value > 0 ? value : setting("launch/memoryMb", 4096).toInt();
-    }();
-    const int width = [&] {
-        const int value = config.value("width").toInt();
-        return value > 0 ? value : setting("launch/width", 854).toInt();
-    }();
-    const int height = [&] {
-        const int value = config.value("height").toInt();
-        return value > 0 ? value : setting("launch/height", 480).toInt();
-    }();
 
+    int minMajor = 8, maxMajor = 999, preferredMajor = 17, downloadFeature = 17;
+    QString rangeDesc;
+    resolveJavaRequirement(versionId, &minMajor, &maxMajor, &preferredMajor, &downloadFeature, &rangeDesc);
     const QString gameVersion = instanceInfo(versionId).gameVersion;
-    const int feature = recommendedJava(gameVersion);
 
     // 自动模式需要依赖扫描结果；扫描尚未结束时先等待，避免误判为“没有 Java”而重复下载
     if (javaPath.isEmpty() && m_java.scanning()) {
@@ -2336,38 +2986,228 @@ void Backend::launchWithAccount(const QString& versionId, const QJsonObject& acc
         if (major <= 0) {
             emit notice("找不到可用的 Java：" + javaPath + "，已改为自动选择运行时", true);
             javaPath.clear();
-        } else if (major < feature) {
-            const QString message = QString("Java 版本不匹配：%1 需要 Java %2，当前指定的是 Java %3。请在“设置 → Java 与启动”中切换为自动选择或下载对应运行时")
-                                        .arg(gameVersion.isEmpty() ? versionId : gameVersion)
-                                        .arg(feature).arg(major);
-            setStatus(message);
+        } else if (major < minMajor || major > maxMajor) {
+            const QString rangeText = (maxMajor >= 999) ? QStringLiteral("Java %1 或更高").arg(minMajor)
+                                                       : (minMajor == maxMajor ? QStringLiteral("Java %1").arg(minMajor)
+                                                                               : QStringLiteral("Java %1 ~ %2").arg(minMajor).arg(maxMajor));
+            const QString message = QStringLiteral("Java 版本不匹配：%1（%2）需要 %3，当前指定的是 Java %4。\n请改用自动选择 Java，或在实例设置中更换运行时。")
+                                        .arg(gameVersion.isEmpty() ? versionId : gameVersion, versionId, rangeText)
+                                        .arg(major);
+            setStatus("Java 版本不匹配");
             emit notice(message, true);
             return;
         }
     }
 
     if (javaPath.isEmpty()) {
-        const QString best = m_java.bestPathFor(feature);
-        const int bestMajor = best.isEmpty() ? 0 : m_java.majorOf(best);
-        if (!best.isEmpty() && bestMajor >= feature) {
+        const QString best = m_java.bestPathForRange(minMajor, maxMajor, preferredMajor);
+        if (!best.isEmpty()) {
             javaPath = best;
         } else {
             if (m_java.downloading()) {
-                const QString message = QString("正在下载 Java %1 运行时，请稍候再启动").arg(feature);
+                const QString message = QStringLiteral("正在下载其他 Java 运行时，请稍候再启动（%1）").arg(rangeDesc);
                 setStatus(message);
                 emit notice(message, true);
                 return;
             }
             m_pendingLaunchVersionId = versionId;
-            const QString message = QString("未找到合适的 Java %1，正在自动下载运行时，完成后将自动启动").arg(feature);
+            const QString message = QStringLiteral("未找到符合要求的 Java（%1），正在自动下载 Java %2 运行时，完成后自动启动")
+                                        .arg(rangeDesc).arg(downloadFeature);
             setStatus(message);
             emit notice(message, false);
-            m_java.download(feature);
+            m_java.download(downloadFeature);
             return;
         }
     }
-    setStatus("正在启动 " + versionId + "（" + QFileInfo(javaPath).fileName() + "）…");
-    m_launcher.launch(versionId, account, javaPath, memoryMb, width, height);
+
+    int javaMajor = m_java.majorOf(javaPath);
+    if (javaMajor <= 0) javaMajor = m_java.probeMajorSync(javaPath);
+    if (javaMajor <= 0) javaMajor = preferredMajor;
+
+    const int memoryMb = [&] {
+        const int value = config.value("memoryMb").toInt();
+        return value > 0 ? value : setting("launch/memoryMb", 4096).toInt();
+    }();
+    if (!m_java.is64BitOf(javaPath) && memoryMb > 3072) {
+        const QString msg = QStringLiteral("当前 Java 为 32 位版本，无法分配 %1 MB 内存。请换用 64 位 Java 或将内存调低至 3072 MB 以下。").arg(memoryMb);
+        setStatus(msg);
+        emit notice(msg, true);
+        return;
+    }
+
+    const qint64 availMb = availablePhysicalMemoryMb();
+    if (availMb > 0 && memoryMb > availMb + 256) {
+        emit notice(QStringLiteral("提醒：实例内存设为 %1 MB，当前系统可用物理内存约 %2 MB，游戏可能会卡顿或被系统杀死，建议调低内存。")
+                        .arg(memoryMb).arg(availMb), true);
+    }
+
+    QDir().mkpath(instanceRunDir(versionId));
+    LaunchBuildSpec spec = buildLaunchSpec(versionId, account, javaPath, javaMajor);
+
+#ifdef Q_OS_WIN
+    if (config.value("preferDiscreteGpu", true).toBool()) {
+        QSettings gpuReg(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\DirectX\\UserGpuPreferences"), QSettings::NativeFormat);
+        gpuReg.setValue(QDir::toNativeSeparators(javaPath), QStringLiteral("GpuPreference=2;"));
+    }
+#endif
+
+    const QString preCmd = config.value("preLaunchCommand").toString();
+    const QString postCmd = config.value("postLaunchCommand").toString();
+    const bool preWait = config.value("preLaunchCommandWait", true).toBool();
+    startPreLaunchCommandThen(versionId, preCmd, preWait, [this, spec, postCmd]() {
+        setStatus("正在启动 " + spec.versionId + "（Java " + QString::number(spec.javaMajor) + "）…");
+        if (m_launcher.launch(spec) && !postCmd.trimmed().isEmpty()) {
+            startPreLaunchCommandThen(spec.versionId, postCmd, false, []() {});
+        }
+    });
+}
+
+QVariantMap Backend::previewLaunchCommand(const QString& versionId) {
+    const auto account = m_accounts.current();
+    int minMajor = 8, maxMajor = 999, preferredMajor = 17, downloadFeature = 17;
+    QString rangeDesc;
+    resolveJavaRequirement(versionId, &minMajor, &maxMajor, &preferredMajor, &downloadFeature, &rangeDesc);
+    const QVariantMap cfg = instanceConfig(versionId);
+    QString javaPath = cfg.value("javaPath").toString().trimmed();
+    if (javaPath.isEmpty()) javaPath = setting("launch/javaPath").toString().trimmed();
+    if (javaPath.isEmpty()) javaPath = m_java.bestPathForRange(minMajor, maxMajor, preferredMajor);
+    if (javaPath.isEmpty()) javaPath = m_java.bestPathFor(preferredMajor);
+    if (javaPath.isEmpty()) javaPath = QStringLiteral("java");
+    int javaMajor = m_java.majorOf(javaPath);
+    if (javaMajor <= 0) javaMajor = preferredMajor;
+    LaunchBuildSpec spec = buildLaunchSpec(versionId, account, javaPath, javaMajor);
+    const LaunchCommandResult built = m_launcher.buildCommand(spec);
+    QVariantMap out;
+    out["ok"] = built.ok;
+    out["error"] = built.error;
+    out["program"] = built.program;
+    out["workingDirectory"] = built.workingDirectory;
+    out["arguments"] = built.arguments;
+    out["mainClass"] = built.mainClass;
+    out["javaPath"] = javaPath;
+    out["javaMajor"] = javaMajor;
+    out["javaRequirement"] = rangeDesc;
+    QStringList previewParts;
+    previewParts << quoteShArg(built.program);
+    for (const QString& arg : built.arguments) previewParts << quoteShArg(arg);
+    out["preview"] = previewParts.join(QLatin1Char(' '));
+    return out;
+}
+
+bool Backend::exportLaunchScript(const QString& versionId, const QString& outputDir) {
+    const auto account = m_accounts.current();
+    int minMajor = 8, maxMajor = 999, preferredMajor = 17, downloadFeature = 17;
+    resolveJavaRequirement(versionId, &minMajor, &maxMajor, &preferredMajor, &downloadFeature, nullptr);
+    const QVariantMap cfg = instanceConfig(versionId);
+    QString javaPath = cfg.value("javaPath").toString().trimmed();
+    if (javaPath.isEmpty()) javaPath = setting("launch/javaPath").toString().trimmed();
+    if (javaPath.isEmpty()) javaPath = m_java.bestPathForRange(minMajor, maxMajor, preferredMajor);
+    if (javaPath.isEmpty()) {
+        emit notice("未找到可用 Java，无法导出启动脚本", true);
+        return false;
+    }
+    int javaMajor = m_java.majorOf(javaPath);
+    if (javaMajor <= 0) javaMajor = preferredMajor;
+    const LaunchBuildSpec spec = buildLaunchSpec(versionId, account, javaPath, javaMajor);
+    const LaunchCommandResult built = m_launcher.buildCommand(spec);
+    if (!built.ok) {
+        emit notice("生成启动命令失败：" + built.error, true);
+        return false;
+    }
+    QString dir = outputDir.trimmed();
+    if (dir.isEmpty()) dir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    if (dir.isEmpty()) dir = AppPaths::dataRoot();
+    if (!QDir().mkpath(dir)) {
+        emit notice("无法创建导出目录：" + dir, true);
+        return false;
+    }
+#ifdef Q_OS_WIN
+    const QString path = dir + "/" + sanitizeFileName(versionId) + "-launch.bat";
+    QString content = QStringLiteral("@echo off\r\nchcp 65001 >nul\r\ncd /d \"%1\"\r\n\"%2\" ")
+                          .arg(built.workingDirectory, built.program);
+    for (const QString& arg : built.arguments) content += quoteBatArg(arg) + QLatin1Char(' ');
+    content += QStringLiteral("%*\r\nif errorlevel 1 pause\r\n");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) { emit notice("写入启动脚本失败：" + file.errorString(), true); return false; }
+    file.write("\xEF\xBB\xBF");
+    file.write(content.toUtf8());
+#else
+    const QString path = dir + "/" + sanitizeFileName(versionId) + "-launch.sh";
+    QString content = QStringLiteral("#!/usr/bin/env bash\ncd %1 || exit 1\nexec %2 ")
+                          .arg(quoteShArg(built.workingDirectory), quoteShArg(built.program));
+    for (const QString& arg : built.arguments) content += quoteShArg(arg) + QLatin1Char(' ');
+    content += QStringLiteral("\"$@\"\n");
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) { emit notice("写入启动脚本失败：" + file.errorString(), true); return false; }
+    file.write(content.toUtf8());
+    file.close();
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                        | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                        | QFileDevice::ReadOther | QFileDevice::ExeOther);
+#endif
+    emit notice("启动脚本已导出：" + path, false);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    return true;
+}
+
+bool Backend::isInstanceRunning(const QString& id) const {
+    return m_launcher.isRunning(id);
+}
+
+QVariantList Backend::runningInstanceIds() const {
+    QVariantList list;
+    for (const QString& id : m_launcher.runningIds()) list.append(id);
+    return list;
+}
+
+void Backend::terminateInstance(const QString& id) {
+    if (m_launcher.terminate(id)) emit notice("已发送终止信号：" + id, false);
+}
+
+void Backend::openLocalFile(const QString& path) {
+    if (path.isEmpty()) return;
+    if (!QFileInfo::exists(path)) {
+        emit notice("文件不存在：" + path, true);
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+void Backend::handleGameExited(const QString& versionId, int exitCode, bool crashed, const QString& logPath) {
+    emit runningInstancesChanged();
+    markTasksCenterDirty();
+    if (!crashed) {
+        setStatus(QStringLiteral("%1 已正常退出（退出码 %2）").arg(versionId).arg(exitCode));
+        emit notice(QStringLiteral("游戏已正常退出：%1").arg(versionId), false);
+        return;
+    }
+
+    QString analysisText = readLogTail(logPath, 512 * 1024);
+    QString crashFile;
+    const QString crashDirPath = instanceRunDir(versionId) + "/crash-reports";
+    const auto crashFiles = QDir(crashDirPath).entryInfoList({QStringLiteral("*.txt")}, QDir::Files, QDir::Time);
+    for (const QFileInfo& fi : crashFiles) {
+        if (fi.lastModified().secsTo(QDateTime::currentDateTime()) < 3600) {
+            crashFile = fi.absoluteFilePath();
+            analysisText += QLatin1Char('\n') + readLogTail(crashFile, 512 * 1024);
+            break;
+        }
+    }
+    const QVariantList findings = diagnose(analysisText);
+    QString summary;
+    if (!findings.isEmpty()) summary = findings.first().toMap().value(QStringLiteral("summary")).toString();
+    if (summary.isEmpty()) summary = QStringLiteral("游戏异常退出（退出码 %1），未匹配到已知崩溃规则，建议查看完整日志。").arg(exitCode);
+
+    QVariantMap report;
+    report[QStringLiteral("instanceId")] = versionId;
+    report[QStringLiteral("exitCode")] = exitCode;
+    report[QStringLiteral("logPath")] = logPath;
+    report[QStringLiteral("crashFile")] = crashFile;
+    report[QStringLiteral("summary")] = summary;
+    report[QStringLiteral("findings")] = findings;
+    report[QStringLiteral("logTail")] = analysisText.right(12000);
+    setStatus(versionId + " 异常退出");
+    emit gameCrashReported(report);
 }
 
 int Backend::recommendedJava(const QString& version) const {
@@ -2419,7 +3259,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 0.1.0\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 0.5.0\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();
@@ -2668,6 +3508,10 @@ void Backend::downloadFileUrls(const QStringList& urls, int index, const QString
             }
             if (actual != sha1.toLower()) {
                 QFile::remove(part);
+                if (index + 1 < urls.size()) {
+                    downloadFileUrls(urls, index + 1, target, sha1, done);
+                    return;
+                }
                 done(false, "文件校验失败（SHA1 不匹配）");
                 return;
             }
@@ -3206,6 +4050,227 @@ void Backend::resolveVersionUrl(const QString& gameVersion,
     (*step)(0);
 }
 
+void Backend::importModpackFile(const QString& localPath) {
+    QString path = localPath.trimmed();
+    if (path.startsWith(QStringLiteral("file:"))) path = QUrl(path).toLocalFile();
+    if (!QFileInfo::exists(path)) {
+        emit notice("整合包文件不存在：" + path, true);
+        return;
+    }
+    if (m_contentBusy || m_repository.busy()) {
+        emit notice("已有安装或下载任务正在进行，请等待完成后再导入整合包", true);
+        return;
+    }
+    startContentTask("正在解压并解析本地整合包…");
+    const QString base = sanitizeInstanceId(QFileInfo(path).completeBaseName());
+    QString packId = base;
+    for (int n = 2; n < 200; ++n) {
+        const bool existsOnDisk = QDir(AppPaths::versionsDir() + "/" + packId).exists()
+                                  || QDir(AppPaths::instanceDir(packId)).exists();
+        if (!existsOnDisk) break;
+        packId = base + "-" + QString::number(n);
+    }
+    const QString extractDir = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-extract";
+    const QString cachedArchive = AppPaths::dataRoot() + "/cache/modpacks/" + packId + "-local.zip";
+    const QString fallbackName = QFileInfo(path).completeBaseName();
+    QDir(extractDir).removeRecursively();
+    QDir().mkpath(extractDir);
+    QDir().mkpath(QFileInfo(cachedArchive).absolutePath());
+
+    QThreadPool::globalInstance()->start([this, path, extractDir, cachedArchive, packId, fallbackName]() {
+        QFile::remove(cachedArchive);
+        QString error;
+        if (!QFile::copy(path, cachedArchive)) error = QStringLiteral("无法复制整合包到临时缓存目录");
+        std::string zipError;
+        if (error.isEmpty() && itsl3::ZipArchive::extractAll(cachedArchive.toStdString(), extractDir.toStdString(), &zipError) < 0) {
+            error = QStringLiteral("解压失败：") + QString::fromStdString(zipError);
+        }
+        QMetaObject::invokeMethod(this, [this, error, packId, extractDir, cachedArchive, fallbackName]() {
+            if (!m_pack.active || m_pack.packId != packId) return;
+            if (!error.isEmpty()) {
+                finishPack(false, "本地整合包读取失败：" + error);
+                return;
+            }
+            m_pack.title = fallbackName;
+            m_pack.displayName = fallbackName;
+            loadLocalModpackFromZip();
+        }, Qt::QueuedConnection);
+    });
+
+    m_pack = PackTask();
+    m_pack.active = true;
+    m_pack.title = fallbackName;
+    m_pack.displayName = fallbackName;
+    m_pack.packId = packId;
+    m_pack.packSource = QStringLiteral("local");
+    m_pack.mrpackPath = cachedArchive;
+    m_pack.extractDir = extractDir;
+}
+
+void Backend::loadLocalModpackFromZip() {
+    if (!m_pack.active) return;
+    const QString root = locateModpackRoot(m_pack.extractDir, {
+        QStringLiteral("modrinth.index.json"), QStringLiteral("manifest.json"), QStringLiteral("modpack.json"),
+        QStringLiteral("mcbbs.packmeta"), QStringLiteral("mmc-pack.json")
+    });
+
+    auto beginMc = [this]() {
+        if (m_pack.gameVersion.isEmpty()) {
+            finishPack(false, "整合包未声明 Minecraft 版本");
+            return;
+        }
+        m_pack.stage = "mc";
+        setContentStatus("整合包「" + m_pack.displayName + "」：正在安装 Minecraft " + m_pack.gameVersion + "…");
+        resolveVersionUrl(m_pack.gameVersion, [this](const QString& versionUrl, const QString& error) {
+            if (!m_pack.active) return;
+            if (!error.isEmpty()) { finishPack(false, error); return; }
+            if (m_repository.busy()) { finishPack(false, "启动器正忙，无法开始安装"); return; }
+            m_repository.installVersion(m_pack.gameVersion, versionUrl, "release");
+        });
+    };
+
+    auto readJsonFile = [](const QString& path) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return QJsonObject();
+        return QJsonDocument::fromJson(f.readAll()).object();
+    };
+
+    auto readPackDir = [&](const QString& overridesCandidate) {
+        if (QDir(overridesCandidate).exists()) m_pack.overridesDir = overridesCandidate;
+        m_pack.clientOverridesDir = root + "/client-overrides";
+        if (!QDir(m_pack.clientOverridesDir).exists()) m_pack.clientOverridesDir.clear();
+        capturePackIcon(root);
+    };
+
+    // 1. Modrinth modrinth.index.json
+    if (QFileInfo::exists(root + "/modrinth.index.json")) {
+        const auto index = readJsonFile(root + "/modrinth.index.json");
+        if (index.isEmpty()) { finishPack(false, "modrinth.index.json 格式损坏"); return; }
+        const auto deps = index.value(QStringLiteral("dependencies")).toObject();
+        m_pack.gameVersion = deps.value(QStringLiteral("minecraft")).toString().trimmed();
+        m_pack.displayName = index.value(QStringLiteral("name")).toString(m_pack.displayName);
+        m_pack.files = index.value(QStringLiteral("files")).toArray();
+        if (deps.contains(QStringLiteral("fabric-loader"))) {
+            m_pack.loaderKind = QStringLiteral("fabric"); m_pack.loaderVersion = deps.value(QStringLiteral("fabric-loader")).toString();
+        } else if (deps.contains(QStringLiteral("quilt-loader"))) {
+            m_pack.loaderKind = QStringLiteral("quilt"); m_pack.loaderVersion = deps.value(QStringLiteral("quilt-loader")).toString();
+        } else if (deps.contains(QStringLiteral("neoforge"))) {
+            m_pack.loaderKind = QStringLiteral("neoforge"); m_pack.loaderVersion = deps.value(QStringLiteral("neoforge")).toString();
+        } else if (deps.contains(QStringLiteral("forge"))) {
+            m_pack.loaderKind = QStringLiteral("forge"); m_pack.loaderVersion = deps.value(QStringLiteral("forge")).toString();
+        }
+        readPackDir(root + "/overrides");
+        beginMc();
+        return;
+    }
+
+    // 2. CurseForge manifest.json（复用在线 manifest 解析，支持 overrides 自定义目录与嵌套子目录）
+    if (QFileInfo::exists(root + "/manifest.json")) {
+        m_pack.packSource = QStringLiteral("curseforge");
+        setupPackFromManifest(m_pack.displayName, QString());
+        return;
+    }
+
+    // 3. HMCL modpack.json
+    if (QFileInfo::exists(root + "/modpack.json")) {
+        const auto json = readJsonFile(root + "/modpack.json");
+        const auto packObj = json.value(QStringLiteral("modpack")).toObject();
+        m_pack.displayName = packObj.value(QStringLiteral("name")).toString(json.value(QStringLiteral("name")).toString(m_pack.displayName));
+        m_pack.gameVersion = json.value(QStringLiteral("gameVersion")).toString(json.value(QStringLiteral("minecraft")).toString()).trimmed();
+        const auto loaderObj = json.value(QStringLiteral("loader")).toObject();
+        QString ltype = loaderObj.value(QStringLiteral("type")).toString().toLower();
+        QString lver = loaderObj.value(QStringLiteral("version")).toString();
+        if (ltype.isEmpty()) {
+            for (const char* cand : {"fabric", "quilt", "forge", "neoforge"}) {
+                if (loaderObj.contains(QString::fromLatin1(cand))) {
+                    ltype = QString::fromLatin1(cand);
+                    lver = loaderObj.value(QString::fromLatin1(cand)).toString();
+                    break;
+                }
+            }
+        }
+        if (ltype == QLatin1String("vanilla")) ltype.clear();
+        m_pack.loaderKind = ltype;
+        m_pack.loaderVersion = lver;
+        const auto filesArr = json.value(QStringLiteral("files")).toArray();
+        for (const auto& fv : filesArr) {
+            const auto f = fv.toObject();
+            if (f.value(QStringLiteral("path")).toString().isEmpty()) continue;
+            QJsonObject item = f;
+            if (f.value(QStringLiteral("downloads")).isUndefined() && f.contains(QStringLiteral("url")))
+                item.insert(QStringLiteral("downloads"), QJsonArray{f.value(QStringLiteral("url")).toString()});
+            m_pack.files.append(item);
+        }
+        readPackDir(root + "/overrides");
+        if (m_pack.overridesDir.isEmpty() && (QDir(root + "/mods").exists() || QDir(root + "/config").exists())) {
+            m_pack.overridesDir = root;
+        }
+        beginMc();
+        return;
+    }
+
+    // 4. MCBBS mcbbs.packmeta（也兼容 itsl3 旧版导出）
+    if (QFileInfo::exists(root + "/mcbbs.packmeta")) {
+        const auto meta = readJsonFile(root + "/mcbbs.packmeta");
+        for (const auto& av : meta.value(QStringLiteral("addons")).toArray()) {
+            const auto a = av.toObject();
+            const QString id = a.value(QStringLiteral("id")).toString().toLower();
+            const QString ver = a.value(QStringLiteral("version")).toString();
+            if (id == QLatin1String("minecraft")) m_pack.gameVersion = ver;
+            else if (id == QLatin1String("forge") || id == QLatin1String("fabric") || id == QLatin1String("neoforge") || id == QLatin1String("quilt")) {
+                m_pack.loaderKind = id;
+                m_pack.loaderVersion = ver;
+            }
+        }
+        for (const auto& fv : meta.value(QStringLiteral("files")).toArray()) {
+            const auto f = fv.toObject();
+            QJsonObject item = f;
+            QString rel = f.value(QStringLiteral("path")).toString();
+            if (rel.isEmpty() && f.contains(QStringLiteral("filename"))) rel = QStringLiteral("mods/") + f.value(QStringLiteral("filename")).toString();
+            item.insert(QStringLiteral("path"), rel);
+            if (f.value(QStringLiteral("downloads")).isUndefined() && f.contains(QStringLiteral("url")))
+                item.insert(QStringLiteral("downloads"), QJsonArray{f.value(QStringLiteral("url")).toString()});
+            m_pack.files.append(item);
+        }
+        readPackDir(root + "/overrides");
+        beginMc();
+        return;
+    }
+
+    // 5. MultiMC mmc-pack.json + instance.cfg + .minecraft 覆盖
+    if (QFileInfo::exists(root + "/mmc-pack.json")) {
+        const auto packJson = readJsonFile(root + "/mmc-pack.json");
+        for (const auto& cv : packJson.value(QStringLiteral("components")).toArray()) {
+            const auto c = cv.toObject();
+            const QString uid = c.value(QStringLiteral("uid")).toString();
+            const QString id = c.value(QStringLiteral("id")).toString().toLower();
+            const QString ver = c.value(QStringLiteral("version")).toString();
+            if (uid == QLatin1String("net.minecraft") || id == QLatin1String("minecraft")) m_pack.gameVersion = ver;
+            else if (uid == QLatin1String("net.fabricmc.fabric-loader") || id == QLatin1String("fabric")) {
+                m_pack.loaderKind = QStringLiteral("fabric"); m_pack.loaderVersion = ver;
+            } else if (uid == QLatin1String("org.quiltmc.quilt-loader") || id == QLatin1String("quilt")) {
+                m_pack.loaderKind = QStringLiteral("quilt"); m_pack.loaderVersion = ver;
+            } else if (uid == QLatin1String("net.minecraftforge") || id == QLatin1String("forge")) {
+                m_pack.loaderKind = QStringLiteral("forge"); m_pack.loaderVersion = ver;
+            } else if (uid == QLatin1String("org.neoforged.neoforge") || id == QLatin1String("neoforge")) {
+                m_pack.loaderKind = QStringLiteral("neoforge"); m_pack.loaderVersion = ver;
+            }
+        }
+        if (QFileInfo::exists(root + "/instance.cfg")) {
+            QSettings cfg(root + "/instance.cfg", QSettings::IniFormat);
+            const QString cfgName = cfg.value(QStringLiteral("name")).toString().trimmed();
+            if (!cfgName.isEmpty()) m_pack.displayName = cfgName;
+            m_pack.jvmArgsFromPack = cfg.value(QStringLiteral("jvmArgs")).toString();
+        }
+        if (QDir(root + "/.minecraft").exists()) readPackDir(root + "/.minecraft");
+        else readPackDir(root + "/minecraft");
+        beginMc();
+        return;
+    }
+
+    finishPack(false, "无法识别的本地整合包格式（支持 Modrinth .mrpack、CurseForge zip、HMCL、MultiMC、MCBBS）");
+}
+
 void Backend::installModpack(const QString& projectId, const QString& title, const QString& slug,
                              const QString& source) {
     if (source == QLatin1String("curseforge")) {
@@ -3560,6 +4625,7 @@ void Backend::createPackVersionAndFiles() {
     ini.setValue("pack/loader", m_pack.loaderKind.isEmpty() ? QString("vanilla") : m_pack.loaderKind);
     ini.setValue("pack/loaderVersion", m_pack.loaderVersion);
     ini.setValue("pack/projectId", m_pack.projectId);
+    if (!m_pack.jvmArgsFromPack.trimmed().isEmpty()) ini.setValue("launch/jvmArgs", m_pack.jvmArgsFromPack.trimmed());
     ini.sync();
     copyDirectory(m_pack.overridesDir, instanceDir);
     copyDirectory(m_pack.clientOverridesDir, instanceDir);
@@ -3580,8 +4646,10 @@ void Backend::downloadNextPackFile() {
             return;
         }
         const auto downloads = file.value("downloads").toArray();
-        const QString url = downloads.isEmpty() ? file.value("url").toString() : downloads.first().toString();
-        if (url.isEmpty()) continue;
+        QStringList urlList;
+        for (const auto& u : downloads) if (!u.toString().isEmpty()) urlList << u.toString();
+        if (urlList.isEmpty() && !file.value("url").toString().isEmpty()) urlList << file.value("url").toString();
+        if (urlList.isEmpty()) continue;
         const QString sha1 = file.value("hashes").toObject().value("sha1").toString();
         const QString target = AppPaths::instanceDir(m_pack.packId) + "/" + relative;
         if (!sha1.isEmpty() && QFile::exists(target)) {
@@ -3600,7 +4668,7 @@ void Backend::downloadNextPackFile() {
                              .arg(m_pack.fileIndex)
                              .arg(m_pack.files.size())
                              .arg(QFileInfo(relative).fileName()));
-        downloadFile(url, target, sha1, [this](bool ok, const QString& error) {
+        downloadFileUrls(urlList, 0, target, sha1, [this](bool ok, const QString& error) {
             if (!m_pack.active) return;
             if (!ok) {
                 finishPack(false, "整合包文件下载失败：" + error);

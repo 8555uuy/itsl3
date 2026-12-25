@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.4.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.5.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>
@@ -26,8 +26,13 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 - authlib-injector 外置登录认证，密码不保存；Windows 下令牌使用 DPAPI 加密
 - 账号皮肤站头像：外置账号按皮肤站 `/avatar/player/<角色名>` 拉取并裁剪为圆形缓存，显示在右上角胶囊与账号列表；离线账号回退首字母
 - 默认简体中文：实例未指定语言时自动写入 `options.txt` 的 `lang:zh_cn`（1.10 及更早为 `zh_CN`），不覆盖玩家在游戏内改过的语言；新版参数格式同时附带 `--lang zh_cn`
-- Java 运行时管理（借鉴 PCL2）：自动扫描 PATH / JAVA_HOME / 常见安装目录与启动器下载目录，列出各 Java 版本、厂商与来源，点击即可设默认，默认“自动选择”按实例 MC 版本匹配；设置页可一键下载 Java 8 / 17 / 21（Eclipse Temurin JRE，保存到数据目录 `runtimes`，SHA-256 校验，显示下载进度）
-- 启动前 Java 校验：无匹配 Java 时自动下载对应运行时并在完成后自动启动；手动指定的 Java 路径无效时提示并回退自动选择，版本过低时明确阻止启动并给出处理建议
+- Java 运行时管理（借鉴 PCL2）：自动扫描 PATH / JAVA_HOME / 常见安装目录与启动器下载目录，列出各 Java 版本、位数（32/64 位）、厂商与来源，点击即可设默认；设置页可一键下载 Java 8 / 11 / 16 / 17 / 21（Eclipse Temurin JRE，保存到数据目录 `runtimes`，SHA-256 校验，显示下载进度）
+- **PCL2 式 Java 版本区间**：按 `javaVersion` / MC 版本推导主版本上下限区间，自动选择区间内最优 Java（支持 `downloadFeature` 映射到 8/11/16/17/21）；显式指定的 Java 低于下限或高于上限均拦截并给出原因；32 位 Java 配大于 3072 MB 内存时拦截；自动检测系统可用物理内存并提醒
+- **托管式游戏进程与崩溃自动诊断**：游戏日志实时写入 `logs/<实例>-<时间>.log`（窗口/控制台不再丢日志），关闭启动器不杀游戏；非零退出或异常退出时自动收集日志尾部与最新 `crash-reports/*.txt` 匹配崩溃规则，弹出崩溃诊断窗口（摘要、修复建议、打开完整日志、一键校验修复、转到诊断页）；首页与实例列表显示“运行中”徽标并支持一键终止
+- **实例高级启动参数**：全局与实例双层 JVM/游戏参数合并覆盖、GC 选择（自动/G1/ZGC/不指定）、`log4j2` 修复参数、自动进服（`--server` / Quick Play）、离线皮肤与披风、启动前/启动后自定义命令（前命令失败中止启动）、启动时最小化启动器、独显优先（Windows `GpuPreference`）、可用内存提醒；支持**预览完整启动命令**与**导出 `.bat` / `.sh` 启动脚本**
+- **版本隔离可开关**：默认开启（独立游戏目录），关闭后存档/Mod 等使用 `versions/<id>`，而 natives 始终按实例隔离避免多实例冲突；实例路径含 `!` / `;` 时提前预警
+- **Mod 管理与更新增强**：支持解析 Fabric / Quilt / NeoForge / Forge（mods.toml、neoforge.mods.toml、fabric.mod.json、quilt.mod.json、mcmod.info）元数据与图标并异步扫描；Modrinth 按 SHA-1 检查更新、一键更新全部、多候选下载源与哈希失败自动换源；支持多选批量启用/禁用/删除、导入本地 `.jar` 与拖入 `.jar` 安装
+- **整合包全格式闭环**：导出默认标准 **Modrinth `.mrpack`**（附 sha1/sha512 索引，Modrinth 反查不到的 Mod 自动放入 `overrides/mods/` 保底自包含），也可选经典 MCBBS zip；导入支持本地或拖拽 Modrinth `.mrpack`、CurseForge zip、HMCL、MultiMC、MCBBS 五种格式（后台解压不阻塞界面）
 - 版本管理（借鉴 PCL2）：实例“更多”菜单支持收藏（置顶）、重命名、复制与删除；重命名同步修改 `versions` / `instances` 目录名、版本 JSON 与继承该版本的加载器实例引用，保留存档 / Mod / 配置；复制生成独立 `<id>-copy` 副本并清除自定义名称与收藏；删除前二次确认并列出将删除的目录，被其他加载器实例继承的基础版本会被拒绝删除以避免破坏依赖
 - 文件校验与修复：按合并后的版本 JSON 检查客户端 jar、全部库与 natives 分类器、资源索引与全部资源对象；缺失或 SHA-1 不匹配的文件从官方 / 镜像源重新下载并校验，重新解压旧版 natives；实例页显示进度、修复数量与失败清单
 - 内存和分辨率设置、版本对应 Java 推荐
@@ -47,7 +52,7 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 
 ## 尚未完成（后续迭代）
 
-NeoForge 整合包与 Quilt 启动实测；CurseForge 与国内来源；更新包签名校验（当前仅校验 SHA-256）；首页资讯 / 背景、陶瓦联机、插件加载器；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。
+NeoForge 整合包与 Quilt 启动实测；CurseForge 在线 API 搜索（本地 CurseForge 整合包导入已支持）；首页资讯、更多官方插件；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。更新包已支持 SHA-256 与 Ed25519 数字签名校验。
 
 Forge 安装与暂停目前只支持取消；其他 Forge 版本组合尚未逐一实测。
 
@@ -127,12 +132,13 @@ bash scripts/build-core.sh
   "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1",
   "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip",
   "sha256": "安装包的 SHA-256（必须，缺失时只能手动下载）",
+  "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
   "size": 44000000,
   "mandatory": false
 }
 ```
 
-发布流程：交叉编译或 Windows 本机编译 → 打包 `itsl3-<版本>-win64.zip`（顶层目录 `itsl3-win64/`）→ 在 GitHub 创建 Release 并上传 → 计算 `sha256sum` → 更新 `update.json` 推送。启动器会下载安装包、校验 SHA-256、解压覆盖程序目录并重启；程序目录不可写（例如装在 `Program Files`）时会改为打开发布页。
+发布流程：交叉编译或 Windows 本机编译 → 打包 `itsl3-<版本>-win64.zip`（顶层目录 `itsl3-win64/`）→ 在 GitHub 创建 Release 并上传 → 计算 `sha256sum` 并用发布私钥对安装包原始字节做 Ed25519 签名 → 更新 `update.json` 推送。启动器会下载安装包、校验 SHA-256 与 Ed25519 签名（公钥内置在程序中）、解压覆盖程序目录并重启；程序目录不可写（例如装在 `Program Files`）时会改为打开发布页。
 
 
 ## 插件系统（QML 声明式插件）

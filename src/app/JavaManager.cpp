@@ -10,6 +10,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QStringList>
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
@@ -80,6 +82,8 @@ QVariantList JavaManager::list() const {
             {"major", entry.major},
             {"vendor", entry.vendor},
             {"source", entry.source},
+            {"is64Bit", entry.is64Bit},
+            {"arch", entry.is64Bit ? QStringLiteral("x64") : QStringLiteral("x86")},
             {"managed", isManaged(entry.path)}
         });
     }
@@ -113,33 +117,78 @@ int JavaManager::majorOf(const QString& path) const {
 }
 
 QString JavaManager::bestPathFor(int feature) const {
-    std::vector<int> majors;
-    majors.reserve(static_cast<size_t>(m_entries.size()));
-    for (const auto& entry : m_entries) majors.push_back(entry.major);
-    const int index = itsl3::JavaRuntime::selectBestIndex(majors, feature);
-    if (index < 0 || index >= m_entries.size()) return {};
-    return m_entries.at(index).path;
+    return bestPathForRange(feature, 999, feature);
 }
 
-int JavaManager::probeMajorSync(const QString& path, QString* version, QString* vendor) const {
+QString JavaManager::bestPathForRange(int minMajor, int maxMajor, int preferredMajor) const {
+    int bestScore = -1;
+    QString bestPath;
+    for (const auto& entry : m_entries) {
+        if (entry.major < minMajor || entry.major > maxMajor || entry.major <= 0) continue;
+        const int distance = std::abs(entry.major - preferredMajor);
+        int score = 0;
+        if (entry.major == preferredMajor) score = entry.is64Bit ? 10000 : 8000;
+        else score = (entry.is64Bit ? 5000 : 1000) - distance * 10;
+        // 同分时优先官方下载的运行时
+        if (isManaged(entry.path)) score += 5;
+        if (score > bestScore) {
+            bestScore = score;
+            bestPath = entry.path;
+        }
+    }
+    return bestPath;
+}
+
+bool JavaManager::is64BitOf(const QString& path) const {
+    const QString target = normalizePath(path);
+    for (const auto& entry : m_entries) {
+        if (samePath(entry.path, target)) return entry.is64Bit;
+    }
+    bool is64 = true;
+    probeMajorSync(path, nullptr, nullptr, &is64);
+    return is64;
+}
+
+int JavaManager::probeMajorSync(const QString& path, QString* version, QString* vendor, bool* is64Bit) const {
     const QFileInfo info(path.trimmed());
     if (path.trimmed().isEmpty() || !info.exists() || !info.isFile()) return 0;
-    QProcess process;
+    auto runOnce = [](const QString& exe, const QStringList& args, QString* outText) {
+        QProcess process;
 #ifdef Q_OS_WIN
-    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) { args->flags |= 0x08000000; });
+        process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) { args->flags |= 0x08000000; });
 #endif
-    process.start(info.absoluteFilePath(), {"-version"});
-    if (!process.waitForStarted(3000)) return 0;
-    if (!process.waitForFinished(5000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return 0;
+        process.start(exe, args);
+        if (!process.waitForStarted(3000)) return false;
+        if (!process.waitForFinished(8000)) {
+            process.kill();
+            process.waitForFinished(500);
+            return false;
+        }
+        *outText = QString::fromLocal8Bit(process.readAllStandardError() + process.readAllStandardOutput());
+        return true;
+    };
+    auto detect64 = [](const QString& text) {
+        static const QRegularExpression archRe(QStringLiteral("os\\.arch\\s*=\\s*([^\\s]+)"));
+        const auto m = archRe.match(text);
+        if (m.hasMatch()) {
+            const QString arch = m.captured(1).toLower();
+            if (arch == QLatin1String("x86") || arch == QLatin1String("i386") || arch == QLatin1String("i686")) return false;
+            return true;
+        }
+        if (text.contains(QStringLiteral("64-Bit"), Qt::CaseInsensitive)) return true;
+        if (text.contains(QStringLiteral("32-Bit"), Qt::CaseInsensitive)) return false;
+        return true;
+    };
+    QString text;
+    if (!runOnce(info.absoluteFilePath(), {"-XshowSettings:properties", "-version"}, &text)
+        || !itsl3::JavaRuntime::parseVersionOutput(text.toStdString()).valid()) {
+        if (!runOnce(info.absoluteFilePath(), {"-version"}, &text)) return 0;
     }
-    const QByteArray output = process.readAllStandardError() + process.readAllStandardOutput();
-    const auto parsed = itsl3::JavaRuntime::parseVersionOutput(output.toStdString());
+    const auto parsed = itsl3::JavaRuntime::parseVersionOutput(text.toStdString());
     if (!parsed.valid()) return 0;
     if (version) *version = QString::fromStdString(parsed.version);
     if (vendor) *vendor = QString::fromStdString(parsed.vendor);
+    if (is64Bit) *is64Bit = detect64(text);
     return parsed.major;
 }
 
@@ -308,8 +357,10 @@ void JavaManager::probeNext() {
         if (ok) {
             const auto parsed = itsl3::JavaRuntime::parseVersionOutput(output.toStdString());
             if (parsed.valid()) {
+                bool is64 = !output.contains("os.arch = x86\n") && !output.contains("os.arch = x86\r")
+                            && !output.contains("32-Bit");
                 addEntry({candidate.path, QString::fromStdString(parsed.version), parsed.major,
-                          QString::fromStdString(parsed.vendor), candidate.source});
+                          QString::fromStdString(parsed.vendor), candidate.source, is64});
                 emit changed();
             }
         }
@@ -328,8 +379,8 @@ void JavaManager::probeNext() {
 }
 
 void JavaManager::download(int feature) {
-    if (feature != 8 && feature != 17 && feature != 21) {
-        emit downloadFinished(false, {}, "仅支持下载 Java 8 / 17 / 21 运行时");
+    if (feature != 7 && feature != 8 && feature != 11 && feature != 16 && feature != 17 && feature != 21) {
+        emit downloadFinished(false, {}, "仅支持下载 Java 7 / 8 / 11 / 16 / 17 / 21 运行时");
         return;
     }
     if (m_downloading) {
@@ -339,7 +390,7 @@ void JavaManager::download(int feature) {
     const QString existing = runtimeExecutable(feature);
     if (QFileInfo::exists(existing) && probeMajorSync(existing) == feature) {
         // 已安装且可执行，直接复用，避免重复下载
-        Entry entry{normalizePath(existing), {}, feature, "Eclipse Adoptium", "已下载"};
+        Entry entry{normalizePath(existing), {}, feature, "Eclipse Adoptium", "已下载", true};
         QString version, vendor;
         probeMajorSync(existing, &version, &vendor);
         entry.version = version;
@@ -390,6 +441,13 @@ void JavaManager::download(int feature) {
             return;
         }
         m_asset = asset;
+        m_packageCandidates.clear();
+        m_packageCandidates.append(asset.url);
+        if (asset.url.startsWith(QStringLiteral("https://github.com/"))) {
+            // 直连 GitHub 下载失败时的加速回退源（保留官方 SHA-256 校验）
+            m_packageCandidates.append(QStringLiteral("https://gh-proxy.com/") + asset.url);
+        }
+        m_packageCandidateIndex = 0;
         startPackageDownload();
     });
 }
@@ -415,7 +473,9 @@ void JavaManager::startPackageDownload() {
     }
     setStatus("正在下载 Java " + QString::number(m_downloadFeature) + " 运行时…");
 
-    QNetworkRequest request{QUrl(m_asset.url)};
+    const QString packageUrl = m_packageCandidates.value(m_packageCandidateIndex, m_asset.url);
+    if (m_packageCandidateIndex > 0) setStatus("直连下载较慢，正在尝试备用加速源下载 Java " + QString::number(m_downloadFeature) + "…");
+    QNetworkRequest request{QUrl(packageUrl)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, "itsl3/0.2.0");
     request.setTransferTimeout(60000);
@@ -446,6 +506,11 @@ void JavaManager::startPackageDownload() {
             m_downloadFile = nullptr;
         }
         if (error != QNetworkReply::NoError) {
+            if (m_packageCandidateIndex + 1 < m_packageCandidates.size()) {
+                ++m_packageCandidateIndex;
+                QTimer::singleShot(0, this, [this]() { startPackageDownload(); });
+                return;
+            }
             failDownload("下载 Java 运行时失败：" + errorText);
             return;
         }
@@ -464,6 +529,11 @@ void JavaManager::startPackageDownload() {
             check.close();
             const QString actual = QString::fromLatin1(hash.result().toHex());
             if (actual != m_asset.sha256.toLower()) {
+                if (m_packageCandidateIndex + 1 < m_packageCandidates.size()) {
+                    ++m_packageCandidateIndex;
+                    QTimer::singleShot(0, this, [this]() { startPackageDownload(); });
+                    return;
+                }
                 failDownload("Java 运行时校验失败（SHA-256 不匹配），已删除损坏文件");
                 return;
             }
@@ -553,7 +623,7 @@ void JavaManager::finishDownload(const QString& path) {
         failDownload("下载的 Java 运行时无法执行：" + path);
         return;
     }
-    Entry entry{normalizePath(path), version, major, vendor.isEmpty() ? QStringLiteral("Eclipse Adoptium") : vendor, "已下载"};
+    Entry entry{normalizePath(path), version, major, vendor.isEmpty() ? QStringLiteral("Eclipse Adoptium") : vendor, "已下载", true};
     addEntry(entry);
     sortEntries();
     emit changed();

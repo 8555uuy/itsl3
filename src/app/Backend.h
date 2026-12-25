@@ -18,6 +18,7 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QMap>
 #include <functional>
 #include <memory>
 
@@ -69,8 +70,14 @@ class Backend : public QObject {
     Q_PROPERTY(bool hasUnreadAnnouncements READ hasUnreadAnnouncements NOTIFY announcementsChanged)
     Q_PROPERTY(QString announcementsStatus READ announcementsStatus NOTIFY announcementsChanged)
     Q_PROPERTY(PluginManager* pluginManager READ pluginManager CONSTANT)
+    Q_PROPERTY(QVariantList runningInstanceIds READ runningInstanceIds NOTIFY runningInstancesChanged)
+    Q_PROPERTY(bool modUpdatesChecking READ modUpdatesChecking NOTIFY modUpdatesStateChanged)
+    Q_PROPERTY(int modUpdatesProgress READ modUpdatesProgress NOTIFY modUpdatesStateChanged)
 public:
     PluginManager* pluginManager() { return m_plugins.get(); }
+    QVariantList runningInstanceIds() const;
+    bool modUpdatesChecking() const { return m_modUpdatesChecking; }
+    int modUpdatesProgress() const { return m_modUpdatesProgress; }
     explicit Backend(QObject* parent = nullptr);
     ~Backend() override;
     VersionRepository* repository() { return &m_repository; }
@@ -167,11 +174,18 @@ public:
     Q_INVOKABLE QString readTextFile(const QString& path) const;
     Q_INVOKABLE QString readLatestLog() const;
 
-    // 实例设置（覆盖全局 Java / 内存 / 分辨率 / 启动账户）
+    // 实例设置（覆盖全局 Java / 内存 / 分辨率 / 启动账户及高级启动参数）
     Q_INVOKABLE QVariantMap instanceConfig(const QString& id) const;
     Q_INVOKABLE bool saveInstanceConfig(const QString& id, const QString& name, const QString& javaPath,
                                         int memoryMb, int width, int height, const QString& accountId = {});
-    // 导出整合包（MCBBS 整合包标准，PCL2 / HMCL 可导入）
+    Q_INVOKABLE bool saveInstanceExtras(const QString& id, const QVariantMap& values);
+    Q_INVOKABLE QVariantMap previewLaunchCommand(const QString& versionId);
+    Q_INVOKABLE bool exportLaunchScript(const QString& versionId, const QString& outputDir);
+    Q_INVOKABLE bool isInstanceRunning(const QString& id) const;
+    Q_INVOKABLE void terminateInstance(const QString& id);
+    Q_INVOKABLE void openLocalFile(const QString& path);
+    // 导入本地整合包文件（.mrpack / CurseForge zip / HMCL / MultiMC / MCBBS）
+    Q_INVOKABLE void importModpackFile(const QString& localPath);
     Q_INVOKABLE QVariantList exportPackItems(const QString& id) const;
     Q_INVOKABLE bool exportModpack(const QString& id, const QString& outputDir, const QString& packName,
                                    const QString& packVersion, const QVariantMap& options);
@@ -191,6 +205,15 @@ public:
     Q_INVOKABLE QString copyInstance(const QString& id);
     Q_INVOKABLE bool deleteInstance(const QString& id);
     Q_INVOKABLE void toggleFavorite(const QString& id);
+    // Mod 管理增强
+    Q_INVOKABLE void scanInstanceMods(const QString& id);
+    Q_INVOKABLE QVariantList cachedInstanceMods(const QString& id) const;
+    Q_INVOKABLE void checkModUpdates(const QString& id);
+    Q_INVOKABLE void updateInstanceMods(const QString& id, const QStringList& files = QStringList());
+    Q_INVOKABLE QVariantMap modUpdatesFor(const QString& id) const;
+    Q_INVOKABLE bool setModsEnabledBatch(const QString& id, const QStringList& files, bool enabled);
+    Q_INVOKABLE int deleteInstanceModsBatch(const QString& id, const QStringList& files);
+    Q_INVOKABLE int installLocalModFiles(const QString& id, const QStringList& paths);
     Q_INVOKABLE void repairInstance(const QString& id);
     Q_INVOKABLE void dismissRepair();
 
@@ -262,6 +285,12 @@ signals:
     void tasksCenterChanged();
     void exportChanged();
     void backupChanged();
+    void runningInstancesChanged();
+    void gameCrashReported(const QVariantMap& report);
+    void minimizeWindowRequested();
+    void instanceModsChanged(const QString& instanceId);
+    void modUpdatesChanged(const QString& instanceId);
+    void modUpdatesStateChanged();
 
 private:
     struct ContentTarget {
@@ -305,6 +334,8 @@ private:
         QString iconUrl;
         QJsonArray files;
         bool manifestResolved = false;
+        QString packRootDir;
+        QString jvmArgsFromPack;
         int fileIndex = 0;
         int downloadedFiles = 0;
     };
@@ -404,6 +435,20 @@ private:
     QStringList settingIdList(const QString& key) const;
     void saveSettingIdList(const QString& key, const QStringList& ids);
     QString loaderVersionFor(const QString& instanceId, const QString& loader) const;
+    LaunchBuildSpec buildLaunchSpec(const QString& versionId, const QJsonObject& account,
+                                    const QString& javaPath, int javaMajor) const;
+    void resolveJavaRequirement(const QString& versionId, int* minMajor, int* maxMajor,
+                                int* preferredMajor, int* downloadFeature, QString* desc) const;
+    void startPreLaunchCommandThen(const QString& versionId, const QString& command, bool wait, std::function<void()> next);
+    void handleGameExited(const QString& versionId, int exitCode, bool crashed, const QString& logPath);
+    void loadLocalModpackFromZip();
+    bool exportLegacyMcbbsPack(const QString& id, const QString& outputDir, const QString& packName,
+                               const QString& packVersion, const QVariantMap& options);
+    bool m_modUpdatesChecking = false;
+    int m_modUpdatesProgress = 0;
+    QHash<QString, QVariantMap> m_modUpdatesByInstance; // instanceId -> (fileName -> updateInfo map)
+    QMap<QString, QVariantList> m_modListCache;
+    QHash<QString, int> m_modScanGenerations;
 
     AccountStore m_accounts;
     VersionRepository m_repository;
@@ -439,6 +484,7 @@ private:
     int m_msGeneration = 0;
     QTimer* m_msTimer = nullptr;
     QString m_pendingLaunchVersionId;
+    QString m_lastAttemptedLaunchId;
     QString m_waitScanVersionId;
     // 启动前自动文件完整性检查（PCL2 式）：检查完成后自动继续启动
     bool m_fileCheckPending = false;

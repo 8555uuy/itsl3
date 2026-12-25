@@ -27,11 +27,13 @@ public:
     void scan();
     void download(int feature);
     QString bestPathFor(int feature) const;
+    QString bestPathForRange(int minMajor, int maxMajor, int preferredMajor) const;
     int majorOf(const QString& path) const;
     bool isManaged(const QString& path) const;
     QString runtimeDir(int feature) const;
     QString runtimeExecutable(int feature) const;
-    int probeMajorSync(const QString& path, QString* version = nullptr, QString* vendor = nullptr) const;
+    int probeMajorSync(const QString& path, QString* version = nullptr, QString* vendor = nullptr, bool* is64Bit = nullptr) const;
+    bool is64BitOf(const QString& path) const;
 
 signals:
     void changed();
@@ -46,6 +48,7 @@ private:
     struct Candidate {
         QString path;
         QString source;
+        bool is64Bit = true;
     };
     struct Entry {
         QString path;
@@ -53,6 +56,7 @@ private:
         int major = 0;
         QString vendor;
         QString source;
+        bool is64Bit = true;
     };
 
     void probeNext();
@@ -84,6 +88,8 @@ private:
     JavaCatalogAsset m_asset;
     QString m_archivePath;
     QString m_partPath;
+    QStringList m_packageCandidates;
+    int m_packageCandidateIndex = 0;
     QNetworkReply* m_reply = nullptr;
     QFile* m_downloadFile = nullptr;
 };

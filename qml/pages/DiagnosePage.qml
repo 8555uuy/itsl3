@@ -8,6 +8,11 @@ Item {
     property var theme
     property var results: []
 
+    function loadExternal(text) {
+        logArea.text = text || ""
+        results = backend.diagnose(logArea.text)
+    }
+
     ColumnLayout {
         Layout.maximumWidth: 100000
         anchors.fill: parent

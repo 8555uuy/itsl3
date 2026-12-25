@@ -1,206 +1,190 @@
 #include "GameLauncher.h"
 #include "AppPaths.h"
-#include "LaunchRules.h"
-#include "VersionJson.h"
 #include "launch/LaunchHookRegistry.h"
-#include <QDateTime>
-#include <QDir>
-#include <QFile>
+#include "launch/NativesExtractor.h"
 #include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QProcess>
 #include <QProcessEnvironment>
-#include <QRegularExpression>
-#include <QSettings>
-#include <QSaveFile>
-
-namespace {
-// 1.20.1 等客户端不识别 --lang 启动参数，需通过 options.txt 的 lang 项设置默认语言；
-// 1.11（16w32a）起语言代码是小写 zh_cn，更早版本使用大写 zh_CN。
-QString defaultLanguageCode(const QJsonObject& json) {
-    const QString releaseTime = json.value("releaseTime").toString();
-    if (!releaseTime.isEmpty() && releaseTime < "2016-11-11") return QStringLiteral("zh_CN");
-    return QStringLiteral("zh_cn");
-}
-
-// 仅在实例 options.txt 未指定 lang 时补上简体中文，尊重玩家之后在游戏内改过的语言
-void ensureDefaultLanguage(const QString& instanceDir, const QString& code) {
-    const QString path = instanceDir + "/options.txt";
-    QFile file(path);
-    QString content;
-    if (file.exists()) {
-        if (!file.open(QIODevice::ReadOnly)) return;
-        content = QString::fromUtf8(file.readAll());
-        file.close();
-        static const QRegularExpression langLine(QStringLiteral("(?m)^lang:.*$"));
-        if (langLine.match(content).hasMatch()) return;
-        if (!content.isEmpty() && !content.endsWith('\n')) content += '\n';
-    }
-    content += "lang:" + code + "\n";
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly)) return;
-    out.write(content.toUtf8());
-    out.commit();
-}
-}
 
 GameLauncher::GameLauncher(QObject* parent) : QObject(parent) {}
 
-QStringList GameLauncher::argumentValues(const QJsonArray& arguments, const QHash<QString, bool>& features) {
-    QStringList result;
-    for (const auto& value : arguments) {
-        if (value.isString()) {
-            result << value.toString();
-            continue;
+GameLauncher::~GameLauncher() {
+    detachAll();
+}
+
+LaunchCommandResult GameLauncher::buildCommand(const LaunchBuildSpec& spec, QStringList* environmentOverrides) const {
+    LaunchCommandResult result = LaunchCommandBuilder::build(spec);
+    if (!result.ok) return result;
+
+    QHash<QString, QString> hookEnv;
+    if (m_hooks && !m_hooks->isEmpty()) {
+        LaunchHookContext hookContext;
+        hookContext.versionId = spec.versionId;
+        hookContext.gameVersion = spec.gameVersion.isEmpty() ? spec.versionId : spec.gameVersion;
+        hookContext.instanceDir = spec.instanceDir;
+        hookContext.javaPath = spec.javaPath;
+        hookContext.account = spec.account;
+        QString hookError;
+        if (!m_hooks->applyToArguments(result.arguments, result.mainClass, hookContext, hookError, hookEnv)) {
+            result.ok = false;
+            result.error = hookError;
+            return result;
         }
-        const auto object = value.toObject();
-        if (!LaunchRules::allow(object.value("rules").toArray(), features)) continue;
-        const auto item = object.value("value");
-        if (item.isString()) result << item.toString();
-        else if (item.isArray()) {
-            for (const auto& entry : item.toArray()) result << entry.toString();
+    }
+    if (environmentOverrides) {
+        environmentOverrides->clear();
+        for (auto it = hookEnv.constBegin(); it != hookEnv.constEnd(); ++it) {
+            environmentOverrides->append(it.key() + QLatin1Char('=') + it.value());
         }
     }
     return result;
 }
 
-bool GameLauncher::launch(const QString& versionId, const QJsonObject& account,
-                          const QString& javaPath, int memoryMb, int width, int height) {
+bool GameLauncher::launch(const LaunchBuildSpec& spec) {
     const auto fail = [this](const QString& message) {
         emit startFailed(message);
         return false;
     };
-    if (account.isEmpty()) return fail("请先创建并选择一个账号");
-    if (versionId.isEmpty()) return fail("请先选择已安装的实例");
-    // 加载器版本（Fabric / Quilt 等）含 inheritsFrom，先合并父版本得到完整版本描述
-    QString resolveError;
-    const auto json = VersionJson::resolve(AppPaths::versionsDir(), versionId, &resolveError);
-    if (json.isEmpty()) return fail(resolveError.isEmpty() ? "版本 JSON 不存在，请重新安装实例" : resolveError);
-    const QString mainClass = json.value("mainClass").toString();
-    if (mainClass.isEmpty()) return fail("版本 JSON 缺少 mainClass");
-    const QString jarId = VersionJson::clientJarId(json, versionId);
+    if (isRunning(spec.versionId)) return fail(QStringLiteral("实例正在运行中，请先关闭当前游戏窗口再启动：") + spec.versionId);
 
-    const QString versionDir = AppPaths::versionsDir() + "/" + jarId;
-    // 外部引用实例（导入时选择"直接使用原目录"）在原目录运行游戏
-    QString instanceDir = AppPaths::instancesDir() + "/" + versionId;
-    {
-        const QSettings ini(AppPaths::instanceConfigPath(versionId), QSettings::IniFormat);
-        const QString externalRun = ini.value("external/runDir").toString();
-        if (!externalRun.isEmpty() && QDir(externalRun).exists()) instanceDir = externalRun;
-    }
-    const QString nativesDir = versionDir + "/natives";
-    for (const auto& dir : {instanceDir, instanceDir + "/mods", instanceDir + "/config",
-                            instanceDir + "/saves", instanceDir + "/resourcepacks", instanceDir + "/shaderpacks", nativesDir}) {
-        QDir().mkpath(dir);
-    }
-    const QString languageCode = defaultLanguageCode(json);
-    ensureDefaultLanguage(instanceDir, languageCode);
-
-    // 我们始终传入窗口宽高，对应官方的 has_custom_resolution 特性
-    const QHash<QString, bool> features{{"has_custom_resolution", true}};
-    QStringList classPath;
-    for (const auto& value : json.value("libraries").toArray()) {
-        const auto library = value.toObject();
-        if (!LaunchRules::libraryAllowed(library, features)) continue;
-        QString path = library.value("downloads").toObject().value("artifact").toObject().value("path").toString();
-        if (path.isEmpty()) path = VersionJson::mavenPath(library.value("name").toString());
-        if (!path.isEmpty()) classPath << AppPaths::librariesDir() + "/" + path;
-    }
-    const QString mainJar = versionDir + "/" + jarId + ".jar";
-    if (QFile::exists(mainJar)) classPath << mainJar;
-#ifdef Q_OS_WIN
-    const QString separator = ";";
-#else
-    const QString separator = ":";
-#endif
-
-    const QString logPath = AppPaths::logsDir() + "/" + versionId + "-"
-        + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss") + ".log";
-    const QString playerName = account.value("name").toString();
-    const QString uuid = account.value("uuid").toString();
-    const QString token = account.value("token").toString("0");
-    const QString accountType = account.value("type").toString("offline");
-    const QString userType = accountType == "microsoft" ? "msa" : (accountType == "external" ? "mojang" : "offline");
-    const QString assetIndex = json.value("assetIndex").toObject().value("id").toString(json.value("assets").toString());
-
-    QHash<QString, QString> variables{
-        {"auth_player_name", playerName}, {"auth_session", token}, {"auth_uuid", uuid},
-        {"auth_access_token", token}, {"user_type", userType}, {"user_properties", "{}"},
-        {"version_name", versionId}, {"game_directory", instanceDir},
-        {"assets_root", AppPaths::assetsDir()}, {"game_assets", AppPaths::assetsDir() + "/virtual/legacy"},
-        {"assets_index_name", assetIndex}, {"version_type", json.value("type").toString("release")},
-        {"resolution_width", QString::number(width)}, {"resolution_height", QString::number(height)},
-        {"natives_directory", nativesDir}, {"launcher_name", "itsl3"}, {"launcher_version", "0.2.0"},
-        {"library_directory", AppPaths::librariesDir()}, {"classpath_separator", separator},
-        {"classpath", classPath.join(separator)}
-    };
-    const auto expand = [&variables](QString value) {
-        for (auto it = variables.begin(); it != variables.end(); ++it) value.replace("${" + it.key() + "}", it.value());
-        return value;
-    };
-
-    QStringList arguments{"-Xms" + QString::number(qBound(256, memoryMb / 4, 1024)) + "m",
-                          "-Xmx" + QString::number(qMax(512, memoryMb)) + "m"};
-    const auto argumentsObject = json.value("arguments").toObject();
-    if (argumentsObject.contains("jvm")) {
-        for (auto value : argumentValues(argumentsObject.value("jvm").toArray(), features)) arguments << expand(value);
-    } else {
-        arguments << "-Djava.library.path=" + nativesDir << "-cp" << classPath.join(separator);
-    }
-    if (account.value("type").toString() == "external") {
-        const QString authlib = account.value("authlibPath").toString();
-        const QString server = account.value("server").toString();
-        if (!QFile::exists(authlib)) return fail("外置登录需要有效的 authlib-injector.jar，请在账号设置中配置");
-        arguments.prepend("-javaagent:" + authlib + "=" + server);
-    }
-    arguments << mainClass;
-    if (argumentsObject.contains("game")) {
-        bool hasLang = false;
-        for (auto value : argumentValues(argumentsObject.value("game").toArray(), features)) {
-            const auto expanded = expand(value);
-            if (expanded == "--lang") hasLang = true;
-            arguments << expanded;
-        }
-        // 尚未识别 --lang 的版本会忽略该参数，实际默认语言由上面的 options.txt lang 项保证
-        if (!hasLang) arguments << "--lang" << languageCode;
-    } else {
-        const auto legacy = json.value("minecraftArguments").toString().split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-        for (auto value : legacy) arguments << expand(value);
+    QString nativesError;
+    if (!NativesExtractor::extract(spec.resolvedJson, spec.librariesDir, spec.nativesDir, &nativesError)) {
+        return fail(QStringLiteral("游戏本地库（natives）准备失败，请点击“校验并修复文件”后重试：\n") + nativesError);
     }
 
-    QHash<QString, QString> hookEnv;
-    if (m_hooks) {
-        LaunchHookContext hookContext;
-        hookContext.versionId = versionId;
-        hookContext.gameVersion = json.value("inheritsFrom").toString(json.value("id").toString(versionId));
-        hookContext.instanceDir = instanceDir;
-        hookContext.javaPath = javaPath;
-        hookContext.account = account;
-        QString hookError;
-        if (!m_hooks->applyToArguments(arguments, mainClass, hookContext, hookError, hookEnv)) {
-            return fail(hookError);
-        }
+    // 语言与离线皮肤写入属于启动期副作用，预览/导出脚本不会修改玩家文件
+    LaunchCommandBuilder::ensureDefaultLanguage(spec.instanceDir, LaunchCommandBuilder::defaultLanguageCode(spec.resolvedJson));
+    if (!spec.offlineSkinPng.trimmed().isEmpty() && QFileInfo::exists(spec.offlineSkinPng)) {
+        LaunchCommandBuilder::applyOfflineSkinPack(spec.instanceDir, spec.offlineSkinPng, spec.offlineSkinSlim,
+                                                   LaunchCommandBuilder::resourcePackFormat(spec.resolvedJson), nullptr);
+    }
+
+    QStringList envOverrides;
+    const LaunchCommandResult cmd = buildCommand(spec, &envOverrides);
+    if (!cmd.ok) return fail(cmd.error);
+
+    auto session = std::make_shared<Session>();
+    session->logPath = AppPaths::logsDir() + QLatin1Char('/') + spec.versionId + QLatin1Char('-')
+                       + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")) + QStringLiteral(".log");
+    session->instanceDir = spec.instanceDir;
+    session->startedAt = QDateTime::currentDateTime();
+    session->logFile.setFileName(session->logPath);
+    if (!session->logFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        return fail(QStringLiteral("无法写入启动日志文件：") + session->logPath);
     }
 
     auto* process = new QProcess(this);
-    process->setWorkingDirectory(instanceDir);
-    if (!hookEnv.isEmpty()) {
+    session->process = process;
+    process->setWorkingDirectory(cmd.workingDirectory);
+    if (!envOverrides.isEmpty()) {
         auto env = QProcessEnvironment::systemEnvironment();
-        for (auto it = hookEnv.constBegin(); it != hookEnv.constEnd(); ++it) env.insert(it.key(), it.value());
+        for (const QString& pair : envOverrides) {
+            const int eq = pair.indexOf(QLatin1Char('='));
+            if (eq > 0) env.insert(pair.left(eq), pair.mid(eq + 1));
+        }
         process->setProcessEnvironment(env);
     }
-    process->setStandardOutputFile(logPath);
-    process->setStandardErrorFile(logPath, QIODevice::Append);
-    const QString program = javaPath.isEmpty() ? "java" : javaPath;
-    process->setProgram(program);
-    process->setArguments(arguments);
-    qint64 pid = 0;
-    if (!process->startDetached(&pid)) {
-        process->deleteLater();
-        return fail("Java 启动失败，请检查 Java 路径与版本；也可查看日志：" + logPath);
-    }
-    process->deleteLater();
-    emit gameStarted(versionId, logPath);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+#ifdef Q_OS_WIN
+    // 防止 java.exe 控制台黑窗闪现（stdout/stderr 已由管道捕获到日志文件）
+    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= 0x08000000;
+    });
+#endif
+
+    connect(process, &QProcess::readyReadStandardOutput, this, [session]() {
+        const QByteArray chunk = session->process->readAllStandardOutput();
+        if (chunk.isEmpty()) return;
+        if (session->logFile.isOpen()) {
+            session->logFile.write(chunk);
+            session->logFile.flush();
+        }
+        session->tail.append(chunk);
+        if (session->tail.size() > 512 * 1024) session->tail = session->tail.right(512 * 1024);
+    });
+
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, versionId = spec.versionId, session](int exitCode, QProcess::ExitStatus status) {
+                finishSession(versionId, session, exitCode, status);
+            });
+    connect(process, &QProcess::errorOccurred, this,
+            [this, versionId = spec.versionId, session](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                const QString logPath = session->logPath;
+                if (session->logFile.isOpen()) session->logFile.close();
+                m_sessions.remove(versionId);
+                session->process->deleteLater();
+                emit runningChanged();
+                emit startFailed(QStringLiteral("Java 启动失败，请检查 Java 路径与运行时是否正确；日志路径：") + logPath);
+            });
+
+    m_sessions.insert(spec.versionId, session);
+    connect(process, &QProcess::started, this, [this, versionId = spec.versionId, session]() {
+        if (!m_sessions.contains(versionId)) return;
+        emit runningChanged();
+        emit gameStarted(versionId, session->logPath);
+    });
+    process->setProgram(cmd.program);
+    process->setArguments(cmd.arguments);
+    process->start();
+    emit runningChanged();
     return true;
+}
+
+void GameLauncher::finishSession(const QString& versionId, const std::shared_ptr<Session>& session,
+                                 int exitCode, QProcess::ExitStatus status) {
+    if (m_detaching.remove(versionId)) return;
+    if (!m_sessions.contains(versionId)) return;
+
+    const QByteArray rest = session->process->readAllStandardOutput();
+    if (!rest.isEmpty()) {
+        if (session->logFile.isOpen()) session->logFile.write(rest);
+        session->tail.append(rest);
+    }
+    if (session->logFile.isOpen()) {
+        session->logFile.flush();
+        session->logFile.close();
+    }
+
+    bool crashed = (status != QProcess::NormalExit) || exitCode != 0;
+    const QString logText = QString::fromUtf8(session->tail);
+    if (logText.contains(QStringLiteral("Crash report saved to"), Qt::CaseInsensitive)
+        || logText.contains(QStringLiteral("This crash report has been saved to"), Qt::CaseInsensitive)) {
+        crashed = true;
+    }
+
+    m_sessions.remove(versionId);
+    session->process->deleteLater();
+    emit runningChanged();
+    emit gameExited(versionId, exitCode, crashed, session->logPath);
+}
+
+bool GameLauncher::isRunning(const QString& versionId) const {
+    return m_sessions.contains(versionId);
+}
+
+QStringList GameLauncher::runningIds() const {
+    return m_sessions.keys();
+}
+
+bool GameLauncher::terminate(const QString& versionId) {
+    auto it = m_sessions.find(versionId);
+    if (it == m_sessions.end()) return false;
+    QProcess* process = it.value()->process;
+    if (!process) return false;
+    process->kill();
+    return true;
+}
+
+void GameLauncher::detachAll() {
+    // 启动器退出时不析构 QProcess（QProcess 析构会 kill 子进程），让游戏独立继续运行
+    for (auto it = m_sessions.begin(); it != m_sessions.end(); ++it) {
+        QProcess* process = it.value()->process;
+        m_detaching.insert(it.key());
+        if (process) {
+            process->disconnect(this);
+            process->setParent(nullptr);
+        }
+        if (it.value()->logFile.isOpen()) it.value()->logFile.close();
+    }
+    m_sessions.clear();
 }

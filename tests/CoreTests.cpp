@@ -3,6 +3,8 @@
 #include "itsl3/DownloadScheduler.h"
 #include "itsl3/DownloadSource.h"
 #include "itsl3/JavaRecommendation.h"
+#include "itsl3/JavaRequirement.h"
+#include "itsl3/LevelDat.h"
 #include "itsl3/JavaRuntime.h"
 #include "itsl3/LaunchPlan.h"
 #include "itsl3/OfflineProfile.h"
@@ -299,6 +301,61 @@ int main() {
         expect(!TarGzArchive::isSafeEntryName("/abs"), "unsafe absolute entry name");
         expect(!TarGzArchive::isSafeEntryName("C:/x"), "unsafe drive entry name");
         std::filesystem::remove_all(tmp);
+    }
+
+    {
+        using itsl3::JavaRequirement;
+        using itsl3::JavaRequirementInput;
+        auto reqFor = [](const std::string& gv, const std::string& loader = "vanilla", const std::string& lv = "") {
+            JavaRequirementInput in;
+            in.gameVersion = gv; in.loader = loader; in.loaderVersion = lv;
+            return JavaRequirement::compute(in);
+        };
+        expect(reqFor("1.12.2", "forge", "14.23.5.2860").maxMajor == 8, "Java range: Forge 1.12.2 capped at Java 8");
+        expect(!reqFor("1.12.2", "forge", "14.23.5.2860").contains(21), "Java range: Java 21 not allowed for Forge 1.12.2");
+        expect(reqFor("1.16.5", "forge", "36.2.20").maxMajor == 8, "Java range: old Forge 36.2.20 max Java 8");
+        expect(reqFor("1.16.5", "forge", "36.2.40").maxMajor == 23, "Java range: Forge 36.2.40 allows up to Java 23");
+        expect(reqFor("1.17.1", "forge", "37.0.50").minMajor == 16 && reqFor("1.17.1", "forge", "37.0.50").maxMajor == 16, "Java range: Forge 37.0.50 requires Java 16");
+        expect(reqFor("1.20.1", "forge", "47.2.0").maxMajor == 21, "Java range: Forge 1.20.1 capped at Java 21");
+        expect(reqFor("1.20.1", "neoforge", "47.1.0").maxMajor == 21, "Java range: NeoForge 1.20.1 capped at Java 21");
+        expect(reqFor("1.20.1", "fabric", "0.16.5").maxMajor == 24, "Java range: Fabric 0.16 capped below Java 25");
+        {
+            JavaRequirementInput in; in.gameVersion = "1.20.1"; in.jsonJavaMajor = 17; in.loader = "vanilla";
+            auto r = JavaRequirement::compute(in);
+            expect(r.minMajor == 17, "Java range: json javaVersion.min 17 respected");
+        }
+        expect(reqFor("23w13a").minMajor == 17, "Java range: 2023 snapshot requires Java 17");
+        expect(reqFor("20w45a").minMajor == 8, "Java range: 20w45a defaults Java 8 when releaseTime absent");
+        {
+            JavaRequirementInput in; in.gameVersion = "22w42a"; in.releaseTime = "2022-10-19T10:00:00Z";
+            auto r = JavaRequirement::compute(in);
+            expect(r.minMajor == 17, "Java range: releaseTime 2022-10 snapshot requires Java 17");
+        }
+        const auto split = JavaRequirement::splitCommandLine(" -Dfoo=\"hello world\" \"C:\\game dir\" '' --flag  ");
+        expect(split.size() == 4 && split[0] == "-Dfoo=hello world" && split[1] == "C:\\game dir" && split[2].empty() && split[3] == "--flag",
+               "splitCommandLine handles quotes and spaces");
+        const auto dedupGame = JavaRequirement::deduplicateArgs({"--width", "800", "--width", "1280", "--tweakClass", "a", "--tweakClass", "b", "-50", "x"}, false);
+        expect(dedupGame.size() == 8 && dedupGame[1] == "1280", "deduplicateArgs game width overridden");
+        const auto dedupJvm = JavaRequirement::deduplicateArgs({"-Xmx4G", "-Dfile.encoding=GBK", "-Dfile.encoding=UTF-8", "-Xmx4G"}, true);
+        expect(dedupJvm.size() == 2 && dedupJvm[1] == "-Dfile.encoding=UTF-8", "deduplicateArgs -D property deduped");
+    }
+    {
+        auto hexToBytes = [](const std::string& hex) {
+            std::string out;
+            for (size_t i = 0; i + 1 < hex.size(); i += 2) out.push_back(static_cast<char>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+            return out;
+        };
+        const std::string gz = hexToBytes("1f8b0800000000000203e36260e0626071492c49e460e0f4492d4bcdf14bcc4d65107ad631f1f9ac96273ba63d9fdaf37ccafca76b67b030f0f92416978464e6a606e42456a6a63030304efec6cf06d4cf1e965a549c999fc7c1c002d6cd66a86764a067c8ccc0e40954c5dbc9c0c1c09e999e975f04d4c49c9894ccc000006d5a7ddb77000000");
+        const std::string tmp = (std::filesystem::temp_directory_path() / "itsl3-test-level.dat").string();
+        {
+            std::ofstream f(tmp, std::ios::binary);
+            f.write(gz.data(), static_cast<std::streamsize>(gz.size()));
+        }
+        const auto info = itsl3::LevelDat::parseFile(tmp);
+        expect(info.valid && info.levelName == "我的世界生存" && info.versionName == "1.20.1" && info.lastTimePlayed == 1735000000000LL,
+               "level.dat gzip NBT parsed with Chinese level name");
+        std::filesystem::remove(tmp);
+        expect(!itsl3::LevelDat::parseBytes("garbage").valid, "level.dat rejects corrupt NBT safely");
     }
 
     std::cout << "All itsl3 core tests passed.\n";
