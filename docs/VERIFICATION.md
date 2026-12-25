@@ -189,3 +189,36 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 界面（Xvfb + xdotool 实机操作）：联机页初始显示「核心未下载」与「下载核心并启动」；鼠标点击后下载、解压并进入运行中（显示名默认「玩家」、待机卡片出现创建/加入房间）；点击「创建房间」进入「正在等待你的世界开放局域网」卡片；取消后输入示例房间码并「加入房间」进入「正在建立联机通道」卡片（NAT 难度显示）；无效房间随后转入「联机连接异常」卡片并自动展开日志（显示真实 Terracotta 日志）；「停止核心」后核心进程退出、回到「核心已就绪」。全程无新增 QML 错误（仅既有 InstancesPage palette 警告）。
 - 发布：Windows zip SHA-256 `14cdf3b764333d5bf85db1ae74e3b490ef1d939fd7af4f72b32542d23cedd9d3`（44,083,073 字节）+ Ed25519 签名；Linux 便携包包内 Qt 全生效（0 个系统 Qt 引用），Xvfb 启动正常。
 - 未在沙箱验证：Windows 实机下载/启动陶瓦核心、两台设备跨网络的真实联机流程、Windows 下 `VCRUNTIME140.DLL` 同目录加载。
+
+## v0.3.0 无边框窗口、玻璃碎裂动画与 PCL2 图标（2026-12-23）
+
+- 无边框窗口在 Linux Xvfb 与交叉编译 Windows 包中验证：自绘最小化 / 最大化（还原）/ 关闭三键、顶栏拖动、双击最大化、四边四角缩放；点击关闭、Alt+F4 与任务栏关闭均先播放 `GlassShatter.qml` 放射裂纹与碎片飞散淡出动画再退出。
+- 实例页左侧「文件夹」栏按默认版本目录与各外部目录分组并显示数量与路径；`GameIcon` 按 PCL2 规则匹配方块图标（整合包 `PCL/Logo.png`、快照命令方块、远古圆石、Forge 铁砧、Fabric 布料、NeoForge 等），自定义图标写入 `PCL/Setup.ini` 的 `Logo` / `LogoCustom`，首页启动卡与实例列表同步显示。
+- 发布附件：Windows `itsl3-0.3.0-win64.zip` 与 Linux `itsl3-0.3.0-linux64.tar.gz`。
+
+## v0.4.0 QML 插件系统 Phase 2 与模组搜索下载增强（2026-12-25）
+
+- 插件包与权限：新增 `.itslpack` 包安全校验（拒绝路径越界、符号链接、超限解压体积与不满足的 `minAppVersion`）；`PluginManager` / `PluginHostApi` / `PluginView` 以独立 `QQmlContext` 加载，上下文仅注入 `host` / `pluginInfo` / `appTheme`（`backend` 显式置空）。
+- 权限逐项弹窗确认、`host` 方法按批准权限鉴权（首版 4 项：`instances.read / game.launch / account.read / shell.openUrl`）；官方源包校验 SHA-256 + Ed25519 签名，本地导入标记未签名并提示风险；加载失败显示熔断卡片（重试 / 停用）；启用的插件挂载为 `plugin:<id>` 页面并出现在侧边栏「扩展插件」分组。
+- 模组搜索与下载：Modrinth / CurseForge 双源切换，CurseForge 免 Key（cfwidget + MCIM 兜底）模组递归安装必需前置依赖、支持 CF 整合包安装；内置 PCL2 中文词条映射（约 1.18 万条）支持中文名搜索；底层新增 `ILaunchHook` 与 `LaunchHookRegistry`。
+- 发布：标签 `v0.4.0` 附 Windows zip 与 Linux tar.gz；`update.json` 升级至 `0.4.0`。
+
+## v0.5.0 启动与实例管理大修、Mod 更新与整合包闭环（2026-12-25）
+
+- 进程托管：游戏改由托管 `QProcess` 启动并实时写入 `logs/<实例>-<时间>.log`；关闭启动器不终止游戏，首页与实例页显示「运行中」徽标并可一键终止；非零退出或存在崩溃报告时自动收集日志尾部与 `crash-reports/*.txt`，匹配 19 条规则弹出崩溃诊断窗口（含一键校验修复与跳转诊断页）。
+- Java 与内存预检：按 `javaVersion` / MC 版本计算 Java 上下限区间并自动选择区间内最优运行时，支持 `downloadFeature` 下载 Java 8 / 11 / 16 / 17 / 21（Temurin JRE，SHA-256 校验）；显式指定越界 Java 拦截并说明原因；32 位 Java + >3072 MB 内存拦截与系统可用物理内存提醒。
+- 高级启动参数：全局与实例双层 JVM / 游戏参数合并去重、GC 模式、`log4j2` 参数、自动进服、离线皮肤与披风、启动前后命令（前命令失败中止）、启动最小化、Windows 独显优先；支持预览完整启动命令与导出 `.bat` / `.sh`；版本隔离可开关（natives 始终隔离），路径含 `!` / `;` 提前预警。
+- Mod 与整合包：Mod 元数据覆盖 Fabric / Quilt / NeoForge / Forge（`mods.toml` / `neoforge.mods.toml` / `fabric.mod.json` / `quilt.mod.json` / `mcmod.info`）与图标缓存、后台异步扫描；Modrinth SHA-1 检查更新与一键更新全部（多候选源与哈希失败换源）、多选批量启停/删除、拖拽 `.jar` 安装；整合包默认导出标准 `.mrpack`（sha1/sha512 索引 + `overrides/mods/` 离线保底），本地导入支持 `.mrpack` / CurseForge / HMCL / MultiMC / MCBBS 五种格式。
+- 测试与发布：`ctest` 全量通过；Windows MinGW 交叉编译通过；Release `v0.5.0` 上传 Windows / Linux 双包并更新 `update.json` 与 `announcements.json`。
+
+## v0.5.1 插件系统 Phase 3：启动钩子、10 项权限与官方签名插件（2026-12-25）
+
+- 自动化测试：`ctest` **8/8 全部通过**（2026-12-25 复核）——`itsl3_core_tests`、`itsl3_icon_tests`、`itsl3_content_tests`、`itsl3_launch_hook_tests`、`itsl3_plugin_tests`、`itsl3_launch_mod_tests`、`itsl3_app_tests`、`itsl3_backend_tests`。
+  - `itsl3_plugin_tests` 新增：10 项权限目录与中文标题、未授权 `host` 调用拦截、JS 启动钩子注入/覆盖/重复注册、`QJSEngine` 析构后安全跳过与宿主析构自动清理钩子。
+  - `itsl3_backend_tests`（BackendSmokeTests）新增：真实 Backend 下插件安装，`previewLaunchCommand` 验证钩子 `jvmArgs` 插入 `mainClass` 前、`cancelled` 取消启动并给出原因、钩子 JS 抛异常跳过不阻断、`disablePlugin` 后钩子立即移除不再生效。
+- Windows MinGW 交叉编译通过（产物位于构建目录 `build-win`）。
+- 官方插件与源：`plugins.json` 上架 `quick-launch` 1.0.1（快捷启动面板）与 `jvm-tuner` 1.0.1（JVM 参数调优助手），包文件名带版本号（`plugins/packages/*-1.0.1.itslpack`）避免 Raw CDN 旧缓存；仓库根 `plugins.json` 已提交到 `main` 并在线核对返回 1.0.1。
+- Xvfb GUI 端到端：从线上官方源下载插件，弹窗显示「官方签名 / Ed25519 校验通过」与权限说明，确认后安装成功；`quick-launch` 实例卡片正常渲染（修复过 `ScrollView` 内 `parent.availableWidth` 导致的宽度 NaN 空白问题）；`jvm-tuner` 开启开关显示注入 5 条 JVM 参数，切换到实例页点击「预览启动命令」在 `mainClass` 前看到注入的 `-XX:+UseG1GC -XX:MaxGCPauseMillis=100 -XX:G1NewSizePercent=20 -XX:G1MaxNewSizePercent=40 -Dlog4j2.formatMsgNoLookups=true`。
+- 发布物核验（Release `v0.5.1`，commit `12155ae`）：
+  - `itsl3-0.5.1-win64.zip`：45,101,892 字节，SHA-256 `589f8cda3518f261ca8d466241c1cf81edac73d924198f7547075d21324dc802`；回下线上包校验 SHA-256 与 Ed25519 detached 签名通过，`update.json` 版本 `0.5.1` 一致。
+  - `itsl3-0.5.1-linux64.tar.gz`：32,586,995 字节，SHA-256 `52aa8eaf3aad39c9a77a3889a04e853d2bea2a3e0d9a2345cd856e09398f897c`；顶层目录 `itsl3/`，启动脚本 `./itsl3/itsl3.sh`。

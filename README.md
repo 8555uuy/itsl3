@@ -1,9 +1,12 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.5.1-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v0.5.1**（2026-12-25 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- Windows 下载：<https://github.com/8555uuy/itsl3/releases>
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v0.5.1>
+- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-win64.zip>（解压后运行 `itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
 ## 当前已经实现
@@ -52,9 +55,9 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当�
 
 ## 尚未完成（后续迭代）
 
-NeoForge 整合包与 Quilt 启动实测；CurseForge 在线 API 搜索（本地 CurseForge 整合包导入已支持）；首页资讯、更多官方插件；远古版本（1.6 以前）资源迁移。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。更新包已支持 SHA-256 与 Ed25519 数字签名校验。
+官方插件生态继续扩充（当前已上架 `quick-launch` 与 `jvm-tuner` 两款官方签名插件）；插件嵌入宿主页面挂件、Sidecar 独立后台进程插件与更严格的沙箱隔离；NeoForge 整合包与 Quilt 启动实测；首页资讯；远古版本（1.6 以前）资源迁移；OptiFine 在线安装。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。更新包与官方插件包均已支持 SHA-256 与 Ed25519 数字签名校验。
 
-Forge 安装与暂停目前只支持取消；其他 Forge 版本组合尚未逐一实测。
+加载器安装（Forge / NeoForge 官方安装器）目前只支持取消、不支持暂停；其他 Forge 版本组合尚未逐一实测。
 
 **已在 Linux 云主机（Qt 6.4.2 + Xvfb + Java 17 + llvmpipe）完成**：核心库与完整 Qt/QML 应用编译链接、单元测试、全部页面浅色 / 深色渲染、rd-132211 与 1.20.1 端到端安装，以及 1.20.1 原版、Fabric 0.20.1、Forge 47.4.32 实际启动进入主菜单（Forge 主菜单显示 `2 mods loaded`），并用 LittleSkin 真实账号完成外置登录添加账号与启动注入联调（主菜单显示 `Minecraft 1.20.1/LittleSkin`）。并在 Linux 上验证了下载中心（Mod / 光影 / 整合包）、实例设置与数据目录自动回退。Windows 界面显示、打包、DPAPI 令牌加密与真实游戏启动（进入存档）仍需在你的 Windows 电脑上验收。
 
@@ -125,15 +128,15 @@ bash scripts/build-core.sh
 
 ```json
 {
-  "version": "0.2.1",
-  "tag": "v0.2.1",
-  "publishedAt": "2026-12-20",
+  "version": "0.5.1",
+  "tag": "v0.5.1",
+  "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.2.1",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.zip",
-  "sha256": "安装包的 SHA-256（必须，缺失时只能手动下载）",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.5.1",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-win64.zip",
+  "sha256": "589f8cda3518f261ca8d466241c1cf81edac73d924198f7547075d21324dc802",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
-  "size": 44000000,
+  "size": 45101892,
   "mandatory": false
 }
 ```
@@ -145,10 +148,10 @@ bash scripts/build-core.sh
 
 启动器支持安装 `.itslpack` 插件包（本质是标准 ZIP）：左侧「插件」页可导入本地包、从官方 `plugins.json` 源下载、启停、卸载，并为每个启用的插件在侧边栏生成 `plugin:<id>` 页面。
 
-- 插件入口通过独立 `QQmlContext` 加载，**不直接暴露 `backend`**；只提供 `host`（受控宿主接口）、`pluginInfo`（插件信息）与可选的 `appTheme`（主题色板）。
-- 权限声明在 `plugin.json` 中，安装前弹窗逐项确认；`host` 内部逐方法校验用户批准的权限。
+- 插件入口通过独立 `QQmlContext` 加载，**不直接暴露 `backend`**；只提供 `host`（受控宿主接口）、`pluginInfo`（插件信息与运行态字段）与 `appTheme`（当前主题色板对象，含 `dark / accent / background / surface / surfaceAlt / field / text / secondaryText / mutedText / border / danger / success / warning` 等属性）。
+- 权限声明在包内 `plugin.json` 中（共 10 项，见下表），安装前弹窗逐项确认；`host` 内部逐方法校验用户批准的权限。
 - 官方插件由 `plugins.json` 提供 SHA-256 与 Ed25519 签名（复用更新签名的项目公钥），本地导入插件标记为「未签名」并提示风险。
-- QML 插件不是沙箱，仅可解决加载期失败熔断卡片（重试/停用）；示例插件见 `examples/plugins/hello-itsl3/`。
+- QML 插件不是沙箱，加载/运行期失败会显示熔断卡片（重试/停用）；示例插件见 `examples/plugins/hello-itsl3/`。
 
 `plugin.json` 字段示例：
 
@@ -208,14 +211,41 @@ host.registerLaunchHook(function(ctx) {
 
 ### 官方插件源与打包
 
-官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "icon", "minAppVersion", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64，公钥内置在启动器中）。安装包放在仓库 `plugins/packages/` 下，`plugins.json` 通过 GitHub Raw 提供下载与元数据。**维护注意**：GitHub Raw 有数分钟 CDN 缓存，`downloadUrl` 必须使用带版本号的文件名（如 `xxx-1.0.1.itslpack`）且每次发布递增版本号、不原地覆盖旧文件，避免缓存中旧包与新清单不匹配或同版本静默装到旧代码。
+官方 `plugins.json`（仓库根目录，当前含 `quick-launch` 1.0.1 与 `jvm-tuner` 1.0.1）结构：
 
-官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64）。
+```json
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "jvm-tuner",
+      "name": "JVM 参数调优助手",
+      "version": "1.0.1",
+      "author": "itsl3 官方",
+      "description": "通过启动钩子注入 GC 调优预设……",
+      "icon": "gauge",
+      "minAppVersion": "0.5.1",
+      "permissions": ["launch.hook", "instances.read"],
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-1.0.1.itslpack",
+      "sha256": "fe4d31118ba9cf1103a40b52943a58384cac091180a5b9ea3e6421002b4f8999",
+      "signature": "安装包原始字节的 Ed25519 detached 签名 base64",
+      "size": 3213
+    }
+  ]
+}
+```
+
+`downloadUrl` 必须为 HTTPS；启动器下载后核对 `sha256` 并用内置公钥验 `signature`，通过后再按包内 `plugin.json` 的 `permissions` 弹窗请求用户授权。安装包放在仓库 `plugins/packages/` 下。**维护注意**：GitHub Raw 有约 5 分钟 CDN 缓存，`downloadUrl` 必须使用带版本号的文件名（如 `xxx-1.0.1.itslpack`），每次发布递增版本号、不原地覆盖旧文件，且根目录 `plugins.json` 需一并提交，避免缓存导致装到旧包或哈希不匹配。
+
+### 插件当前边界（截至 0.5.1）
+
+- 支持：声明式 QML 页面、受控 `host` 接口（实例查询/启动/终止、目录打开、Mod 查询与启停、账号列表与切换、本地 KV 存储、通知与页面跳转）、启动参数/环境变量钩子与启动取消、官方签名源一键安装。
+- 暂不支持：通过 `host` 在线搜索/下载安装 Mod 或整合包、安装新版本或执行文件修复（可 `openUrl` 引导或跳转内置页面）；往启动器现有页面内部嵌入插件挂件；Sidecar 独立进程插件；严格安全沙箱（QML 插件与启动器同进程运行，请勿安装来源不明的本地包）。
 
 ## 文档
 
-- `docs/STATUS.md`：实现状态、下一迭代优先级、已知限制
-- `docs/VERIFICATION.md`：验证记录
+- `docs/STATUS.md`：当前版本状态（v0.5.1）、历史迭代记录、下一迭代优先级与已知限制
+- `docs/VERIFICATION.md`：各版本验证记录（含 v0.5.1 测试与插件端到端验证）
 - `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
 - 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计
 

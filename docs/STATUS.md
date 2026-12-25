@@ -1,6 +1,15 @@
 # 实现状态
 
-## v0.2.0-beta 已完成
+## 当前版本：v0.5.1（2026-12-25）
+
+当前仓库与 GitHub 最新 Release 均为 **v0.5.1**（程序内版本号 `0.5.1`，`update.json` 版本 `0.5.1`，标签 `v0.5.1`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最新四个大版本的要点如下：
+
+- **v0.3.0（2026-12-23）**：无边框窗口（自绘最小化/最大化/关闭、拖动、双击最大化、四边四角缩放）、关闭时玻璃碎裂动画；实例页左侧「文件夹」分组（按默认版本目录与外部目录归类）；参照 PCL2 的自动方块图标（整合包自定义 `PCL/Logo.png`、快照/远古/Forge/Fabric/NeoForge 等）与自定义图标（写 `PCL/Setup.ini` 的 `Logo` / `LogoCustom` 与 PCL2 互通），首页启动卡与实例列表同步图标。
+- **v0.4.0（2026-12-25）**：QML 插件系统 Phase 2（`.itslpack` 包导入与官方源下载、独立 `QQmlContext` 不暴露 `backend`、权限弹窗与 `PluginHostApi` 鉴权、官方包 Ed25519 签名与本地包风险提示、加载失败熔断卡片、`plugin:<id>` 挂载到侧边栏「扩展插件」分组）；模组搜索支持 Modrinth / CurseForge 源切换、CF 模组前置依赖递归安装与 CF 整合包安装；内置 PCL2 中文词条映射（约 1.18 万条）支持中文搜英文 Mod；接入 MCIM 镜像与 cfwidget 兜底；底层新增 `ILaunchHook` / `LaunchHookRegistry`。
+- **v0.5.0（2026-12-25）**：托管 `QProcess` 启动游戏、控制台与日志实时写入 `logs/<实例>-<时间>.log`、关闭启动器不杀游戏、首页/实例页「运行中」徽标与一键终止、非零退出/崩溃报告自动收集并弹崩溃诊断窗口（摘要/建议/一键校验修复/转诊断页）；Java 版本上下限区间匹配与 Java 8/11/16/17/21 下载、32 位 Java 与大内存拦截、物理内存提醒；全局与实例双层 JVM/游戏参数、GC 模式、`log4j2` 参数、自动进服、离线皮肤与披风、启动前后命令、启动最小化、独显优先、启动命令预览与 `.bat`/`.sh` 导出、版本隔离可开关（natives 始终隔离）；Mod 支持 Quilt/NeoForge/Forge（mods.toml/mcmod.info）元数据与图标、Modrinth SHA-1 检查更新与一键全部更新、多选批量启停/删除与拖拽安装；整合包默认导出标准 Modrinth `.mrpack`（含 sha1/sha512，反查不到的 Mod 放 `overrides/mods/` 保底），本地导入支持 `.mrpack` / CurseForge / HMCL / MultiMC / MCBBS 五种格式。
+- **v0.5.1（2026-12-25）**：插件系统 Phase 3——`launch.hook` 权限开放 QML 启动钩子（`host.registerLaunchHook(fn)`，可注入 `jvmArgs`/`gameArgs`/`environment` 或返回 `cancelled` 拦截启动，接入 `GameLauncher::buildCommand` 对真实启动/命令预览/脚本导出同时生效，JS 抛错跳过不阻断游戏，禁用/卸载/覆盖安装立即注销钩子且插件常驻）；宿主权限从 4 项扩到 10 项（新增 `game.control`、`instances.open`、`mods.read`、`mods.manage`、`accounts.manage`、`launch.hook`）；官方签名插件源上架「快捷启动面板（quick-launch 1.0.1）」与「JVM 参数调优助手（jvm-tuner 1.0.1）」。
+
+## 历史迭代详细记录（v0.2.0-beta 起）
 
 1. 核心库可在无 Qt 环境编译；测试覆盖离线玩家名、UUID 位格式、Java 版本推荐、镜像 URL、下载分片 / 降级 / 源排序、并发与分片数钳制、zip 安全解压（拒绝 `..`、绝对路径、盘符）、启动参数、版本继承合并和崩溃规则。
 2. 原版安装流程是实际网络实现，不是模拟数据：版本清单 -> 版本 JSON -> 客户端与库 -> 资源索引 -> 资源对象 -> natives 解压。
@@ -104,27 +113,6 @@
     - 实测：bktest 新增用例全通过——外层目录 + `.minecraft` 嵌套结构自动发现（含父版本共 2 条）、root 正确指向 `.minecraft`、从外层目录导入成功且版本隔离存档落位、`file://` URL 与 percent-encoded 中文 URL 两种形式均接受；Xvfb 冒烟无新增 QML 错误。
 
 
-## 下一迭代优先级
-
-1. Windows 实机验收：本轮的 MinGW 交叉编译 exe、下载中心（Mod / 光影 / 整合包完整安装）、实例设置、数据目录回退与写入错误详情，以及 1.20.1 原版与 Forge / Fabric 启动、外置登录（含 DPAPI 令牌加密）、QML 布局、便携模式。
-2. NeoForge 1.21.1 实例启动实测、其他 Forge 版本组合（1.16.5 及更早）与 Quilt 启动实测；NeoForge 整合包完整安装。
-3. Windows 实机验收 Java 运行时自动下载与解压（zip / `CREATE_NO_WINDOW`）、ARM64 架构。
-4. Windows 实机验收实例重命名 / 复制 / 删除（目录占用提示、长路径）、文件校验修复与大实例复制体验、下载详细页布局与交互。
-5. 光影安装后的 Iris / OptiFine 前置提示与一键安装（详情页 OptiFine 选项）；CurseForge Mod 的前置依赖自动安装（需有 Key 的官方 API）。
-6. 首页资讯 / 背景、陶瓦联机、插件规范、远古版本资源迁移；Windows 实机验收自动更新（重启替换 exe + Ed25519 签名校验）与公告展示；实例备份在 Windows 大实例上的耗时与占用表现。
-7. 其他皮肤站或其他游戏版本的外置登录实测；authlib-injector 目前需用户自备 jar。
-
-## 已知限制
-
-- 下载中心的 Mod 安装要求目标实例为 Fabric / Quilt / Forge / NeoForge 实例，原版实例会给出提示；NeoForge 1.20.1 兼容 Forge 模组，其余版本按 Modrinth 的 neoforge 标签匹配。光影安装到 `shaderpacks` 后仍需 Iris 或 OptiFine 才能生效。整合包支持 Modrinth `.mrpack`（含 `dependencies.neoforge`）与 CurseForge manifest zip（免 Key 经 cfwidget 解析文件清单）；Modrinth 的 `.mrpack` 整包安装未完成实测，CurseForge 整包安装亦未实测；Modrinth CDN 在部分网络下速度很慢（沙箱实测约 4 KB/s），完整下载大文件耗时较长。本轮实测覆盖：Mod 依赖递归下载（MezzConfig 完整写入）、Modrinth 新版 `files[].url` 兼容、整合包搜索与界面，以及实例设置 / 数据目录回退；大文件与整包安装未在沙箱完整跑完。
-- 加载器支持 Fabric / Quilt / Forge / NeoForge（NeoForge 1.20.1 与 1.21.1 已实测安装；1.20.1 已实测启动进入主菜单，1.21.1 启动待验收）。Forge / NeoForge 依赖 Java 运行官方安装器（优先设置页 Java 路径，其次 PATH / JAVA_HOME），不支持暂停，只可取消。Forge 1.20.1-47.4.32 与 Fabric 0.20.1 已在 Linux（Xvfb + Java 17 + llvmpipe）实际启动进入主菜单；Windows 实机启动与旧版 Forge 尚未验证。
-- 1.20.1 与 rd-132211 的端到端安装已验证，其他版本（尤其实时旧版资源迁移）未逐一实测。
-- rd-132211 启动参数依赖旧版 `minecraftArguments` 与旧版 natives 分类器，本轮未做 Linux 实机启动（旧版 LWJGL 2 在无显示环境兼容性未知）。
-- 非 Windows 平台的 DPAPI 不可用，开发回退不是正式安全方案；目标发布平台是 Windows。
-- 版本重命名 / 复制 / 删除为同步文件操作：复制较大的整合包实例时会短暂阻塞界面；Windows 下游戏、Java 进程或资源管理器占用目录时会失败并给出原因。复制只生成 `<id>-copy` 名称，不弹出重命名；基础版本存在加载器子实例时禁止删除（重命名会自动更新子实例引用）。文件修复只覆盖客户端 jar、库、natives 分类器、资源索引与资源对象，版本 JSON 本身损坏或缺失时提示重新安装。
-- 微软正版登录的设备码获取、轮询保持、取消、过期令牌自动续期失败提示、皮肤头部裁切头像已在 Linux 实测；完整的真实微软账号授权（浏览器输入设备码）与正版启动未在沙箱完成（需要你在浏览器用自有微软账号确认），Windows 实机 DPAPI 令牌加密同样待验收。
-- 内容详情页的版本列表只展示与操作当前选中实例兼容的版本（不兼容版本置灰并标注）；OptiFine 加载器选项恒显示“暂不支持此版本”，Iris / OptiFine 联动安装尚未实现。
-- 皮肤站外置登录已用 LittleSkin 真实账号在 Linux + 1.20.1 上端到端验证（登录添加账号与启动注入）；其他皮肤站、其他游戏版本与 Windows 实机的 DPAPI 令牌加密尚未验证，authlib-injector.jar 仍需用户自备。
 29. 导入已有游戏引用模式：直接使用原目录不复制（2026-12-20，v0.2.7-beta）：
     - 用户反馈：导入会复制整个游戏目录，对几 GB 的整合包又慢又占空间，希望像 PCL2"添加已有文件夹"一样直接把原目录当游戏目录用。
     - 实现：`importExternalGame` 新增 link 模式（默认 true，QML 导入对话框三选一：直接使用原目录 / 复制到 itsl3）——仅拷贝版本 JSON / jar 与 inheritsFrom 父版本链（KB 级，复用既有启动计划与继承链解析），不建实例内容目录；ini 写 `external/runDir`（版本目录已隔离出 saves/mods 则用版本目录，否则用游戏根目录）与 `external/versionSource`。
@@ -147,3 +135,40 @@
     - 与现有体系集成：左侧「游戏」分组新增「联机」入口（pageIndex 8，页面标题/副标题同步）；Backend 将核心下载注册进任务中心（gotoPage=multiplayer），失败记录保留并支持任务中心重试；错误通过 `emitErrorWithActions(kind=terracotta)` 走可操作通知（重试 / 打开日志）。
     - 实测：ctest 全绿（新增 TarGzArchive 夹具回归：三文件解压、嵌套内容、可执行位、越界条目拒绝、isSafeEntryName）；独立端到端测试 tctest（15 项全通过）——干净目录自动下载 v0.4.2 → 解压出可执行核心 → 启动并取到 meta → hostRoom 进入 host-scanning → leaveRoom 回 waiting → joinRoom 进入 guest-starting → 再次 leaveRoom → 拉取日志 → stop 后进程退出 → 二次启动 0.4 秒内完成不重复下载；Xvfb + xdotool 实测界面：点击「下载核心并启动」完成下载并显示运行中、创建房间显示扫描卡片、输入房间码加入显示建立通道卡片、无效房间转入异常卡片并自动展开日志、停止核心后核心进程退出；离线构建与便携包启动正常。
     - 未在沙箱验证：Windows 实机上的核心下载与启动（Windows 包内含 VCRUNTIME140.DLL，随包解压到同目录）、与好友真实跨网络联机的端到端（需两台机器 + 真实存档开放局域网）、macOS 未打包。
+
+32. 无边框窗口与玻璃碎裂关闭动画、实例文件夹与 PCL2 图标（2026-12-23，v0.3.0）：
+    - 移除原生标题栏，自绘三键、拖动、双击最大化与四边四角缩放；关闭时播放放射裂纹与碎片飞散动画（`GlassShatter.qml`）。
+    - 实例管理左侧新增「文件夹」栏按版本目录/外部目录分组；`GameIcon` 按 PCL2 规则匹配方块图标（整合包 `PCL/Logo.png`、快照命令方块、远古圆石、Forge 铁砧、Fabric 布料、NeoForge、OptiFine 草径等），支持自定义图标并读写 `PCL/Setup.ini` 的 `Logo` / `LogoCustom` 与 PCL2 互通。
+33. QML 插件系统 Phase 2、CurseForge 搜索与中文词条（2026-12-25，v0.4.0）：
+    - `.itslpack`（ZIP）安装包安全校验（越界、符号链接、解压体积、`minAppVersion`），`PluginManager` + `PluginHostApi` + `PluginView`（独立 `QQmlContext`，`backend` 置空，仅暴露 `host` / `pluginInfo` / `appTheme`）；安装权限弹窗、官方源 SHA-256 + Ed25519 签名、未签名本地包提示、加载失败熔断卡片；启用插件挂载到 `plugin:<id>` 页面并显示在侧边栏「扩展插件」分组。
+    - 下载中心 Mod 搜索支持 Modrinth / CurseForge 源切换；CurseForge 模组递归安装必需前置依赖、支持 CF 整合包安装与一键安装适配当前实例版本；内置 PCL2 中文词条映射（约 1.18 万条）支持中文名搜索；MCIM 镜像与 cfwidget 兜底。
+    - 启动钩子底层接口 `ILaunchHook` / `LaunchHookRegistry` 建立。
+34. 对标 PCL 的启动与实例管理大修、Mod 更新与整合包闭环（2026-12-25，v0.5.0）：
+    - 游戏改由托管 `QProcess` 启动，日志实时写入 `logs/<实例>-<时间>.log`；关闭启动器不杀游戏；实例列表/首页显示「运行中」并可一键终止；异常退出自动收集日志尾部与 `crash-reports/*.txt` 弹崩溃诊断窗（摘要、建议、打开日志、一键校验修复、转诊断页）。
+    - Java 主版本上下限区间计算与匹配、支持 `downloadFeature` 自动下载 Java 8/11/16/17/21；拦截低于下限/高于上限的显式 Java；32 位 Java 配 >3072MB 内存拦截与可用物理内存提醒。
+    - 全局与实例双层 JVM/游戏参数、GC 模式（自动/G1/ZGC）、`log4j2` 参数、自动进服（`--server` / Quick Play）、离线皮肤与披风、启动前后命令（前命令失败中止）、启动最小化、Windows 独显优先；支持预览启动命令与导出 `.bat` / `.sh` 脚本；版本隔离可开关（natives 始终按实例隔离）；路径含 `!` / `;` 预警。
+    - Mod 元数据覆盖 Fabric / Quilt / NeoForge / Forge（含 `mcmod.info`）与图标缓存、后台异步扫描；Modrinth 按 SHA-1 检查更新与一键更新全部（多源下载与哈希失败换源）；多选批量启用/禁用/删除、按钮导入与拖拽 `.jar` 安装。
+    - 整合包导出默认标准 Modrinth `.mrpack`（附 sha1/sha512 索引，反查不到的 Mod 打入 `overrides/mods/`），也可选 MCBBS zip；本地导入支持 Modrinth `.mrpack`、CurseForge zip、HMCL、MultiMC、MCBBS 五种格式（后台解压）。
+35. 插件系统 Phase 3：启动钩子桥接、10 项宿主权限与官方签名插件（2026-12-25，v0.5.1）：
+    - `LaunchHookRegistry` 增加互斥锁、同 id 覆盖、`removeHook` / `hasHook`，接入 `GameLauncher::buildCommand`（真实启动、命令预览与脚本导出共用）；`CallbackLaunchHook` 桥接 QML JS 回调（经 `QJSEngine` 构造 `ctx` 并调用，跨线程用 `Qt::BlockingQueuedConnection` 切回宿主线程）。
+    - 钩子 `ctx` 含 `versionId / gameVersion / instanceDir / javaPath / account`（`account` 白名单 `id/name/type/uuid`，不含 token）；返回 `jvmArgs`（插入 `mainClass` 前）、`gameArgs`、`environment`、`cancelled` + `cancelReason`；JS 异常只通知不阻断启动；禁用/卸载/覆盖安装立即移除钩子，启用插件常驻生效。
+    - `PluginPackage` 权限目录扩至 10 项；`PluginHostApi` 新增 `isInstanceRunning / terminateInstance / openInstanceFolder / openInstanceSubDir / getMods / setModEnabled / openModsFolder / getAccounts / selectAccount / registerLaunchHook / unregisterLaunchHook / hasLaunchHook`；`PluginHostApi` 析构自动注销钩子。
+    - 官方源上架 `quick-launch`（快捷启动面板，7 项权限）与 `jvm-tuner`（JVM 参数调优助手，`launch.hook`），版本均为 1.0.1 并使用带版本号文件名避免 Raw CDN 缓存旧包。
+## 下一迭代优先级（面向 v0.5.2+）
+
+1. Windows 实机回归验收 v0.5.0 / v0.5.1 新增能力：托管游戏进程的日志落盘与崩溃弹窗、Java 区间校验与运行时下载、高级启动参数与脚本导出、`.mrpack` 导出与五种本地整合包导入、官方插件源一键安装与启动钩子注入（Windows 下命令行与环境变量生效）。
+2. 插件系统下一阶段：官方插件数量扩充；在权限模型允许的前提下评估开放内容下载/安装类宿主接口（Mod 安装入队、整合包安装跳转）；评估插件挂件嵌入宿主页面、Sidecar 独立后台进程插件与更严格的 QML 隔离。
+3. Windows 实机验收陶瓦联机（核心下载、`VCRUNTIME140.DLL` 同目录加载、跨网络房间联机）与两台设备端到端联调。
+4. NeoForge 1.21.1 实例启动实测、旧版 Forge（1.16.5 及更早）与 Quilt 启动实测；NeoForge 在线整合包与 `.mrpack` 在线整包安装全链路实测。
+5. 光影安装后的 Iris / OptiFine 前置提示与联动安装；OptiFine 版本下载安装选项目前仍显示「暂不支持」。
+6. 远古版本（1.6 以前）资源迁移与 LWJGL 2 实机启动验证；首页资讯流；其他皮肤站外置登录实测与 authlib-injector.jar 内置或自动下载。
+7. 微软正版账号真实浏览器设备码授权 + Windows DPAPI 令牌加密与续期的实机端到端验收。
+
+## 已知限制
+
+- **插件边界（0.5.1）**：QML 插件与启动器同进程运行，并非严格安全沙箱（本地导入包标记「未签名」，应只安装可信来源包）；插件不能通过 `host` 直接在线下载/安装 Mod 或整合包、安装游戏版本或触发文件修复（可跳转内置页面或 `openUrl`）；不能往启动器现有页面内部嵌入插件挂件；暂无 Sidecar 独立进程插件。插件加载/运行失败依赖熔断卡片恢复；钩子 JS 抛错只发通知并跳过。
+- **加载器与版本**：Mod 在线安装要求目标实例为 Fabric / Quilt / Forge / NeoForge 实例（原版实例需先装加载器）；NeoForge 1.20.1 兼容 Forge 模组，其余按 Modrinth 的 neoforge 标签匹配。光影安装到 `shaderpacks` 后仍需 Iris 或 OptiFine 才能生效。Forge / NeoForge 官方安装器不支持暂停、只可取消。1.20.1 原版 / Fabric 0.20.1 / Forge 47.4.32 与 NeoForge 1.20.1 已在 Linux 实测安装或进入主菜单，但不同 Forge / NeoForge 版本组合与 Windows 实机覆盖有限。
+- **CurseForge 免 Key 通道**：经 cfwidget 等公共接口解析，稳定性受第三方服务可用性与限流影响；中文词条搜索基于本地映射表，未收录词条仍需英文关键词。
+- **Modrinth / 网络**：Modrinth CDN 在部分网络下速度较慢，已支持 MCIM 镜像回退与多源重试，但大整合包下载耗时仍取决于网络环境。`.mrpack` 导出对 Modrinth 反查不到的网络 Mod 采用 `overrides/mods/` 打包保底（包体积更大但可自包含安装）。
+- **数据目录与实例操作**：版本重命名 / 复制 / 删除为同步文件操作，复制大整合包实例会短暂阻塞界面；Windows 下目录被游戏或资源管理器占用会失败并提示原因。文件修复只覆盖客户端 jar、库、natives、资源索引与资源对象，版本 JSON 损坏需重新安装。外部引用实例跳过启动前完整性检查，删除外部实例不删用户原目录。
+- **账号与平台**：非 Windows 平台无 DPAPI，令牌回退加密仅为开发方案；目标平台为 Windows，Linux x86_64 便携包为附带产物。微软正版登录设备码链路、DPAPI 持久化与 Windows 自动更新覆盖重启仍建议在真实 Windows 环境验收。
