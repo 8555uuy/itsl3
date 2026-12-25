@@ -208,7 +208,7 @@ host.registerLaunchHook(function(ctx) {
 
 ### 官方插件源与打包
 
-官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "icon", "minAppVersion", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64，公钥内置在启动器中）。安装包放在仓库 `plugins/packages/` 下，`plugins.json` 通过 GitHub Raw 提供下载与元数据。
+官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "icon", "minAppVersion", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64，公钥内置在启动器中）。安装包放在仓库 `plugins/packages/` 下，`plugins.json` 通过 GitHub Raw 提供下载与元数据。**维护注意**：GitHub Raw 有数分钟 CDN 缓存，`downloadUrl` 必须使用带版本号的文件名（如 `xxx-1.0.1.itslpack`）且每次发布递增版本号、不原地覆盖旧文件，避免缓存中旧包与新清单不匹配或同版本静默装到旧代码。
 
 官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64）。
 

@@ -4,7 +4,7 @@
     {
       "id": "quick-launch",
       "name": "快捷启动面板",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "itsl3 官方",
       "description": "大号卡片一键启动实例、切换当前账号、查看运行状态并终止游戏，支持快速打开目录与 Mod 启停",
       "icon": "bolt",
@@ -18,15 +18,15 @@
         "mods.read",
         "mods.manage"
       ],
-      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/quick-launch-1.0.0.itslpack",
-      "sha256": "795808f806003e10679b5a79b7e9f4c5e37eaefbc49db4ed8db918f84f02a750",
-      "signature": "ovU2k9JEyaijGIunWXexCiBUMs5g8vrNGssX2GVcJJKrPIA+a51QCe4d0NBwdzOLUOPTqUFwWi62aGEUOc4EAA==",
-      "size": 3637
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/quick-launch-1.0.1.itslpack",
+      "sha256": "c0747938aa1178420c7578245eb10b038aeef6dc482686db18b2e9965805c4a0",
+      "signature": "YStneQGj0uD0Fsuft961E6/KZplUDerq0VlhFHO5UskucRJc9poaT+WtbqNx0YjZ+B9boAzkW83Q/cnn0v5YCA==",
+      "size": 3649
     },
     {
       "id": "jvm-tuner",
       "name": "JVM 参数调优助手",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "itsl3 官方",
       "description": "通过启动钩子注入 GC 调优预设、自定义 JVM/游戏参数与环境变量，可限定只对特定实例生效",
       "icon": "gauge",
@@ -35,10 +35,10 @@
         "launch.hook",
         "instances.read"
       ],
-      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-1.0.0.itslpack",
-      "sha256": "c16bd34c7b18d30405c586ad2aaf9510ef76af97318816b949ded4804ca1fb6e",
-      "signature": "WV3dQ4BTvso2rkRvf7EwYW4LW2VXFdI787kYMzs90K7hSoiUbqM4928DpShCG0+2bCHkBhw663XuJATut1pzCw==",
-      "size": 3204
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-1.0.1.itslpack",
+      "sha256": "fe4d31118ba9cf1103a40b52943a58384cac091180a5b9ea3e6421002b4f8999",
+      "signature": "jNqbnltIH6lqCFPfykN6wIe74JGXaC1xytpq+N3guXzet5g8EMhVgwW/K/OF+Ppz8ZoMCLqlJRPzw6AuZhy3CA==",
+      "size": 3213
     }
   ]
 }
