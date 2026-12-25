@@ -519,41 +519,6 @@ ApplicationWindow {
                         }
                     }
 
-                    Rectangle {
-                        implicitHeight: 32
-                        implicitWidth: aiChipRow.implicitWidth + 16
-                        radius: 9
-                        color: backend.pluginManager.aiHub.enabled
-                               ? (theme.dark ? Qt.alpha(theme.accent, 0.2) : theme.accentSoft)
-                               : theme.surfaceAlt
-                        border.width: 1
-                        border.color: theme.border
-                        RowLayout {
-                            id: aiChipRow
-                            anchors.centerIn: parent
-                            spacing: 6
-                            Icon {
-                                name: backend.pluginManager.aiHub.enabled ? "check" : "close"
-                                size: 13
-                                color: backend.pluginManager.aiHub.enabled ? theme.accentText : theme.mutedText
-                            }
-                            Text {
-                                text: backend.pluginManager.aiHub.enabled ? "AI 已开" : "AI 已关"
-                                color: backend.pluginManager.aiHub.enabled ? theme.accentText : theme.mutedText
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
-                            }
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                const next = !backend.pluginManager.aiHub.enabled
-                                backend.pluginManager.aiHub.setEnabled(next)
-                                backend.notify(next ? "已开启全局 AI 功能" : "已一键关闭全局 AI 功能，所有插件 AI 请求将被拦截", false)
-                            }
-                        }
-                    }
 
                     Rectangle {
                         id: updatePill
@@ -990,7 +955,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(680, window.width - 60)
         padding: 20
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         parent: window.contentItem
 
         background: Rectangle {
@@ -1019,7 +984,15 @@ ApplicationWindow {
                         color: theme.mutedText; font.pixelSize: 12
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: crashDialog.close()
+                }
+                }
             Callout {
                 palette: theme
                 Layout.fillWidth: true

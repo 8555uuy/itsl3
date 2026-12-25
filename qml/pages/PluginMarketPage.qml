@@ -97,7 +97,7 @@ Item {
         width: Math.min(760, parent ? parent.width - 60 : 760)
         height: Math.min(660, parent ? parent.height - 48 : 660)
         padding: 0
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 16
@@ -145,7 +145,15 @@ Item {
                             font.pixelSize: 12
                         }
                     }
-                }
+                    Item { Layout.fillWidth: true }
+                    AppButton {
+                        palette: root.theme
+                        compact: true
+                        variant: "ghost"
+                        iconName: "close"
+                        onClicked: detailDialog.close()
+                    }
+                    }
 
                 RowLayout {
                     spacing: 8
@@ -190,6 +198,13 @@ Item {
                         font.pixelSize: 12
                     }
                     Item { Layout.fillWidth: true }
+                    AppButton {
+                        palette: root.theme
+                        compact: true
+                        variant: "secondary"
+                        text: "关闭"
+                        onClicked: detailDialog.close()
+                    }
                 }
             }
 
@@ -297,7 +312,7 @@ Item {
         width: Math.min(660, parent ? parent.width - 60 : 660)
         height: Math.min(560, parent ? parent.height - 60 : 560)
         padding: 0
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 16
@@ -309,19 +324,36 @@ Item {
         contentItem: ColumnLayout {
             spacing: 12
 
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 22
                 Layout.rightMargin: 22
                 Layout.topMargin: 20
-                spacing: 4
-                Text { text: "插件源管理"; color: root.theme.text; font.pixelSize: 18; font.weight: Font.Bold }
-                Text {
+                spacing: 12
+                ColumnLayout {
                     Layout.fillWidth: true
-                    text: "官方源不可删除。添加第三方源后会在其合并插件列表（plugins.json）时合并进市场；支持源级 Ed25519 公钥自动验签。"
-                    color: root.theme.mutedText
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
+                    spacing: 4
+                    Text {
+                        Layout.fillWidth: true
+                        text: "插件源管理"
+                        color: root.theme.text
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "官方源不可删除。添加第三方源后会在其合并插件列表（plugins.json）时合并进市场；支持源级 Ed25519 公钥自动验签。"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: sourcesDialog.close()
                 }
             }
 
@@ -414,6 +446,14 @@ Item {
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                 }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 22
+                Layout.rightMargin: 22
+                Layout.bottomMargin: 16
+                Item { Layout.fillWidth: true }
+                AppButton { palette: root.theme; variant: "primary"; text: "完成"; onClicked: sourcesDialog.close() }
             }
         }
     }

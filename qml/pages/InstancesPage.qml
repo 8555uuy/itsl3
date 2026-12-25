@@ -911,6 +911,8 @@ Item {
             spacing: 10
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Layout.bottomMargin: 2
                 Rectangle {
@@ -934,7 +936,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: settingsDialog.close()
+                }
+                }
 
             RowLayout {
                 spacing: 8
@@ -1196,7 +1206,7 @@ Item {
         anchors.centerIn: parent
         width: 560
         padding: 20
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 12
@@ -1209,6 +1219,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     width: 40
@@ -1229,7 +1241,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: iconDialog.close()
+                }
+                }
 
             GridLayout {
                 columns: 5
@@ -1362,6 +1382,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Layout.bottomMargin: 2
                 Rectangle {
@@ -1385,7 +1407,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: renameDialog.close()
+                }
+                }
 
             ColumnLayout {
                 Layout.fillWidth: true
@@ -1458,6 +1488,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Layout.bottomMargin: 2
                 Rectangle {
@@ -1481,7 +1513,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: deleteDialog.close()
+                }
+                }
 
             Text {
                 text: "确定要删除这个实例吗？此操作无法撤销。"
@@ -1625,7 +1665,7 @@ Item {
         width: 780
         height: 668
         padding: 20
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 10
@@ -1639,6 +1679,8 @@ Item {
             spacing: 10
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     implicitWidth: 36
@@ -1663,7 +1705,15 @@ Item {
                     }
                 }
                 Badge { visible: modsDialog.updateCount > 0; palette: root.theme; text: modsDialog.updateCount + " 个更新"; tone: "amber" }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: modsDialog.close()
+                }
+                }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -2001,6 +2051,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     implicitWidth: 36
@@ -2023,7 +2075,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: toolsDialog.close()
+                }
+                }
 
             ScrollView {
                 Layout.fillWidth: true
@@ -2367,6 +2427,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Layout.bottomMargin: 2
                 Rectangle {
@@ -2392,7 +2454,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: exportDialog.close()
+                }
+                }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -2538,7 +2608,7 @@ Item {
         anchors.centerIn: parent
         width: 600
         padding: 20
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 10
@@ -2551,6 +2621,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     implicitWidth: 36
@@ -2571,7 +2643,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: backupDialog.close()
+                }
+                }
 
             RowLayout {
                 spacing: 8
@@ -2653,6 +2733,15 @@ Item {
                 Layout.fillWidth: true
             }
         }
+        footer: Item {
+            implicitHeight: 42
+            RowLayout {
+                anchors.right: parent.right
+                anchors.rightMargin: 20
+                spacing: 8
+                AppButton { palette: root.theme; text: "关闭"; onClicked: backupDialog.close() }
+            }
+        }
     }
 
     // 导入已有游戏实例（官方启动器 / PCL / HMCL 等的 .minecraft 目录）
@@ -2691,6 +2780,8 @@ Item {
             spacing: 12
 
             RowLayout {
+
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     implicitWidth: 36
@@ -2711,7 +2802,15 @@ Item {
                         Layout.fillWidth: true
                     }
                 }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: importDialog.close()
+                }
+                }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -2917,7 +3016,7 @@ Item {
         anchors.centerIn: parent
         width: 780
         padding: 20
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle {
             radius: 10
             color: root.theme.surface
@@ -2926,7 +3025,18 @@ Item {
         }
         contentItem: ColumnLayout {
             spacing: 10
-            Text { text: "启动命令预览（" + cmdPreviewDialog.instanceId + "）"; color: root.theme.text; font.pixelSize: 15; font.weight: Font.Bold }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+            Text { Layout.fillWidth: true; text: "启动命令预览（" + cmdPreviewDialog.instanceId + "）"; color: root.theme.text; font.pixelSize: 15; font.weight: Font.Bold }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: cmdPreviewDialog.close()
+                }
+            }
             Text { text: cmdPreviewDialog.javaInfo; color: root.theme.mutedText; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
             Rectangle {
                 Layout.fillWidth: true

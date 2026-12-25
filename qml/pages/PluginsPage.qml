@@ -35,6 +35,9 @@ Item {
 
         contentItem: ColumnLayout {
             spacing: 14
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
             Text {
                 Layout.fillWidth: true
                 text: "卸载插件「" + uninstallDialog.pluginName + "」？"
@@ -42,6 +45,14 @@ Item {
                 font.pixelSize: 17
                 font.weight: Font.Bold
                 wrapMode: Text.Wrap
+            }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: uninstallDialog.close()
+                }
             }
             Text {
                 Layout.fillWidth: true
@@ -116,22 +127,33 @@ Item {
         contentItem: ColumnLayout {
             spacing: 14
 
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                spacing: 4
-                Text {
-                    text: "插件设置 · " + configDialog.pluginTitle
-                    color: root.theme.text
-                    font.pixelSize: 17
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
+                spacing: 10
+                ColumnLayout {
                     Layout.fillWidth: true
+                    spacing: 4
+                    Text {
+                        Layout.fillWidth: true
+                        text: "插件设置 · " + configDialog.pluginTitle
+                        color: root.theme.text
+                        font.pixelSize: 17
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "更改立即生效并持久化保存，重启启动器后仍然保留。"
+                        color: root.theme.mutedText
+                        font.pixelSize: 12
+                    }
                 }
-                Text {
-                    text: "更改立即生效并持久化保存，重启启动器后仍然保留。"
-                    color: root.theme.mutedText
-                    font.pixelSize: 12
-                    Layout.fillWidth: true
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: configDialog.close()
                 }
             }
 

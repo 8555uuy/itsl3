@@ -92,7 +92,14 @@ Dialog {
                     text: "未签名"
                     tone: "amber"
                 }
-            }
+                AppButton {
+                    palette: dlg.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: dlg.close()
+                }
+                }
             Text {
                 Layout.fillWidth: true
                 text: (dlg.preview.id || "") + " · v" + (dlg.preview.version || "")

@@ -43,7 +43,14 @@ Dialog {
                     font.pixelSize: 11
                 }
             }
-        }
+            AppButton {
+                palette: dlg.theme
+                compact: true
+                variant: "ghost"
+                iconName: "close"
+                onClicked: dlg.close()
+            }
+            }
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: detailText.implicitHeight + 20

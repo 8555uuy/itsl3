@@ -218,7 +218,7 @@ void PluginAiScope::chat(const QJSValue& options, const QJSValue& callback) {
         return;
     }
     if (!isEnabled()) {
-        deliverOnce({{QStringLiteral("ok"), false}, {QStringLiteral("disabled"), true}, {QStringLiteral("error"), QStringLiteral("AI 已被全局总开关关闭（可在顶栏或设置页重新开启）")}});
+        deliverOnce({{QStringLiteral("ok"), false}, {QStringLiteral("disabled"), true}, {QStringLiteral("error"), QStringLiteral("AI 已被全局总开关关闭（可在「设置 → AI 能力」中重新开启）")}});
         return;
     }
     if (!m_context->hasPermission(QStringLiteral("ai.request")) || !m_context->hasPermission(QStringLiteral("network.http"))) {
@@ -361,7 +361,7 @@ void PluginAiScope::startChatRound(int sessionId) {
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setTransferTimeout(s->options.value(QStringLiteral("timeoutMs"), 120000).toInt());
-    req.setRawHeader("User-Agent", "itsl3-plugin-ai/1.0.0");
+    req.setRawHeader("User-Agent", "itsl3-plugin-ai/1.0.1");
     if (!s->apiKey.isEmpty()) req.setRawHeader("Authorization", ("Bearer " + s->apiKey).toUtf8());
     for (auto itH = extraHeaders.constBegin(); itH != extraHeaders.constEnd(); ++itH) {
         if (itH.key().compare(QStringLiteral("Authorization"), Qt::CaseInsensitive) == 0 && s->apiKey.isEmpty()) {

@@ -670,6 +670,8 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
         emit runtimeErrorsChanged();
     }
 
+    // 覆盖安装/重装后必须销毁旧 JS 运行时，否则 syncJsRuntimes 会因 m_jsRuntimes 已有该 id 而继续跑旧代码
+    stopJsRuntime(id);
     m_suspendingPages.remove(id);
     rescan();
 

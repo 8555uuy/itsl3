@@ -27,6 +27,7 @@ Item {
             Layout.maximumWidth: 100000
             spacing: 10
             RowLayout {
+                Layout.fillWidth: true
                 spacing: 10
                 Rectangle {
                     implicitWidth: 36
@@ -38,7 +39,15 @@ Item {
                     Icon { anchors.centerIn: parent; name: "trash"; size: 16; color: root.theme.danger }
                 }
                 Text { text: "删除账号"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
-            }
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    palette: root.theme
+                    compact: true
+                    variant: "ghost"
+                    iconName: "close"
+                    onClicked: confirmDialog.close()
+                }
+                }
             Text {
                 text: "只会删除启动器内保存的账号与本地凭据，是否继续？"
                 color: root.theme.secondaryText

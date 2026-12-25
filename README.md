@@ -1,11 +1,11 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.0.0**（2026-12-25 发布），技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.0.1**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.0.0>
-- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
-- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.0.1>
+- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.1/itsl3-1.0.1-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.1/itsl3-1.0.1-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
@@ -128,15 +128,15 @@ bash scripts/build-core.sh
 
 ```json
 {
-  "version": "1.0.0",
-  "tag": "v1.0.0",
+  "version": "1.0.1",
+  "tag": "v1.0.1",
   "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.0",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-win64.zip",
-  "sha256": "fd79c2f2339be9b5b2ebad651ef0358bea3027cead47ab1467c80fd3db24b34b",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.1",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.1/itsl3-1.0.1-win64.zip",
+  "sha256": "28f2f2f8405d9a835f58ebf7a0c4fe6f00ca37c01232b1fe9a2b4b80c3f55c14",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
-  "size": 45721304,
+  "size": 45727979,
   "mandatory": false
 }
 ```

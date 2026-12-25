@@ -109,6 +109,13 @@ Item {
                     color: root.theme.mutedText
                     font.pixelSize: 12
                 }
+                AppButton {
+                    palette: root.theme
+                    variant: "ghost"
+                    compact: true
+                    iconName: "close"
+                    onClicked: root.backRequested()
+                }
             }
 
             RowLayout {

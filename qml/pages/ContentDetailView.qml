@@ -219,6 +219,13 @@ Item {
                     elide: Text.ElideRight
                     Layout.maximumWidth: 420
                 }
+                AppButton {
+                    palette: root.theme
+                    variant: "ghost"
+                    compact: true
+                    iconName: "close"
+                    onClicked: root.backRequested()
+                }
             }
 
             ScrollView {

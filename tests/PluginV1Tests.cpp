@@ -672,6 +672,13 @@ function apply(ctx) {
         vcheck(previewGoodSeen && isPluginInstalled(mgr, QStringLiteral("market-demo")) && installedInMarket(),
                QString("市场一键安装流程端到端完成且市场列表同步显示已安装状态 (preview=%1, installed=%2, inMarket=%3)").arg(previewGoodSeen).arg(isPluginInstalled(mgr, QStringLiteral("market-demo"))).arg(installedInMarket()), failures);
 
+        QObject* ctxBeforeOverwrite = mgr.contextApiForPlugin(QStringLiteral("market-demo"));
+        QVariantMap overwriteRes = mgr.installPluginPackage(demoZip, QVariantList{QStringLiteral("network.listen")});
+        QObject* ctxAfterOverwrite = mgr.contextApiForPlugin(QStringLiteral("market-demo"));
+        vcheck(overwriteRes.value(QStringLiteral("ok")).toBool() && ctxBeforeOverwrite
+               && ctxAfterOverwrite && ctxAfterOverwrite != ctxBeforeOverwrite,
+               "覆盖安装插件包后旧 JS 运行时被销毁并以新实例重建", failures);
+
         market->installPlugin(QStringLiteral("bad-sign"));
         waitUntil([&]() { return badSigBlocked; }, 8000);
         vcheck(badSigBlocked, QString("配置公钥的第三方源签名不匹配时 installPluginPackage 拒绝安装（防篡改）(entry=%1)").arg(QString::fromUtf8(QJsonDocument::fromVariant(market->entryById(QStringLiteral("bad-sign"))).toJson(QJsonDocument::Compact))), failures);

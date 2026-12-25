@@ -336,7 +336,7 @@ Item {
                         ColumnLayout {
                             spacing: 1
                             Text { text: "AI 能力"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
-                            Text { text: "供具备 ai.request 权限的插件使用；API 地址、模型与密钥由各插件自己的设置项配置"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            Text { text: "仅供第三方插件使用（启动器本身不内置 AI 助手）；模型与密钥由插件自行配置"; color: root.theme.mutedText; font.pixelSize: 12 }
                         }
                     }
 
@@ -350,7 +350,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text { text: "启用 AI 功能（全局总开关）"; color: root.theme.text; font.pixelSize: 14 }
-                            Text { text: "关闭后所有插件的 ctx.ai.chat 请求都会立即被拒绝，不会发出网络请求（顶栏按钮也可一键开关）"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            Text { text: "关闭后所有插件的 ctx.ai 请求都会立即被拒绝，不会发出网络请求"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         }
                         AppSwitch {
                             palette: root.theme
