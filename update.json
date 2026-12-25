@@ -1,12 +1,12 @@
 {
-  "version": "0.3.0",
-  "tag": "v0.3.0",
-  "publishedAt": "2026-12-23",
-  "notes": "无边框窗口与实例管理大更新：\n- 无边框窗口：移除 Windows 原生标题栏，自绘右上角最小化 / 最大化 / 关闭三键，支持顶栏拖动、双击最大化与边缘缩放\n- 玻璃碎裂关闭动画：关闭时先亮起放射裂纹，随后碎成玻璃片飞散淡出\n- 实例分文件夹：实例管理左侧按默认目录与外部目录分组显示，带实例数量与路径\n- PCL2 风格图标：整合包自定义图标、快照命令方块、远古圆石、愚人节彩蛋、Forge/Fabric/NeoForge 分类图标自动匹配\n- 支持自改图标并写入 PCL/Setup.ini 与 PCL2 互通；安装整合包自动提取图标\n- 首页卡片与已安装列表同步显示实例自身图标\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.3.0",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.3.0/itsl3-0.3.0-win64.zip",
-  "sha256": "ef3bec0a75ad5f4993ef850011ae93101369b84f226a1c14a19d0878b7737546",
-  "signature": "PlZnOY6xQCaaYoqy4r46POddQfGh+A0c7qRCAQrTj3EhQeN49bLZnyMq2npLvyzcESy+tNRP8QJ1fK8hB5TPDg==",
-  "size": 44216886,
+  "version": "0.4.0",
+  "tag": "v0.4.0",
+  "publishedAt": "2026-12-25",
+  "notes": "QML 插件系统 Phase 2 与模组搜索下载增强：\n- QML 插件系统：.itslpack 本地/官方源安装、权限确认、Ed25519 官方签名校验、插件页挂载到侧边栏与 StackLayout\n- 插件安全与隔离：host 受控接口替代直接暴露 backend，加载失败熔断卡片支持重试或停用\n- 模组搜索下载：Modrinth / CurseForge 双源切换，CurseForge 前置依赖自动安装，中文词库直接搜中文名\n- 新增启动钩子接口 ILaunchHook，支持启动前参数与环境注入\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.4.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.4.0/itsl3-0.4.0-win64.zip",
+  "sha256": "1cbe27f2e19f682318032bc6dc8836a566716e53da9bc386d5b964babaf732bc",
+  "signature": "2hNQ40jpxhfY3xrW4H11fh1G0jr4hY9eZeWGsuCnyukhwgtAVjguHka5SdTyW+6WSj5lRjH15f518m9yOwWSCA==",
+  "size": 44806090,
   "mandatory": false
 }
