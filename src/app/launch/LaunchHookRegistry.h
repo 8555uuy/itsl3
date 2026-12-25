@@ -1,5 +1,6 @@
 #pragma once
 #include "ILaunchHook.h"
+#include <QMutex>
 #include <memory>
 #include <vector>
 
@@ -7,9 +8,11 @@
 class LaunchHookRegistry {
 public:
     void addHook(std::unique_ptr<ILaunchHook> hook);
+    bool removeHook(const QString& id);
+    bool hasHook(const QString& id) const;
     void clear();
-    bool isEmpty() const { return m_hooks.empty(); }
-    int count() const { return static_cast<int>(m_hooks.size()); }
+    bool isEmpty() const;
+    int count() const;
 
     // 依次执行所有钩子并合并输出
     LaunchHookOptions runAll(const LaunchHookContext& context) const;
@@ -20,5 +23,7 @@ public:
                           QHash<QString, QString>& environment) const;
 
 private:
+    std::vector<std::unique_ptr<ILaunchHook>> snapshot() const;
+    mutable QMutex m_mutex;
     std::vector<std::unique_ptr<ILaunchHook>> m_hooks;
 };

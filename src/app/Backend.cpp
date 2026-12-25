@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/0.5.0 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/0.5.1 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -357,6 +357,47 @@ Backend::Backend(QObject* parent) : QObject(parent) {
                 return map.value(QStringLiteral("name")).toString();
         }
         return list.isEmpty() ? QString() : list.first().toMap().value(QStringLiteral("name")).toString();
+    };
+    pluginServices.launchHooks = &m_launchHooks;
+    pluginServices.isInstanceRunning = [this](const QString& id) { return isInstanceRunning(id); };
+    pluginServices.terminateInstance = [this](const QString& id) { terminateInstance(id); };
+    pluginServices.openInstanceDir = [this](const QString& id, const QString& sub) -> bool {
+        if (!instanceExists(id)) return false;
+        if (!sub.trimmed().isEmpty()) return openInstanceSubDir(id, sub.trimmed());
+        const QString dir = instanceRunDir(id);
+        QDir().mkpath(dir);
+        return QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    };
+    pluginServices.listMods = [this](const QString& id) { return instanceMods(id); };
+    pluginServices.setModEnabled = [this](const QString& id, const QString& fileName, bool enabled) {
+        return setModEnabled(id, fileName, enabled);
+    };
+    pluginServices.openModsDir = [this](const QString& id) { return openInstanceModsDir(id); };
+    pluginServices.listAccounts = [this]() -> QVariantList {
+        QVariantList out;
+        const QVariantList list = m_accounts.accounts();
+        const QString cur = currentAccountId();
+        for (const QVariant& v : list) {
+            const QVariantMap m = v.toMap();
+            const QString id = m.value(QStringLiteral("id")).toString();
+            out.append(QVariantMap{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("name"), m.value(QStringLiteral("name")).toString()},
+                {QStringLiteral("type"), m.value(QStringLiteral("type")).toString()},
+                {QStringLiteral("current"), id == cur},
+            });
+        }
+        return out;
+    };
+    pluginServices.selectAccount = [this](const QString& id) -> bool {
+        const QVariantList list = m_accounts.accounts();
+        for (const QVariant& v : list) {
+            if (v.toMap().value(QStringLiteral("id")).toString() == id) {
+                selectAccount(id);
+                return true;
+            }
+        }
+        return false;
     };
     m_plugins = std::make_unique<PluginManager>(AppPaths::dataRoot() + QStringLiteral("/plugins"), pluginServices, this);
     m_repository.setDownloadOptions(setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
@@ -3259,7 +3300,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 0.5.0\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 0.5.1\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();

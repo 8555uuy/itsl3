@@ -1,4 +1,5 @@
 #include "PluginManager.h"
+#include "launch/LaunchHookRegistry.h"
 
 #include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
@@ -308,6 +309,7 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     saveState();
 
     // 旧 hostApi 权限与版本可能已变，销毁后按需重建
+    if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
     if (PluginHostApi* oldHost = m_hosts.take(id)) oldHost->deleteLater();
     if (m_runtimeErrors.contains(id)) {
         m_runtimeErrors.remove(id);
@@ -336,6 +338,7 @@ void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
     m_state.insert(id, state);
     saveState();
     if (!enabled) {
+        if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
         if (PluginHostApi* host = m_hosts.take(id)) host->deleteLater();
     }
     rescan();
@@ -347,6 +350,7 @@ bool PluginManager::uninstallPlugin(const QString& id) {
     if (QFileInfo(dirPath).isSymLink()) return false;
     m_suspendingPages.insert(id);
     rescan();
+    if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
     if (PluginHostApi* host = m_hosts.take(id)) host->deleteLater();
     if (QDir(dirPath).exists() && !QDir(dirPath).removeRecursively()) {
         m_suspendingPages.remove(id);

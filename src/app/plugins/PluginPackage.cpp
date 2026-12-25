@@ -101,7 +101,10 @@ bool parseManifestJson(const QJsonObject& obj, const QString& appVersion, bool c
 
 QStringList PluginPackage::knownPermissions() {
     return {QStringLiteral("instances.read"), QStringLiteral("game.launch"),
-            QStringLiteral("account.read"), QStringLiteral("shell.openUrl")};
+            QStringLiteral("account.read"), QStringLiteral("shell.openUrl"),
+            QStringLiteral("game.control"), QStringLiteral("instances.open"),
+            QStringLiteral("mods.read"), QStringLiteral("mods.manage"),
+            QStringLiteral("accounts.manage"), QStringLiteral("launch.hook")};
 }
 
 QVariantList PluginPackage::permissionCatalog() {
@@ -110,6 +113,12 @@ QVariantList PluginPackage::permissionCatalog() {
         permissionMap("game.launch", "启动游戏", "调用启动器启动指定的游戏实例"),
         permissionMap("account.read", "读取当前账号昵称", "读取当前选中账号的名称（不包含登录令牌）"),
         permissionMap("shell.openUrl", "打开外部链接", "在系统默认浏览器中打开 http / https 链接"),
+        permissionMap("game.control", "查看与终止运行中的游戏", "查询实例是否正在运行并关闭指定实例的游戏进程"),
+        permissionMap("instances.open", "打开实例文件夹", "在系统文件管理器中打开实例目录或其常用子目录（存档、Mod、截图等）"),
+        permissionMap("mods.read", "读取实例 Mod 列表", "获取指定实例已安装 Mod 的文件名、名称、版本与启用状态"),
+        permissionMap("mods.manage", "管理实例 Mod 与 Mod 文件夹", "启用/禁用指定 Mod 文件，并在文件管理器中打开实例的 Mod 目录"),
+        permissionMap("accounts.manage", "读取并切换账号", "查看账号昵称/类型列表（不含令牌）并切换当前选中的启动账号"),
+        permissionMap("launch.hook", "注册启动参数钩子", "在游戏启动前注入 JVM 参数、游戏参数与环境变量，或拦截本次启动"),
     };
 }
 

@@ -1,4 +1,5 @@
 #include "PluginView.h"
+#include "PluginHostApi.h"
 
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -80,6 +81,8 @@ void PluginView::reload() {
         emit loadFailed(message);
         return;
     }
+
+    if (auto* host = qobject_cast<PluginHostApi*>(m_hostApi)) host->setQmlEngine(engine);
 
     // 独立上下文：不继承 Main.qml 的 backend 等上下文对象
     m_context = new QQmlContext(engine, this);

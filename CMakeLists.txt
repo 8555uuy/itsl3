@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.5.0 LANGUAGES C CXX)
+project(itsl3 VERSION 0.5.1 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
@@ -48,7 +48,7 @@ if(ITSL3_BUILD_TESTS)
     add_executable(itsl3_core_tests tests/CoreTests.cpp)
     target_link_libraries(itsl3_core_tests PRIVATE itsl3_core)
     add_test(NAME itsl3_core_tests COMMAND itsl3_core_tests)
-    find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui)
+    find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Network Qml)
     add_executable(itsl3_icon_tests tests/IconTests.cpp src/app/InstanceIcon.cpp)
     target_include_directories(itsl3_icon_tests PRIVATE src/app)
     target_link_libraries(itsl3_icon_tests PRIVATE Qt6::Core Qt6::Gui)
@@ -77,10 +77,11 @@ if(ITSL3_BUILD_TESTS)
         src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
         src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
         src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+        src/app/launch/LaunchHookRegistry.h src/app/launch/LaunchHookRegistry.cpp
     )
     set_target_properties(itsl3_plugin_tests PROPERTIES AUTOMOC ON)
     target_include_directories(itsl3_plugin_tests PRIVATE src/app)
-    target_link_libraries(itsl3_plugin_tests PRIVATE itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network)
+    target_link_libraries(itsl3_plugin_tests PRIVATE itsl3_core itsl3_miniz Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
     add_test(NAME itsl3_plugin_tests COMMAND itsl3_plugin_tests)
     add_executable(itsl3_launch_mod_tests
         tests/LaunchModTests.cpp

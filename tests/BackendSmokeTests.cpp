@@ -1,4 +1,6 @@
 #include "Backend.h"
+#include "plugins/PluginManager.h"
+#include "plugins/PluginHostApi.h"
 #include "itsl3/ZipArchive.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -7,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJSEngine>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -179,6 +182,84 @@ fi
     const auto scriptFiles = scriptsDir.entryList({"*.sh"}, QDir::Files);
     bool exportedScriptOk = !scriptFiles.isEmpty() && QFileInfo(scriptsDir.filePath(scriptFiles.first())).permissions().testFlag(QFileDevice::ExeOwner);
     expect(exportedScriptOk, "exported .sh script exists and is executable");
+
+
+    // 4.5 插件 Phase 3 集成：真实 Backend 权限、Mod 查询、账号白名单、启动钩子注入 previewLaunchCommand
+    {
+        const QString pkgDir = homeDir.path() + "/p3-src";
+        QDir(pkgDir).removeRecursively();
+        writeText(pkgDir + "/plugin.json", R"JSON({
+  "id": "p3-integration",
+  "name": "Phase3 集成测试插件",
+  "version": "1.0.0",
+  "entry": "Main.qml",
+  "minAppVersion": "0.5.0",
+  "permissions": ["instances.read", "mods.read", "mods.manage", "game.control", "accounts.manage", "launch.hook"]
+})JSON");
+        writeText(pkgDir + "/Main.qml", "import QtQuick\nItem {}\n");
+        const QString pkgPath = homeDir.path() + "/p3-integration.itslpack";
+        expect(itsl3::ZipArchive::compressDirectory(pkgPath.toStdString(), pkgDir.toStdString()) > 0,
+               "Phase3 plugin package zipped");
+
+        // 先只授予 mods.read 与 launch.hook（不给 mods.manage / accounts.manage）
+        const QVariantMap inst = backend.pluginManager()->installPluginPackage(
+            pkgPath, {QStringLiteral("mods.read"), QStringLiteral("launch.hook")});
+        expect(inst.value("ok").toBool(), "install Phase3 plugin package ok");
+        PluginHostApi* host = qobject_cast<PluginHostApi*>(backend.pluginManager()->hostApiForPlugin("p3-integration"));
+        expect(host != nullptr, "hostApiForPlugin returned Phase3 host");
+        if (host) {
+            const QVariantList mods = host->getMods(id);
+            expect(mods.size() == 3, "granted mods.read allows listing 3 installed mods");
+            expect(!host->setModEnabled(id, "fabric-a.jar", false), "setModEnabled denied without mods.manage");
+            expect(host->getAccounts().isEmpty(), "getAccounts denied without accounts.manage");
+
+            QJSEngine jsEngine;
+            host->setQmlEngine(&jsEngine);
+            jsEngine.evaluate("var __seenAcc = ''; var __seenVer = ''; ");
+            const QJSValue fn = jsEngine.evaluate(QStringLiteral("(function(ctx){"
+                "__seenAcc = JSON.stringify(ctx.account);"
+                "__seenVer = ctx.versionId;"
+                "return { jvmArgs: ['-Dp3.plugin.flag=on'], gameArgs: ['--p3extra', 'hello'],"
+                " environment: { 'P3_HOOK_OK': '1' } }; })"));
+            expect(host->registerLaunchHook(fn) && host->hasLaunchHook(), "registerLaunchHook callable accepted");
+            const QVariantMap pv = backend.previewLaunchCommand(id);
+            const QStringList pvArgs = pv.value("arguments").toStringList();
+            const QString mainCls = pv.value("mainClass").toString();
+            expect(pv.value("ok").toBool() && pvArgs.contains("-Dp3.plugin.flag=on")
+                   && pvArgs.indexOf("-Dp3.plugin.flag=on") < pvArgs.indexOf(mainCls)
+                   && pvArgs.mid(pvArgs.size() - 2) == (QStringList{"--p3extra", "hello"}),
+                   "plugin launch hook injects JVM/game args into real previewLaunchCommand");
+            const QString seenAcc = jsEngine.globalObject().property("__seenAcc").toString();
+            const QString seenVer = jsEngine.globalObject().property("__seenVer").toString();
+            expect(seenVer == id && !seenAcc.contains("token") && seenAcc.contains("SmokeTester"),
+                   "hook receives versionId and sanitized account without token fields");
+
+            // 取消启动
+            host->registerLaunchHook(jsEngine.evaluate("(function(ctx){ return { cancelled: true, cancelReason: '插件主动拦截启动' }; })"));
+            const QVariantMap pvCancel = backend.previewLaunchCommand(id);
+            expect(!pvCancel.value("ok").toBool() && pvCancel.value("error").toString().contains("插件主动拦截启动"),
+                   "plugin hook can cancel launch with reason");
+
+            // 钩子内抛异常不影响游戏命令构建
+            host->registerLaunchHook(jsEngine.evaluate("(function(ctx){ throw new Error('hook boom'); })"));
+            const QVariantMap pvErr = backend.previewLaunchCommand(id);
+            expect(pvErr.value("ok").toBool() && !pvErr.value("arguments").toStringList().contains("-Dp3.plugin.flag=on"),
+                   "throwing JS hook is skipped without breaking launch");
+
+            // 禁用插件立即移除钩子（不等 deleteLater）
+            host->registerLaunchHook(fn);
+            backend.pluginManager()->setPluginEnabled("p3-integration", false);
+            const QVariantMap pvDisabled = backend.previewLaunchCommand(id);
+            expect(!pvDisabled.value("arguments").toStringList().contains("-Dp3.plugin.flag=on"),
+                   "disabling plugin removes its launch hook immediately");
+
+            // 重新启用后旧 host 仍无新授予权限
+            backend.pluginManager()->setPluginEnabled("p3-integration", true);
+            PluginHostApi* host2 = qobject_cast<PluginHostApi*>(backend.pluginManager()->hostApiForPlugin("p3-integration"));
+            expect(host2 && !host2->setModEnabled(id, "fabric-a.jar", false), "ungranted mods.manage still denied after re-enable");
+            expect(backend.pluginManager()->uninstallPlugin("p3-integration"), "cleanup: uninstall Phase3 plugin");
+        }
+    }
 
     // 5. 真实进程监控：异常退出 + 日志捕获 + 崩溃诊断信号
     QVariantMap crashReport;

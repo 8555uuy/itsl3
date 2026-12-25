@@ -1,0 +1,20 @@
+{
+  "id": "quick-launch",
+  "name": "快捷启动面板",
+  "version": "1.0.0",
+  "author": "itsl3 官方",
+  "description": "大号卡片一键启动实例、切换当前账号、查看运行状态并终止游戏，支持快速打开目录与 Mod 启停",
+  "subtitle": "搜索实例、切换账号、一键启停",
+  "icon": "bolt",
+  "entry": "Main.qml",
+  "minAppVersion": "0.5.1",
+  "permissions": [
+    "instances.read",
+    "game.launch",
+    "game.control",
+    "accounts.manage",
+    "instances.open",
+    "mods.read",
+    "mods.manage"
+  ]
+}

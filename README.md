@@ -1,6 +1,6 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.5.0-beta**，技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器。当前仓库为 **0.5.1-beta**，技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - Windows 下载：<https://github.com/8555uuy/itsl3/releases>
@@ -169,7 +169,46 @@ bash scripts/build-core.sh
 
 打包方式：将 `plugin.json` 与 `Main.qml`（及插件自带子文件/子目录）放在 ZIP 根目录（或唯一的一层子目录内），压缩后扩展名改为 `.itslpack` 即可。
 
-`host` 常用方法：`hasPermission(name)`、`getInstances()`（需 `instances.read`）、`launchInstance(id)`（需 `game.launch`）、`currentAccountName()`（需 `account.read`）、`openUrl(url)`（需 `shell.openUrl`，仅 http/https）、`getStorage(key, fallback)` / `setStorage(key, value)`（插件独立存储）、`notify(message)`、`navigate(pageId)`。
+- 官方插件已上架：`quick-launch`（快捷启动面板）与 `jvm-tuner`（JVM 参数调优助手，演示启动钩子），源码在 `examples/plugins/` 下。
+
+### 权限与 `host` 方法一览（0.5.1+）
+
+| 权限名 | 允许调用的 `host` 方法 | 说明 |
+|---|---|---|
+| `instances.read` | `getInstances()` | 返回实例 `id / name / gameVersion / loader / favorite` |
+| `game.launch` | `launchInstance(id)` | 启动指定实例 |
+| `account.read` | `currentAccountName()` | 当前账号昵称（不含令牌） |
+| `shell.openUrl` | `openUrl(url)` | 打开外部链接（仅限 http/https） |
+| `game.control` | `isInstanceRunning(id)`、`terminateInstance(id)` | 查询运行状态、终止指定实例游戏进程 |
+| `instances.open` | `openInstanceFolder(id)`、`openInstanceSubDir(id, sub)` | 打开实例目录或白名单一级子目录（saves、mods、screenshots 等） |
+| `mods.read` | `getMods(instanceId)` | 返回 Mod 列表（含 `file`、`name`、`version`、`enabled`、`loader` 等） |
+| `mods.manage` | `setModEnabled(id, file, enabled)`、`openModsFolder(id)` | 启用/禁用指定 Mod 文件、打开 Mod 目录 |
+| `accounts.manage` | `getAccounts()`、`selectAccount(id)` | 读取 `{id, name, type, current}`（绝不含 token）并切换当前账号 |
+| `launch.hook` | `registerLaunchHook(fn)`、`unregisterLaunchHook()`、`hasLaunchHook()` | 注册/注销启动钩子 |
+
+无权限要求的 `host` 方法：`hasPermission(name)`、`getStorage(key, fallback)` / `setStorage(key, value)`（单插件独立 JSON 存储，上限 1 MiB）、`notify(message)`、`navigate(pageId)`。
+
+### 启动钩子（`launch.hook`，0.5.1+）
+
+```js
+host.registerLaunchHook(function(ctx) {
+    // ctx: { versionId, gameVersion, instanceDir, javaPath, account: { id, name, type, uuid } }
+    return {
+        jvmArgs: ["-XX:+UseG1GC"],              // 插入到 mainClass 之前
+        gameArgs: ["--demo"],                   // 追加到游戏参数末尾
+        environment: { "MY_FLAG": "1" },        // 进程环境变量（真实启动时注入）
+        cancelled: false,                       // 设为 true 并填 cancelReason 可拦截本次启动
+        cancelReason: ""
+    };
+});
+// 注销：host.unregisterLaunchHook()；重复调用 registerLaunchHook 会覆盖同插件旧钩子
+```
+
+钩子接入在 `GameLauncher::buildCommand`，因此**真实启动、命令预览与导出脚本都会执行钩子**。JS 回调抛错不会中断游戏启动，只会弹通知并跳过本次钩子；返回非对象或 `{}` 表示不做修改。启用的插件页面在启动器内常驻（无需停留在插件页），**禁用、卸载或覆盖安装插件会立即注销其钩子并销毁 `host`**。
+
+### 官方插件源与打包
+
+官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "icon", "minAppVersion", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64，公钥内置在启动器中）。安装包放在仓库 `plugins/packages/` 下，`plugins.json` 通过 GitHub Raw 提供下载与元数据。
 
 官方 `plugins.json` 格式：`{"version": 1, "plugins": [{"id", "name", "version", "description", "downloadUrl", "sha256", "signature"}]}`（`downloadUrl` 必须为 HTTPS，`signature` 为安装包原始字节的 Ed25519 detached 签名 base64）。
 

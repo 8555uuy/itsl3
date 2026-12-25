@@ -1,5 +1,6 @@
 #include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
+#include "launch/LaunchHookRegistry.h"
 #include "plugins/PluginManager.h"
 #include "plugins/PluginPackage.h"
 #include <QCoreApplication>
@@ -7,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJSEngine>
 #include <QTemporaryDir>
 #include <miniz.h>
 
@@ -233,6 +235,70 @@ int main(int argc, char* argv[]) {
         check(mgr.plugins().isEmpty() && mgr.pagePlugins().isEmpty(), "卸载后列表清空");
         check(!QDir(mgrRoot + QStringLiteral("/test-plugin")).exists(), "插件目录已删除");
         check(!QFileInfo::exists(mgrRoot + QStringLiteral("/storage/test-plugin.json")), "插件存储文件已删除");
+    }
+
+
+    // Phase 3：权限目录扩容、新 host 权限拦截、启动钩子注册/注销/生命周期
+    {
+        const QStringList known = PluginPackage::knownPermissions();
+        check(known.contains(QStringLiteral("launch.hook"))
+              && known.contains(QStringLiteral("game.control"))
+              && known.contains(QStringLiteral("mods.manage"))
+              && known.contains(QStringLiteral("accounts.manage"))
+              && known.size() == 10,
+              "权限目录包含全部 10 项权限");
+        check(PluginPackage::permissionCatalog().size() == 10, "permissionCatalog 与 knownPermissions 一一对应");
+
+        LaunchHookRegistry registry;
+        PluginHostServices svc;
+        svc.launchHooks = &registry;
+        svc.listMods = [](const QString&) { return QVariantList{QVariantMap{{"name", "DemoMod"}}}; };
+        int terminateCalls = 0;
+        svc.terminateInstance = [&](const QString&) { ++terminateCalls; };
+        int accountListCalls = 0;
+        svc.listAccounts = [&]() { ++accountListCalls; return QVariantList{QVariantMap{{"name", "A"}, {"id", "1"}}}; };
+
+        {
+            PluginHostApi noPerm("p3-a", "无权限插件", "1.0.0", {}, temp.path() + "/s1.json", svc);
+            int deniedNotices = 0;
+            QObject::connect(&noPerm, &PluginHostApi::noticeRequested, &noPerm,
+                             [&](const QString& m, bool) { if (m.contains("未获授权")) ++deniedNotices; });
+            check(!noPerm.registerLaunchHook(QJSValue::UndefinedValue), "无 launch.hook 权限时注册钩子被拒绝");
+            check(noPerm.getMods("x").isEmpty() && deniedNotices == 2, "无 mods.read 权限时 getMods 返回空并发通知");
+            noPerm.terminateInstance("x");
+            check(terminateCalls == 0 && deniedNotices == 3, "terminateInstance 权限拦截计数正确");
+            check(noPerm.getAccounts().isEmpty() && accountListCalls == 0, "无 accounts.manage 权限时 getAccounts 被拒绝");
+        }
+
+        {
+            PluginHostApi api("p3-b", "钩子插件", "1.0.0",
+                              {QStringLiteral("launch.hook"), QStringLiteral("mods.read")}, temp.path() + "/s2.json", svc);
+            QJSEngine engine;
+            api.setQmlEngine(&engine);
+            QJSValue fn = engine.evaluate("(function(ctx){ return { jvmArgs: ['-Dp3.test=1'], gameArgs: ['--p3flag'], environment: { 'P3_ENV': 'ok' } }; })");
+            check(api.registerLaunchHook(fn) && api.hasLaunchHook() && registry.count() == 1,
+                  "注册 JS 启动钩子成功");
+            LaunchHookContext ctx; ctx.versionId = "v1"; ctx.javaPath = "java";
+            QString err; QHash<QString, QString> env;
+            QStringList args = {"-Xmx1G", "Main"};
+            check(registry.applyToArguments(args, "Main", ctx, err, env)
+                  && args.indexOf("-Dp3.test=1") < args.indexOf("Main") && args.last() == "--p3flag"
+                  && env.value("P3_ENV") == "ok",
+                  "JS 钩子注入 JVM 参数到 mainClass 前、游戏参数到末尾并注入环境变量");
+
+            // 重新注册覆盖同插件旧钩子，不叠加
+            QJSValue fn2 = engine.evaluate("(function(ctx){ return { jvmArgs: ['-Dp3.second=1'] }; })");
+            check(api.registerLaunchHook(fn2) && registry.count() == 1, "同插件重复注册覆盖旧钩子");
+            args = {"Main"};
+            registry.applyToArguments(args, "Main", ctx, err, env);
+            check(!args.contains("-Dp3.test=1") && args.contains("-Dp3.second=1"), "覆盖后旧钩子参数不再出现");
+
+            // 非函数参数拒绝
+            check(!api.registerLaunchHook(QJSValue(42)), "非函数参数不能注册为启动钩子");
+        }
+        // host 析构自动清理钩子
+        check(registry.isEmpty() && !registry.hasHook(QStringLiteral("plugin-launch-hook:p3-b")),
+              "PluginHostApi 销毁后自动从注册表移除钩子");
     }
 
     if (failures == 0) qInfo() << "PluginTests: all checks passed";
