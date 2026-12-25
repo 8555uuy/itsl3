@@ -1,5 +1,13 @@
 # 验证记录
 
+## v1.0.2 验证（2026-12-26）
+
+- 根因复现与定位：用户启动 1.21 日志报 `VM option 'G1NewSizePercent' is experimental and must be enabled via -XX:+UnlockExperimentalVMOptions` 与 `The unlock option must precede 'G1NewSizePercent'`。核对源码确认 `LaunchCommandBuilder.cpp`（内置 G1 分支）与 `examples/plugins/jvm-tuner/main.js`（`useG1Preset`）均未在 `G1NewSizePercent` 前注入解锁参数；而实例自定义 JVM 参数与 `jvm-tuner.customJvm` 均拼接在预设之后，用户在自定义框补加解锁参数会因顺序靠后再次报错。
+- 修复与测试：
+  - 内置 G1 分支在 `G1NewSizePercent`/`G1ReservePercent` 前插入 `-XX:+UnlockExperimentalVMOptions`（Java 24 `UseCompactObjectHeaders` 同样前置）；`jvm-tuner` 2.0.2 在 `useG1Preset` 首段注入解锁参数并重新签名打包上架 `plugins.json`。
+  - `LaunchModTests` 断言解锁参数索引早于 `G1NewSizePercent`；`PluginV1Tests` 对真实加载的 `jvm-tuner` 执行 `localHooks.runAll` 断言钩子输出的解锁顺序。
+  - 本机 Release 构建 `ctest` 8/8 全部通过；MinGW 交叉编译 `itsl3.exe` 通过（字符串核对含 `1.0.2` 与 `itsl3/1.0.2` UA），Windows/Linux 双平台压缩包重新生成。
+
 ## v1.0.1 验证（2026-12-26）
 
 - `ctest --output-on-failure` 8/8 通过；`PluginV1Tests` 新增断言「覆盖安装插件包后旧 JS 运行时被销毁并以新实例重建」（验证 `contextApiForPlugin` 指针变更）。

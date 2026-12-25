@@ -33,7 +33,7 @@
       "key": "customJvm",
       "type": "text",
       "label": "自定义 JVM 参数",
-      "description": "按空格或换行分隔，例如 -XX:+UnlockExperimentalVMOptions。",
+      "description": "按空格或换行分隔。注意：此处参数排在预设参数之后，解锁类开关（如 -XX:+UnlockExperimentalVMOptions）请放在参数首位，G1 预设已自动前置解锁。",
       "default": "",
       "multiline": true
     },

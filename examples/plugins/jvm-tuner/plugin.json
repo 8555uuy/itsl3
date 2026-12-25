@@ -1,7 +1,7 @@
 {
   "id": "jvm-tuner",
   "name": "JVM 参数调优助手",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "itsl3 官方",
   "description": "纯后台插件示范（apply(ctx)）：通过启动钩子注入 GC 预设、log4j2 修复与自定义 JVM/游戏参数；在「插件设置」里直接修改配置，不占侧边栏",
   "subtitle": "纯后台插件 · ctx.launch + ctx.config",

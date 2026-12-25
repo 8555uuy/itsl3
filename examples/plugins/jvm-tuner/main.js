@@ -31,6 +31,8 @@ function apply(ctx) {
         var jvm = [];
         if (ctx.config.get("useG1Preset", true)) {
             jvm.push("-XX:+UseG1GC");
+            // 实验性 G1 参数必须由 UnlockExperimentalVMOptions 前置解锁，不能放到 customJvm 末尾
+            jvm.push("-XX:+UnlockExperimentalVMOptions");
             jvm.push("-XX:MaxGCPauseMillis=" + Number(ctx.config.get("maxPauseMs", 100)));
             jvm.push("-XX:G1NewSizePercent=20");
             jvm.push("-XX:G1MaxNewSizePercent=40");

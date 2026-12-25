@@ -361,7 +361,7 @@ void PluginAiScope::startChatRound(int sessionId) {
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setTransferTimeout(s->options.value(QStringLiteral("timeoutMs"), 120000).toInt());
-    req.setRawHeader("User-Agent", "itsl3-plugin-ai/1.0.1");
+    req.setRawHeader("User-Agent", "itsl3-plugin-ai/1.0.2");
     if (!s->apiKey.isEmpty()) req.setRawHeader("Authorization", ("Bearer " + s->apiKey).toUtf8());
     for (auto itH = extraHeaders.constBegin(); itH != extraHeaders.constEnd(); ++itH) {
         if (itH.key().compare(QStringLiteral("Authorization"), Qt::CaseInsensitive) == 0 && s->apiKey.isEmpty()) {

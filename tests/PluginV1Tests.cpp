@@ -726,7 +726,17 @@ function apply(ctx) {
             QString startErr;
             const bool started = rt.start(&startErr);
             vcheck(started && localHooks.count() == 1,
-                   QString("jvm-tuner 2.0.1 启动并注册 1 个启动钩子: ") + startErr, failures);
+                   QString("jvm-tuner 2.0.2 启动并注册 1 个启动钩子: ") + startErr, failures);
+            if (started) {
+                LaunchHookContext hookCtx;
+                hookCtx.versionId = QStringLiteral("1.21");
+                hookCtx.gameVersion = QStringLiteral("1.21");
+                const LaunchHookOptions hookOut = localHooks.runAll(hookCtx);
+                const int unlockIdx = hookOut.jvmArgs.indexOf(QStringLiteral("-XX:+UnlockExperimentalVMOptions"));
+                const int newSizeIdx = hookOut.jvmArgs.indexOf(QStringLiteral("-XX:G1NewSizePercent=20"));
+                vcheck(unlockIdx >= 0 && newSizeIdx > unlockIdx,
+                       QStringLiteral("jvm-tuner G1 预设前置 UnlockExperimentalVMOptions（防 JVM 拒绝启动）"), failures);
+            }
             rt.stop();
             vcheck(localHooks.isEmpty(), "jvm-tuner 停用后启动钩子自动清理", failures);
         }

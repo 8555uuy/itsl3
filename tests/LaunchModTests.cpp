@@ -97,6 +97,9 @@ int main(int argc, char** argv) {
         for (const auto& a : r.arguments) if (a.startsWith(QStringLiteral("-Xmx"))) ++xmxCount;
         check(xmxCount == 1 && r.arguments.contains(QStringLiteral("-Xmx8G")), "custom -Xmx overrides default and deduplicates");
         check(!r.arguments.contains(QStringLiteral("-XX:+UseSerialGC")) && r.arguments.contains(QStringLiteral("-XX:+UseG1GC")), "GC flags replaced with G1GC");
+        check(r.arguments.indexOf(QStringLiteral("-XX:+UnlockExperimentalVMOptions")) >= 0
+                  && r.arguments.indexOf(QStringLiteral("-XX:+UnlockExperimentalVMOptions")) < r.arguments.indexOf(QStringLiteral("-XX:G1NewSizePercent=20")),
+              "UnlockExperimentalVMOptions precedes experimental G1NewSizePercent");
         check(r.arguments.contains(QStringLiteral("-Dlog4j2.formatMsgNoLookups=true")), "log4j lookup defense arg present");
         check(r.arguments.contains(QStringLiteral("-Dmy.prop=hello world")), "custom JVM arg quotes split cleanly");
         check(hasAdjacent(r.arguments, QStringLiteral("--custom"), QStringLiteral("a b")), "custom game args preserve quoted value");

@@ -65,9 +65,9 @@
     {
       "id": "jvm-tuner",
       "name": "JVM 参数调优助手",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "author": "itsl3 官方",
-      "description": "纯后台 JS 插件：通过 ctx.launch 启动钩子注入 G1GC 预设、log4j2 防护与自定义 JVM/游戏参数，在插件设置中实时修改。",
+      "description": "纯后台 JS 插件：通过 ctx.launch 启动钩子注入 G1GC 预设（自动前置实验参数解锁）、log4j2 防护与自定义 JVM/游戏参数，在插件设置中实时修改。",
       "icon": "gauge",
       "minAppVersion": "1.0.0",
       "permissions": [
@@ -82,11 +82,11 @@
         "纯后台"
       ],
       "featured": false,
-      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-2.0.1.itslpack",
-      "sha256": "15c0af83d0724133b3847fba5c8c2c42151a454ae92cdb191753c4f440499644",
-      "signature": "y6fJfO/zMjd2fadRWgJX5x5f16eCXXw8AoZi2jy4UD5df8JWmlUPOaE2Hqx9nTZTgb6plRiANWXDYKZUuHJSCw==",
-      "size": 2859,
-      "readme": "# JVM 参数调优助手\n\n纯后台 JS 插件示范（无侧边栏页面，基于 DSH 风格 `ctx` 接口）。\n\n## 功能\n- 通过 `ctx.launch.addHook` 注入 G1GC 预设、Log4j2 防护参数与自定义 JVM/游戏参数/环境变量。\n- 支持按实例版本 ID 过滤、自定义 GC 停顿目标。\n- 在「插件管理 → 设置」中直接修改配置，实时生效。\n\n## 权限说明\n- `launch.hook`：注册游戏启动参数注入钩子。\n- `instances.read`：读取当前实例信息用于匹配过滤条件。"
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-2.0.2.itslpack",
+      "sha256": "9c824b00aeb926168af6e8771c624e8a54dcc22a3d2ab622629be0eba3eae098",
+      "signature": "gjs4Jt+j2FQDZbTX74eRfiQMAuJ0AWPLMXFtUtT/t3rnTXX2+J8ck+Wkr1Pa3zOCUuGsjCQcFxc3yQLXATb/CA==",
+      "size": 3025,
+      "readme": "# JVM 参数调优助手\n\n纯后台 JS 插件示范（无侧边栏页面，基于 DSH 风格 `ctx` 接口）。\n\n## 功能\n- 通过 `ctx.launch.addHook` 注入 G1GC 预设（自动前置 `-XX:+UnlockExperimentalVMOptions`）、Log4j2 防护参数与自定义 JVM/游戏参数/环境变量。\n- 支持按实例版本 ID 过滤、自定义 GC 停顿目标。\n- 在「插件管理 → 设置」中直接修改配置，实时生效。\n\n## 权限说明\n- `launch.hook`：注册游戏启动参数注入钩子。\n- `instances.read`：读取当前实例信息用于匹配过滤条件。"
     }
   ]
 }

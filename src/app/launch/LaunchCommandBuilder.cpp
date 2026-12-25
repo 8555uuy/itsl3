@@ -354,13 +354,16 @@ LaunchCommandResult LaunchCommandBuilder::build(const LaunchBuildSpec& spec) {
         } else if (isG1 || spec.javaMajor < 15) {
             jvm << QStringLiteral("-XX:+UseG1GC");
             if (spec.javaMajor >= 9) {
-                jvm << QStringLiteral("-XX:G1NewSizePercent=20") << QStringLiteral("-XX:G1ReservePercent=20")
+                // G1NewSizePercent/G1ReservePercent 属实验性 VM 选项，解锁参数必须先于它们出现
+                jvm << QStringLiteral("-XX:+UnlockExperimentalVMOptions")
+                    << QStringLiteral("-XX:G1NewSizePercent=20") << QStringLiteral("-XX:G1ReservePercent=20")
                     << QStringLiteral("-XX:G1HeapRegionSize=32M") << QStringLiteral("-XX:MaxGCPauseMillis=50");
             } else if (spec.javaMajor <= 7) {
                 jvm << QStringLiteral("-XX:MaxPermSize=512m");
             }
         }
-        if (spec.javaMajor >= 24) jvm << QStringLiteral("-XX:+UseCompactObjectHeaders");
+        if (spec.javaMajor >= 24) jvm << QStringLiteral("-XX:+UnlockExperimentalVMOptions")
+                                      << QStringLiteral("-XX:+UseCompactObjectHeaders");
     }
 
     // Log4Shell 安全防御参数
