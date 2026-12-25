@@ -1,0 +1,68 @@
+{
+  "fields": [
+    {
+      "key": "enabled",
+      "type": "bool",
+      "label": "启用参数注入",
+      "description": "关闭后不向游戏进程追加任何参数，插件保留在后台不注销。",
+      "default": true
+    },
+    {
+      "key": "useG1Preset",
+      "type": "bool",
+      "label": "注入 G1GC 低暂停预设",
+      "description": "自动注入 -XX:+UseG1GC、目标停顿时间与新生代比例参数。",
+      "default": true
+    },
+    {
+      "key": "maxPauseMs",
+      "type": "int",
+      "label": "G1GC 目标最大停顿 (ms)",
+      "description": "数值越小越倾向低停顿（建议 50~200）。",
+      "default": 100,
+      "min": 20,
+      "max": 1000
+    },
+    {
+      "key": "useLog4jGuard",
+      "type": "bool",
+      "label": "注入 log4j2 安全参数",
+      "default": true
+    },
+    {
+      "key": "customJvm",
+      "type": "text",
+      "label": "自定义 JVM 参数",
+      "description": "按空格或换行分隔，例如 -XX:+UnlockExperimentalVMOptions。",
+      "default": "",
+      "multiline": true
+    },
+    {
+      "key": "customGame",
+      "type": "text",
+      "label": "自定义游戏参数",
+      "description": "追加到游戏主类参数末尾。",
+      "default": ""
+    },
+    {
+      "key": "customEnv",
+      "type": "text",
+      "label": "环境变量（每行 KEY=VALUE）",
+      "default": "",
+      "multiline": true
+    },
+    {
+      "key": "onlyInstanceId",
+      "type": "text",
+      "label": "仅对指定实例 ID 生效",
+      "description": "留空表示对全部实例生效；填写实例 ID 后仅该实例启动时注入。",
+      "default": ""
+    },
+    {
+      "key": "notifyOnLaunch",
+      "type": "bool",
+      "label": "启动时弹通知提示已注入",
+      "default": false
+    }
+  ]
+}

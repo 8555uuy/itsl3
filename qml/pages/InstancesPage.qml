@@ -766,7 +766,10 @@ Item {
                         contentItem: Column {
                             spacing: 2
                             Repeater {
-                                model: [
+                                model: {
+                                    backend.pluginManager.uiHub.slotRevision
+                                    const items = [
+                                    
                                     { action: "favorite", icon: row.modelData.favorite ? "starFilled" : "star", label: row.modelData.favorite ? "取消收藏" : "收藏", danger: false },
                                     { action: "rename", icon: "pencil", label: "重命名", danger: false },
                                     { action: "icon", icon: "cube", label: "更换图标…", danger: false },
@@ -780,7 +783,14 @@ Item {
                                     { action: "preview", icon: "terminal", label: "预览启动命令", danger: false },
                                     { action: "script", icon: "terminal", label: "导出启动脚本", danger: false },
                                     { action: "delete", icon: "trash", label: "删除实例", danger: true }
-                                ]
+                                    ]
+                                    const slots = backend.pluginManager.uiHub.slotItems("instance.menu")
+                                    for (let i = 0; i < slots.length; ++i) {
+                                        items.push({ action: "__slot__", handle: slots[i].handle,
+                                                     icon: slots[i].icon || "plug", label: slots[i].label, danger: false })
+                                    }
+                                    return items
+                                }
                                 delegate: Rectangle {
                                     id: actionRow
                                     required property var modelData
@@ -813,7 +823,11 @@ Item {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             moreMenu.close()
-                                            root.handleRowAction(modelData.action, row.instanceId)
+                                            if (modelData.action === "__slot__") {
+                                                backend.pluginManager.uiHub.openSlotDialog(modelData.handle, { instanceId: row.instanceId, pageId: "instances" })
+                                            } else {
+                                                root.handleRowAction(modelData.action, row.instanceId)
+                                            }
                                         }
                                     }
                                 }
@@ -1726,6 +1740,28 @@ Item {
                     palette: root.theme; compact: true; variant: "ghost"; iconName: "folder"; text: "Mod 目录"
                     onClicked: backend.openInstanceModsDir(modsDialog.instanceId)
                 }
+            }
+
+            RowLayout {
+                visible: modsSlotRepeater.count > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Text { text: "插件工具："; color: root.theme.mutedText; font.pixelSize: 11 }
+                Repeater {
+                    id: modsSlotRepeater
+                    model: {
+                        backend.pluginManager.uiHub.slotRevision
+                        return backend.pluginManager.uiHub.slotItems("mods.toolbar")
+                    }
+                    AppButton {
+                        required property var modelData
+                        palette: root.theme; compact: true; variant: "secondary"
+                        iconName: modelData.icon || "plug"
+                        text: modelData.label
+                        onClicked: backend.pluginManager.uiHub.openSlotDialog(modelData.handle, { instanceId: modsDialog.instanceId, pageId: "instances" })
+                    }
+                }
+                Item { Layout.fillWidth: true }
             }
 
             Rectangle {

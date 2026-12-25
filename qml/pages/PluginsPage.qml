@@ -72,35 +72,39 @@ Item {
         }
     }
 
+    // 由 configSchema 自动生成的插件设置对话框（无需插件手写配置 QML）
     Dialog {
-        id: installDialog
-        property var preview: ({})
-        property var checkedMap: ({})
-        property string errorText: ""
+        id: configDialog
+        property string pluginId: ""
+        property string pluginTitle: ""
+        property var fields: []
+        property var values: ({})
 
-        function openPreview(p) {
-            preview = p || ({})
-            const next = {}
-            const list = p.permissions || []
-            for (let i = 0; i < list.length; ++i) next[list[i]] = true
-            checkedMap = next
-            errorText = ""
+        function openFor(modelData) {
+            pluginId = modelData.id || ""
+            pluginTitle = modelData.name || ""
+            fields = (modelData.configSchema && modelData.configSchema.fields) ? modelData.configSchema.fields : []
+            values = backend.pluginManager.getPluginConfig(pluginId)
             open()
         }
 
-        function approvedList() {
-            const out = []
-            const list = preview.permissions || []
-            for (let i = 0; i < list.length; ++i)
-                if (checkedMap[list[i]]) out.push(list[i])
-            return out
+        Connections {
+            target: backend.pluginManager
+            function onPluginConfigChanged(id, key, value) {
+                if (id === configDialog.pluginId && configDialog.opened) {
+                    const next = Object.assign({}, configDialog.values)
+                    next[key] = value
+                    configDialog.values = next
+                }
+            }
         }
 
         modal: true
         anchors.centerIn: parent
-        width: Math.min(600, root.width - 80)
-        padding: 0
-        closePolicy: Popup.CloseOnEscape
+        width: Math.min(560, root.width - 60)
+        height: Math.min(580, root.height - 40)
+        padding: 22
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         background: Rectangle {
             radius: 16
@@ -110,200 +114,158 @@ Item {
         }
 
         contentItem: ColumnLayout {
-            spacing: 0
+            spacing: 14
 
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 22
-                Layout.rightMargin: 22
-                Layout.topMargin: 20
-                Layout.bottomMargin: 14
-                spacing: 6
-
-                RowLayout {
+                spacing: 4
+                Text {
+                    text: "插件设置 · " + configDialog.pluginTitle
+                    color: root.theme.text
+                    font.pixelSize: 17
+                    font.weight: Font.Bold
+                    elide: Text.ElideRight
                     Layout.fillWidth: true
-                    spacing: 10
-                    Text {
-                        Layout.fillWidth: true
-                        text: "安装插件：" + (installDialog.preview.name || "")
-                        color: root.theme.text
-                        font.pixelSize: 18
-                        font.weight: Font.Bold
-                        elide: Text.ElideRight
-                    }
-                    Badge {
-                        palette: root.theme
-                        visible: installDialog.preview.officialSigned === true
-                        text: "官方签名"
-                        tone: "green"
-                    }
-                    Badge {
-                        palette: root.theme
-                        visible: installDialog.preview.officialSigned !== true
-                        text: "未签名"
-                        tone: "amber"
-                    }
                 }
                 Text {
-                    Layout.fillWidth: true
-                    text: (installDialog.preview.id || "") + " · v" + (installDialog.preview.version || "")
-                          + ((installDialog.preview.author || "").length > 0 ? " · 作者 " + installDialog.preview.author : "")
+                    text: "更改立即生效并持久化保存，重启启动器后仍然保留。"
                     color: root.theme.mutedText
                     font.pixelSize: 12
-                    elide: Text.ElideRight
-                }
-                Text {
-                    visible: (installDialog.preview.description || "").length > 0
                     Layout.fillWidth: true
-                    text: installDialog.preview.description || ""
-                    color: root.theme.secondaryText
-                    font.pixelSize: 13
-                    wrapMode: Text.Wrap
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.theme.border }
-
-            ColumnLayout {
+            ScrollView {
+                id: cfgScroll
                 Layout.fillWidth: true
-                Layout.leftMargin: 22
-                Layout.rightMargin: 22
-                Layout.topMargin: 14
-                Layout.bottomMargin: 16
-                spacing: 12
+                Layout.fillHeight: true
+                clip: true
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: sigText.implicitHeight + 22
-                    radius: 9
-                    color: installDialog.preview.officialSigned
-                           ? Qt.alpha(root.theme.success, root.theme.dark ? 0.16 : 0.10)
-                           : Qt.alpha(root.theme.warning, root.theme.dark ? 0.16 : 0.10)
-                    Text {
-                        id: sigText
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.margins: 11
-                        text: (installDialog.preview.signatureStatus || "")
-                              + (installDialog.preview.officialSigned ? "" : "。插件 QML 不是沙箱，请确认来源可信后再继续。")
-                        color: installDialog.preview.officialSigned ? root.theme.success : root.theme.warning
-                        font.pixelSize: 12
-                        wrapMode: Text.Wrap
-                    }
-                }
+                ColumnLayout {
+                    width: cfgScroll.availableWidth
+                    spacing: 16
 
-                Text {
-                    Layout.fillWidth: true
-                    text: "申请的权限（关闭某项后，插件调用对应接口将被拒绝）"
-                    color: root.theme.text
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                }
+                    Repeater {
+                        model: configDialog.fields
+                        delegate: ColumnLayout {
+                            id: fieldRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 6
 
-                Text {
-                    visible: (installDialog.preview.permissionDetails || []).length === 0
-                    text: "该插件未声明特殊权限（仅可使用基础界面与插件内存储）。"
-                    color: root.theme.mutedText
-                    font.pixelSize: 12
-                }
+                            readonly property string fType: modelData.type || "text"
+                            readonly property var savedVal: configDialog.values[modelData.key] !== undefined
+                                                            ? configDialog.values[modelData.key] : modelData.default
 
-                Repeater {
-                    model: installDialog.preview.permissionDetails || []
-                    delegate: Rectangle {
-                        id: permRow
-                        required property var modelData
-                        Layout.fillWidth: true
-                        implicitHeight: 58
-                        radius: 9
-                        color: root.theme.field
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
-                            ColumnLayout {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 2
                                 Text {
-                                    text: permRow.modelData.title
+                                    text: fieldRow.modelData.label || fieldRow.modelData.key
                                     color: root.theme.text
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                }
-                                Text {
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
                                     Layout.fillWidth: true
-                                    text: permRow.modelData.description
-                                    color: root.theme.mutedText
-                                    font.pixelSize: 11
                                     elide: Text.ElideRight
                                 }
+                                AppSwitch {
+                                    visible: fieldRow.fType === "bool"
+                                    palette: root.theme
+                                    checked: fieldRow.savedVal === true
+                                    onToggled: backend.pluginManager.setPluginConfigValue(
+                                        configDialog.pluginId, fieldRow.modelData.key, checked)
+                                }
                             }
-                            AppSwitch {
+
+                            Text {
+                                visible: (fieldRow.modelData.description || "").length > 0
+                                text: fieldRow.modelData.description || ""
+                                color: root.theme.mutedText
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+
+                            AppSpinBox {
+                                visible: fieldRow.fType === "int"
                                 palette: root.theme
-                                checked: installDialog.checkedMap[permRow.modelData.id] === true
-                                onToggled: {
-                                    const next = Object.assign({}, installDialog.checkedMap)
-                                    next[permRow.modelData.id] = checked
-                                    installDialog.checkedMap = next
+                                from: fieldRow.modelData.min !== undefined ? fieldRow.modelData.min : 0
+                                to: fieldRow.modelData.max !== undefined ? fieldRow.modelData.max : 100000
+                                value: Number(fieldRow.savedVal || 0)
+                                onValueModified: backend.pluginManager.setPluginConfigValue(
+                                    configDialog.pluginId, fieldRow.modelData.key, value)
+                            }
+
+                            AppComboBox {
+                                visible: fieldRow.fType === "choice"
+                                palette: root.theme
+                                Layout.fillWidth: true
+                                model: fieldRow.modelData.options || []
+                                textRole: "label"
+                                currentIndex: {
+                                    const opts = fieldRow.modelData.options || []
+                                    for (let i = 0; i < opts.length; ++i)
+                                        if (opts[i].value === fieldRow.savedVal) return i
+                                    return 0
+                                }
+                                onActivated: function(index) {
+                                    backend.pluginManager.setPluginConfigValue(
+                                        configDialog.pluginId, fieldRow.modelData.key, model[index].value)
+                                }
+                            }
+
+                            Field {
+                                visible: fieldRow.fType === "text" && !fieldRow.modelData.multiline
+                                palette: root.theme
+                                Layout.fillWidth: true
+                                echoMode: fieldRow.modelData.secret === true ? TextInput.Password : TextInput.Normal
+                                text: String(fieldRow.savedVal !== undefined ? fieldRow.savedVal : "")
+                                onEditingFinished: backend.pluginManager.setPluginConfigValue(
+                                    configDialog.pluginId, fieldRow.modelData.key, text)
+                            }
+
+                            Rectangle {
+                                visible: fieldRow.fType === "text" && fieldRow.modelData.multiline === true
+                                Layout.fillWidth: true
+                                implicitHeight: 110
+                                radius: 8
+                                color: root.theme.field
+                                border.width: 1
+                                border.color: root.theme.border
+
+                                TextArea {
+                                    id: multiInput
+                                    anchors.fill: parent
+                                    padding: 10
+                                    text: String(fieldRow.savedVal !== undefined ? fieldRow.savedVal : "")
+                                    color: root.theme.text
+                                    font.pixelSize: 13
+                                    wrapMode: Text.Wrap
+                                    onEditingFinished: backend.pluginManager.setPluginConfigValue(
+                                        configDialog.pluginId, fieldRow.modelData.key, text)
                                 }
                             }
                         }
                     }
-                }
 
-                Text {
-                    visible: installDialog.errorText.length > 0
-                    Layout.fillWidth: true
-                    text: installDialog.errorText
-                    color: root.theme.danger
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
+                    Text {
+                        visible: configDialog.fields.length === 0
+                        text: "该插件未提供配置字段。"
+                        color: root.theme.mutedText
+                        font.pixelSize: 13
+                    }
                 }
             }
-
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.theme.border }
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 20
-                Layout.rightMargin: 20
-                Layout.topMargin: 12
-                Layout.bottomMargin: 14
-                spacing: 8
                 Item { Layout.fillWidth: true }
                 AppButton {
                     palette: root.theme
-                    variant: "ghost"
-                    text: "取消"
-                    onClicked: installDialog.close()
-                }
-                AppButton {
-                    palette: root.theme
                     variant: "primary"
-                    iconName: "plus"
-                    text: "确认安装"
-                    enabled: installDialog.preview.ok === true && installDialog.preview.signatureInvalid !== true
-                    onClicked: {
-                        const res = backend.pluginManager.installPluginPackage(
-                                    installDialog.preview.packagePath, installDialog.approvedList())
-                        if (res.ok) {
-                            installDialog.close()
-                            root.navigateRequested(res.pageId)
-                        } else {
-                            installDialog.errorText = res.error || "安装失败"
-                        }
-                    }
+                    text: "完成"
+                    onClicked: configDialog.close()
                 }
             }
-        }
-    }
-
-    Connections {
-        target: backend.pluginManager
-        function onPluginInstallPreviewReady(preview) {
-            installDialog.openPreview(preview)
         }
     }
 
@@ -349,7 +311,7 @@ Item {
                             Text { text: "插件管理"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
                             Text {
                                 Layout.fillWidth: true
-                                text: "统一 .itslpack 插件包：QML 声明式界面、权限确认、Ed25519 官方签名校验"
+                                text: "DSH 风格纯后台插件与 QML 插件 · ctx 生命周期自动回收 · 权限分级与熔断保护"
                                 color: root.theme.mutedText
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -375,11 +337,61 @@ Item {
                         }
                         AppButton {
                             palette: root.theme
-                            variant: "ghost"
-                            iconName: "refresh"
-                            text: backend.pluginManager.registryBusy ? "正在刷新…" : "刷新官方源"
-                            enabled: !backend.pluginManager.registryBusy
-                            onClicked: backend.pluginManager.refreshOfficialRegistry()
+                            variant: "primary"
+                            iconName: "package"
+                            text: "插件市场"
+                            onClicked: root.navigateRequested("market")
+                        }
+                        AppButton {
+                            palette: root.theme
+                            variant: "secondary"
+                            iconName: "wrench"
+                            text: "恢复内置页面"
+                            visible: backend.pluginManager.uiHub.overridePages.length > 0
+                            onClicked: backend.pluginManager.restoreAllOverrides()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: devRow.implicitHeight + 20
+                        radius: 10
+                        color: backend.pluginManager.developerMode
+                               ? Qt.alpha(root.theme.danger, root.theme.dark ? 0.14 : 0.08)
+                               : root.theme.field
+                        RowLayout {
+                            id: devRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 10
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                RowLayout {
+                                    spacing: 8
+                                    Text { text: "开发者完全信任模式"; color: root.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                    Badge {
+                                        palette: root.theme
+                                        visible: backend.pluginManager.developerMode
+                                        text: "全部能力已放开"
+                                        tone: "danger"
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "开启后所有已启用插件无视权限勾选获得全部能力（含 Shell 执行、全盘读写、端口监听与页面接管）；关闭后恢复按勾选权限运行"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            AppSwitch {
+                                palette: root.theme
+                                checked: backend.pluginManager.developerMode
+                                onToggled: backend.pluginManager.setDeveloperMode(checked)
+                            }
                         }
                     }
 
@@ -387,78 +399,41 @@ Item {
                         Layout.fillWidth: true
                         palette: root.theme
                         icon: "shield"
-                        text: "安全提示：QML 插件并非沙箱，可以绘制任意界面。插件不会直接获得启动器 backend 对象，敏感操作需经 host 权限检查；第三方未签名插件请务必确认来源可信。"
+                        text: "安全提示：插件与启动器同进程运行。默认模式下插件仅在被授予权限与目录白名单内活动，异常/超时有熔断保护；「插件管理」页永远不会被插件接管，保证你随时可禁用插件。"
                     }
                 }
             }
 
-            // 官方插件源（有数据或加载中时展示）
+            // 插件市场入口横幅（发现与安装插件统一在「插件市场」页）
             AppCard {
                 Layout.fillWidth: true
-                visible: backend.pluginManager.officialPlugins.length > 0 || backend.pluginManager.registryBusy
                 palette: root.theme
                 padding: 16
-
-                ColumnLayout {
+                RowLayout {
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    spacing: 10
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text { text: "官方插件源"; color: root.theme.text; font.pixelSize: 15; font.weight: Font.Bold }
-                        Item { Layout.fillWidth: true }
-                        Text {
-                            text: backend.pluginManager.registryStatus
-                            color: root.theme.mutedText
-                            font.pixelSize: 12
-                        }
+                    spacing: 12
+                    Rectangle {
+                        implicitWidth: 40
+                        implicitHeight: 40
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        radius: 10
+                        color: root.theme.accentSoft
+                        Icon { anchors.centerIn: parent; name: "package"; size: 20; color: root.theme.accentText }
                     }
-
-                    Repeater {
-                        model: backend.pluginManager.officialPlugins
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: officialRow.implicitHeight + 24
-                            radius: 10
-                            color: root.theme.field
-
-                            RowLayout {
-                                id: officialRow
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.margins: 12
-                                spacing: 12
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 3
-                                    RowLayout {
-                                        spacing: 8
-                                        Text { text: modelData.name; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
-                                        Badge { palette: root.theme; text: "v" + modelData.version; tone: "accent" }
-                                        Badge { palette: root.theme; text: "官方签名"; tone: "green" }
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.description || ""
-                                        color: root.theme.secondaryText
-                                        font.pixelSize: 12
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                                AppButton {
-                                    palette: root.theme
-                                    compact: true
-                                    variant: modelData.installed ? "secondary" : "primary"
-                                    enabled: !backend.pluginManager.installBusy
-                                    text: backend.pluginManager.installBusy ? "下载中…"
-                                            : (modelData.installed ? "重新安装/更新" : "下载安装")
-                                    onClicked: backend.pluginManager.installOfficialPlugin(modelData.id)
-                                }
-                            }
-                        }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text { text: "寻找更多插件？前往插件市场"; color: root.theme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
+                        Text { text: "官方与社区源聚合、分类搜索、一键安装更新、自定义插件源与本地 .itslpack 导入"; color: root.theme.mutedText; font.pixelSize: 12 }
+                    }
+                    AppButton {
+                        palette: root.theme
+                        variant: "primary"
+                        iconName: "arrowRight"
+                        text: "打开插件市场"
+                        onClicked: root.navigateRequested("market")
                     }
                 }
             }
@@ -493,7 +468,7 @@ Item {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        text: "点击上方「安装本地插件包」选择 .itslpack 文件。包内根目录（或单层文件夹内）包含 plugin.json 与入口 Main.qml 即可。"
+                        text: "点击上方「安装本地插件包」选择 .itslpack 文件。包内包含 plugin.json，以及入口 Main.qml（界面插件）或 main.js（纯后台插件）。"
                         color: root.theme.mutedText
                         font.pixelSize: 12
                     }
@@ -509,6 +484,7 @@ Item {
                     palette: root.theme
                     padding: 16
                     readonly property string runtimeError: backend.pluginManager.runtimeErrors[modelData.id] || ""
+                    readonly property bool isTripped: backend.pluginManager.trippedPlugins[modelData.id] !== undefined
 
                     ColumnLayout {
                         anchors.left: parent.left
@@ -536,13 +512,25 @@ Item {
                                     Badge { palette: root.theme; text: "v" + modelData.version; tone: "neutral" }
                                     Badge {
                                         palette: root.theme
-                                        text: modelData.officialSigned ? "官方签名" : "未签名"
-                                        tone: modelData.officialSigned ? "green" : "amber"
+                                        text: modelData.officialSigned ? "官方签名" : (modelData.sourceVerified ? "源签名已验" : "未签名")
+                                        tone: modelData.officialSigned ? "green" : (modelData.sourceVerified ? "teal" : "amber")
                                     }
                                     Badge {
                                         palette: root.theme
                                         text: modelData.enabled ? "已启用" : "已停用"
                                         tone: modelData.enabled ? "accent" : "neutral"
+                                    }
+                                    Badge {
+                                        palette: root.theme
+                                        visible: modelData.hasPage !== true
+                                        text: "后台插件"
+                                        tone: "teal"
+                                    }
+                                    Badge {
+                                        visible: pluginCard.isTripped
+                                        palette: root.theme
+                                        text: "已熔断暂停"
+                                        tone: "danger"
                                     }
                                 }
                                 Text {
@@ -573,12 +561,26 @@ Item {
                             }
                         }
 
+                        Text {
+                            visible: (modelData.main || "").length > 0
+                            Layout.fillWidth: true
+                            readonly property var stats: {
+                                backend.pluginManager.plugins
+                                return backend.pluginManager.pluginRuntimeStats(modelData.id)
+                            }
+                            text: stats.running
+                                  ? ("后台脚本运行中 · 启动钩子 " + stats.hooks + " 条 · 事件订阅 " + stats.subscriptions + " 个")
+                                  : "后台脚本未运行（启用插件或点击重新加载）"
+                            color: stats.running ? root.theme.success : root.theme.mutedText
+                            font.pixelSize: 12
+                        }
+
                         Callout {
                             visible: pluginCard.runtimeError.length > 0
                             Layout.fillWidth: true
                             palette: root.theme
                             icon: "circleAlert"
-                            text: "页面加载失败：" + pluginCard.runtimeError
+                            text: "插件运行错误：" + pluginCard.runtimeError
                         }
 
                         RowLayout {
@@ -587,19 +589,39 @@ Item {
                                 palette: root.theme
                                 compact: true
                                 variant: "primary"
+                                iconName: "refresh"
+                                text: "恢复运行"
+                                visible: pluginCard.isTripped
+                                onClicked: backend.pluginManager.reloadPlugin(modelData.id)
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                variant: pluginCard.isTripped ? "secondary" : "primary"
                                 iconName: "external"
                                 text: "打开插件页"
+                                visible: modelData.hasPage === true
                                 enabled: modelData.enabled
                                 onClicked: root.navigateRequested("plugin:" + modelData.id)
                             }
                             AppButton {
                                 palette: root.theme
                                 compact: true
-                                visible: pluginCard.runtimeError.length > 0
+                                variant: "secondary"
+                                iconName: "wrench"
+                                text: "插件设置"
+                                visible: modelData.hasConfig === true
+                                onClicked: configDialog.openFor(modelData)
+                            }
+                            AppButton {
+                                palette: root.theme
+                                compact: true
+                                visible: (modelData.main || "").length > 0 || pluginCard.runtimeError.length > 0
                                 variant: "secondary"
                                 iconName: "refresh"
-                                text: "重试加载"
-                                onClicked: backend.pluginManager.retryPluginPage(modelData.id)
+                                text: "重新加载"
+                                enabled: modelData.enabled
+                                onClicked: backend.pluginManager.reloadPlugin(modelData.id)
                             }
                             Item { Layout.fillWidth: true }
                             AppButton {

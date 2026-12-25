@@ -1,12 +1,12 @@
 {
-  "version": "0.5.1",
-  "tag": "v0.5.1",
+  "version": "1.0.0",
+  "tag": "v1.0.0",
   "publishedAt": "2026-12-25",
-  "notes": "插件系统 Phase 3：\n- 启动钩子桥接：QML 插件可通过 launch.hook 权限注入 JVM/游戏参数与环境变量、拦截启动，钩子接入真实启动/命令预览/脚本导出\n- 宿主接口扩展：新增运行状态查询与终止、实例目录打开、Mod 列表查询与启停、账号列表与切换等 6 项细粒度权限\n- 首批官方签名插件上架：快捷启动面板（quick-launch）与 JVM 参数调优助手（jvm-tuner）可在插件页一键安装\n- 安全与稳定性：插件禁用/卸载/重装立即注销钩子；账号上下文过滤令牌字段；补充集成测试\n\nWindows x64 便携包：解压后运行 itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.5.1",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-win64.zip",
-  "sha256": "589f8cda3518f261ca8d466241c1cf81edac73d924198f7547075d21324dc802",
-  "signature": "sBQt9IWv0/1jUwlVx0WOyI3WubPVKLXhsh10cA2n9Vfr+8L8vn5HTgza7RzIntzhZGA+XAKrQwV+IU2bKS9kAw==",
-  "size": 45101892,
+  "notes": "插件系统质变 1.0.0：\n- DSH/Cordis 风格后台插件底座：ctx.provide/get/inject 服务依赖注入与栈式回退、依赖消失自动回收副作用并在恢复后重新注入，waterfall/bail/once/parallel 等事件模型与托管定时器\n- 极高自由度能力：ctx.server 一键启动本机 HTTP/WebSocket 网站服务（默认 127.0.0.1 + 随机令牌鉴权）、Shell 命令异步 exec、扩展文件能力与开发者完全信任模式（一键放开全部能力）\n- 独立「插件市场」：多源聚合、分类/标签/精选/搜索排序、Markdown 详情与权限风险分级预览、一键安装/更新/批量更新、第三方插件源与公钥验签、本地 .itslpack 导入\n- 官方插件：新增「一键开服（Vanilla 原版）」easy-server，升级 JVM 调优助手至 2.0.1；声明式 UI 页面与页面接管支持一键恢复，JS 异常/超时熔断与恢复\n- 稳定性与修复：修复声明式视图渲染器与 Item 内置 data 属性冲突、行布局拉伸异常、详情介绍同步加载丢失、官方注册表同步与运行状态显示问题；全量 8/8 测试通过\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-win64.zip",
+  "sha256": "fd79c2f2339be9b5b2ebad651ef0358bea3027cead47ab1467c80fd3db24b34b",
+  "signature": "Gi+tlQrPhixuUlQE/COGgCvrfl2mKtFJkV+Qzj6lfB1oCs0bqj/KOo0uzPtkae9hiAjbolxtNbG90yyyijEsCA==",
+  "size": 45721304,
   "mandatory": false
 }

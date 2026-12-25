@@ -1,5 +1,24 @@
 # 验证记录
 
+## v1.0.0 验证（2026-12-25）
+
+- **构建与单元测试**：Linux GCC（Qt 6.4.2）与 Windows MinGW 交叉编译 Release 均通过；`ctest --output-on-failure` **8/8 全部通过**。
+- **新增插件专项测试 `PluginV1Tests`（集成在 `itsl3_plugin_tests` 内）**覆盖：
+  - DSH 服务栈叠放与回退（提供者 B 生效、注销后回退 A 且 consumer 不中断）、`ctx.inject` 声明依赖与嵌套 `inject` 的就绪启动、单独内层依赖消失仅回收内层组、外层依赖消失整组回收与恢复后重注入、`ctx.math` Proxy 与 `ctx.get` 动态路由；
+  - `waterfall`（5→18）、`bail`（跳过 null 取首个有效值）、`once`、`parallel`、`ctx.on` 返回取消函数、`setTimeout`/`setInterval`/`clearInterval`；
+  - 声明式 `registerPage`（`render` 函数经 QVariantMap 传递与调用）、`overridePage` 接管 `home` 与内置 `plugins` 页拒绝接管、`restoreAllOverrides` 一键恢复、停用后页面自动注销；
+  - `ctx.server` 真实网络端到端：默认随机端口+令牌、未带 token 401、带 token JSON 响应与 `Set-Cookie` 下发、`setTimeout` 异步 `respond` 201 返回、静态 `index.html` 兜底；原生 `QTcpSocket` RFC 6455 握手（`Sec-WebSocket-Accept` 校验）+ 掩码帧解码与 `send` 回显；
+  - `ctx.processes.exec` Shell 输出与 `timeoutMs` 超时终止；无 `files.fullAccess` 越界写沙箱外路径被拒绝、有权限可写；`developerMode` 开/关实时切换运行时权限并正确回写 `jsRunning`；
+  - 插件市场：本地回环 `PluginHttpServer` 模拟多源（含 `addSource` 忙时自动补刷新、内置源启停开关）验证聚合、分类/精选/兼容性/高危权限详情富化、内联 README 拉取、一键下载 + SHA-256 校验 + 全局预览确认安装闭环、配置公钥源坏签名 `signatureInvalid` 拒绝安装；
+  - 仓库自带 `examples/plugins/easy-server` 与 `jvm-tuner` 源码直接 `loadInstalledManifest` + `PluginRuntime` 启动冒烟与视图树非空验证。
+- **GUI 端到端（Xvfb + xdotool 实机点击与截图）**：
+  - 插件市场页渲染（分类胶囊、精选角标、搜索/排序/源弹窗）、源管理开关 UI、详情弹窗 Markdown 内联渲染与权限风险页签（普通/敏感琥珀/高危红）均正常；
+  - 通过本地回环市场源完整走通「安装 easy-server → 下载 SHA-256 校验 → 权限弹窗显示『源签名已验』与来源公钥验签通过 → 安装成功 → 市场显示已安装 → 侧边栏『扩展插件 → 一键开服』自动挂载」；
+  - 开服页声明式组件树（徽标、输入框、SpinBox、按钮组、进度条、日志视图）排版紧凑无重叠，点击「新增服务端配置」触发 `ctx.ui.update` 正确重渲染；切换开发者模式开关出现「全部能力已放开」状态与通知且后台运行状态显示同步；
+  - 验证期间发现并修复：`PluginUiNode` 自定义 `data` 属性与 QML `Item.data` 默认属性冲突导致 Loader 不挂载、详情 `openFor` 先同步 `fetchReadme` 后 `open()` 导致内联 README 被 `opened` 守卫丢弃、`m_officialRegistry` 未随市场 `officialEntriesChanged` 同步、`m_marketplace.downloadRequested` 未连接下载器、`validateEntry` 值传递丢失 `sourcePublicKey` 来源字段、`authToken` 未传时 `QJSValue(undefined).toString()` 变成字符串 `"undefined"`、`rescan` 先发射 `pluginsChanged` 后启动运行时导致 `jsRunning` 过期。修复后全量测试复跑通过、GUI 日志无 QML 警告/报错。
+- **发布包签名**：`plugins.json` 中全部官方条目 Ed25519 签名与 SHA-256 均已用项目私钥生成并核对公钥指纹；`itsl3-1.0.0-win64.zip`（顶层 `itsl3-win64/itsl3.exe`）与 `itsl3-1.0.0-linux64.tar.gz`（顶层 `itsl3/` 含可执行 `itsl3.sh`）完成打包与哈希核对，`update.json` 写入 Windows 包 SHA-256、大小与 Ed25519 签名。
+- **未覆盖/如实说明**：未在真实 Windows 桌面实机运行（仅完成 MinGW 交叉编译与打包完整性检查）；`easy-server` 的 Mojang 外网下载开服未在 CI 内实跑（避免下载大文件，接口签名与 Java 路径已按代码核对）；同步 JS 死循环无法被 Qt 6.4 硬中断（已在文档明确说明）。
+
 验证日期：2026-12-19
 
 ## 已在当前环境完成

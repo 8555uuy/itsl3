@@ -151,4 +151,69 @@ bool ZipArchive::extractEntry(const std::string& zipPath, const std::string& ent
     return ok;
 }
 
+bool ZipArchive::readEntry(const std::string& zipPath, const std::string& entryName,
+                           std::string* outBytes, size_t maxBytes, std::string* error) {
+    if (outBytes) outBytes->clear();
+    if (!outBytes || !isSafeEntryName(normalizeName(entryName))) {
+        setError(error, "不安全的条目路径：" + entryName);
+        return false;
+    }
+    mz_zip_archive archive{};
+    if (!mz_zip_reader_init_file(&archive, zipPath.c_str(), 0)) {
+        setError(error, "无法打开压缩包：" + zipPath);
+        return false;
+    }
+    const std::string normalized = normalizeName(entryName);
+    const int index = mz_zip_reader_locate_file(&archive, normalized.c_str(), nullptr, 0);
+    if (index < 0) {
+        setError(error, "压缩包中不存在条目：" + entryName);
+        mz_zip_reader_end(&archive);
+        return false;
+    }
+    mz_zip_archive_file_stat stat{};
+    if (!mz_zip_reader_file_stat(&archive, static_cast<mz_uint>(index), &stat)
+        || stat.m_uncomp_size > maxBytes) {
+        setError(error, "条目过大或无法读取信息：" + entryName);
+        mz_zip_reader_end(&archive);
+        return false;
+    }
+    std::vector<char> buffer(stat.m_uncomp_size ? stat.m_uncomp_size : 1);
+    const bool ok = stat.m_uncomp_size == 0
+        || mz_zip_reader_extract_to_mem(&archive, static_cast<mz_uint>(index), buffer.data(), stat.m_uncomp_size, 0);
+    if (ok) outBytes->assign(buffer.data(), stat.m_uncomp_size);
+    else setError(error, "解压条目内容失败：" + entryName);
+    mz_zip_reader_end(&archive);
+    return ok;
+}
+
+bool ZipArchive::writeFiles(const std::string& zipPath,
+                            const std::vector<std::pair<std::string, std::string>>& files,
+                            std::string* error) {
+    mz_zip_archive archive{};
+    if (!mz_zip_writer_init_file(&archive, zipPath.c_str(), 0)) {
+        setError(error, "无法创建压缩包：" + zipPath);
+        return false;
+    }
+    for (const auto& item : files) {
+        const std::string name = normalizeName(item.first);
+        if (!isSafeEntryName(name)) {
+            mz_zip_writer_end(&archive);
+            setError(error, "拒绝不安全的条目路径：" + item.first);
+            return false;
+        }
+        if (!mz_zip_writer_add_mem(&archive, name.c_str(), item.second.data(), item.second.size(), MZ_DEFAULT_COMPRESSION)) {
+            mz_zip_writer_end(&archive);
+            setError(error, "写入压缩包条目失败：" + name);
+            return false;
+        }
+    }
+    const bool ok = mz_zip_writer_finalize_archive(&archive);
+    mz_zip_writer_end(&archive);
+    if (!ok) {
+        setError(error, "生成压缩包失败：" + zipPath);
+        std::filesystem::remove(zipPath);
+    }
+    return ok;
+}
+
 } // namespace itsl3

@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     Q_ASSERT(homeDir.isValid());
     qputenv("HOME", homeDir.path().toUtf8());
     QGuiApplication app(argc, argv);
-    QCoreApplication::setApplicationVersion("0.5.0");
+    QCoreApplication::setApplicationVersion("0.6.0");
 
     Backend backend;
     backend.setSetting("launch/autoCheckFiles", true);
@@ -259,6 +259,76 @@ fi
             expect(host2 && !host2->setModEnabled(id, "fabric-a.jar", false), "ungranted mods.manage still denied after re-enable");
             expect(backend.pluginManager()->uninstallPlugin("p3-integration"), "cleanup: uninstall Phase3 plugin");
         }
+    }
+
+
+    // 4.6 纯后台 main.js 插件集成（0.6.0 Phase A）：无侧边栏页、apply(ctx)、配置与事件联动
+    {
+        const QString pkgDir = homeDir.path() + "/ctx-backend-src";
+        QDir(pkgDir).removeRecursively();
+        writeText(pkgDir + "/plugin.json", R"JSON({
+  "id": "ctx-backend",
+  "name": "后台脚本集成测试",
+  "version": "1.0.0",
+  "main": "main.js",
+  "minAppVersion": "0.6.0",
+  "permissions": ["launch.hook"],
+  "configSchema": {
+    "fields": [
+      {"key": "enabled", "type": "bool", "default": true, "label": "启用"},
+      {"key": "tag", "type": "text", "default": "-Dctx.backend.tag=on", "label": "参数"}
+    ]
+  }
+})JSON");
+        writeText(pkgDir + "/main.js", R"JS(
+function apply(ctx) {
+    ctx.launch.addHook(function(mc) {
+        if (!ctx.config.get("enabled", true)) return {};
+        return { jvmArgs: [ctx.config.get("tag", "-Dctx.backend.tag=on")] };
+    });
+    ctx.events.on("instance.launched", function(ev) {
+        ctx.config.set("lastLaunched", ev.instanceId || "");
+    });
+}
+)JS");
+        const QString pkgPath = homeDir.path() + "/ctx-backend.itslpack";
+        expect(itsl3::ZipArchive::compressDirectory(pkgPath.toStdString(), pkgDir.toStdString()) > 0,
+               "ctx backend plugin package zipped");
+        const QVariantMap inst = backend.pluginManager()->installPluginPackage(pkgPath, {QStringLiteral("launch.hook")});
+        expect(inst.value("ok").toBool(), "install headless main.js plugin ok");
+
+        bool sidebarHasIt = false;
+        for (const QVariant& pv : backend.pluginManager()->pagePlugins())
+            if (pv.toMap().value("pluginId").toString() == "ctx-backend") sidebarHasIt = true;
+        expect(!sidebarHasIt, "headless plugin not mounted into sidebar pagePlugins");
+
+        QVariantMap pv1 = backend.previewLaunchCommand(id);
+        expect(pv1.value("ok").toBool() && pv1.value("arguments").toStringList().contains("-Dctx.backend.tag=on"),
+               "ctx hook injects jvmArg into real Backend previewLaunchCommand");
+
+        // 配置热更新无需重载插件
+        expect(backend.pluginManager()->setPluginConfigValue("ctx-backend", "tag", "-Dctx.backend.tag=changed"),
+               "setPluginConfigValue accepts schema string");
+        QVariantMap pv2 = backend.previewLaunchCommand(id);
+        expect(pv2.value("arguments").toStringList().contains("-Dctx.backend.tag=changed")
+               && !pv2.value("arguments").toStringList().contains("-Dctx.backend.tag=on"),
+               "config update takes effect immediately in hook");
+
+        // 事件总线联动
+        backend.pluginManager()->publishEvent(QStringLiteral("instance.launched"),
+                                              {{QStringLiteral("instanceId"), id}});
+        expect(backend.pluginManager()->getPluginConfig("ctx-backend").value("lastLaunched").toString() == id,
+               "plugin ctx.events.on receives published event payload");
+
+        // 禁用立即清理
+        backend.pluginManager()->setPluginEnabled("ctx-backend", false);
+        expect(!backend.previewLaunchCommand(id).value("arguments").toStringList().contains("-Dctx.backend.tag=changed"),
+               "disabling headless plugin immediately removes ctx hook");
+
+        // 卸载彻底清理
+        expect(backend.pluginManager()->uninstallPlugin("ctx-backend")
+               && backend.pluginManager()->pluginRuntimeStats("ctx-backend").value("running").toBool() == false,
+               "uninstall headless plugin stops runtime cleanly");
     }
 
     // 5. 真实进程监控：异常退出 + 日志捕获 + 崩溃诊断信号

@@ -16,6 +16,7 @@ class LaunchHookRegistry;
 
 struct PluginHostServices {
     QString appVersion;
+    QString settingsFilePath; // 宿主 settings.ini 路径（供 AI 全局开关等共享设置读取）
     LaunchHookRegistry* launchHooks = nullptr;
     std::function<QVariantList()> listInstances;
     std::function<bool(const QString&)> launchInstance;
@@ -28,6 +29,9 @@ struct PluginHostServices {
     std::function<bool(const QString&)> openModsDir;
     std::function<QVariantList()> listAccounts;
     std::function<bool(const QString&)> selectAccount;
+    // v1.0.0 扩展宿主桥接（可选）：实例游戏运行目录与游戏版本对应的最佳 Java 路径
+    std::function<QString(const QString&)> instanceRunDir;
+    std::function<QString(const QString&)> javaForGameVersion;
 };
 
 /// 暴露给 QML 插件的受控宿主接口（context property 名称：host）。
@@ -43,7 +47,8 @@ class PluginHostApi : public QObject {
 public:
     PluginHostApi(const QString& pluginId, const QString& pluginName, const QString& pluginVersion,
                   const QStringList& grantedPermissions,
-                  const QString& storageFilePath, const PluginHostServices& services, QObject* parent = nullptr);
+                  const QString& storageFilePath, const PluginHostServices& services,
+                  QObject* parent = nullptr, const QString& hookScope = QString());
     ~PluginHostApi() override;
 
     QString pluginId() const { return m_pluginId; }
@@ -51,6 +56,7 @@ public:
     QString pluginVersion() const { return m_pluginVersion; }
     QString appVersion() const { return m_services.appVersion; }
     QStringList permissions() const { return m_permissions; }
+    const PluginHostServices& services() const { return m_services; }
 
     Q_INVOKABLE bool hasPermission(const QString& name) const;
     Q_INVOKABLE QVariantList getInstances();

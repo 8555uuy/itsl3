@@ -60,6 +60,12 @@ void PluginView::clearLoaded() {
     m_component = nullptr;
 }
 
+void PluginView::setPluginContext(QObject* ctx) {
+    if (m_pluginContext == ctx) return;
+    m_pluginContext = ctx;
+    emit pluginContextChanged();
+}
+
 void PluginView::reload() {
     clearLoaded();
     if (!m_completed || m_source.isEmpty()) return;
@@ -89,6 +95,7 @@ void PluginView::reload() {
     m_context->setContextProperty(QStringLiteral("host"), m_hostApi);
     m_context->setContextProperty(QStringLiteral("pluginInfo"), m_pluginInfo);
     m_context->setContextProperty(QStringLiteral("appTheme"), m_themeObject);
+    if (m_pluginContext) m_context->setContextProperty(QStringLiteral("ctx"), m_pluginContext);
     m_context->setContextProperty(QStringLiteral("backend"), static_cast<QObject*>(nullptr));
 
     QObject* object = m_component->create(m_context);

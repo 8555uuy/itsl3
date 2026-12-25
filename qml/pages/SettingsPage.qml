@@ -310,6 +310,76 @@ Item {
                 }
             }
 
+            // AI 能力（全局总开关 + 敏感操作确认）
+            AppCard {
+                Layout.fillWidth: true
+                palette: root.theme
+                padding: 16
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 0
+
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 12
+                        Rectangle {
+                            implicitWidth: 36
+                            implicitHeight: 36
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 10
+                            color: root.theme.accentSoft
+                            Icon { anchors.centerIn: parent; name: "pulse"; size: 18; color: root.theme.accentText }
+                        }
+                        ColumnLayout {
+                            spacing: 1
+                            Text { text: "AI 能力"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
+                            Text { text: "供具备 ai.request 权限的插件使用；API 地址、模型与密钥由各插件自己的设置项配置"; color: root.theme.mutedText; font.pixelSize: 12 }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        Layout.bottomMargin: 10
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "启用 AI 功能（全局总开关）"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "关闭后所有插件的 ctx.ai.chat 请求都会立即被拒绝，不会发出网络请求（顶栏按钮也可一键开关）"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.pluginManager.aiHub.enabled
+                            onToggled: backend.pluginManager.aiHub.setEnabled(checked)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.maximumWidth: 100000
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        Layout.bottomMargin: 4
+                        spacing: 14
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text { text: "AI 敏感操作执行前弹窗确认"; color: root.theme.text; font.pixelSize: 14 }
+                            Text { text: "AI 函数调用链中的敏感工具（插件标记 sensitive）需经你允许才执行；关闭后自动放行。弹窗超时 2 分钟未操作按拒绝处理"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        }
+                        AppSwitch {
+                            palette: root.theme
+                            checked: backend.pluginManager.aiHub.confirmSensitive
+                            onToggled: backend.pluginManager.aiHub.setConfirmSensitive(checked)
+                        }
+                    }
+                }
+            }
+
             // 下载与网络
             AppCard {
                 Layout.fillWidth: true

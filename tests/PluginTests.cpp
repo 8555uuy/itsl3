@@ -1,3 +1,4 @@
+#include "PluginV1Tests.h"
 #include "itsl3/UpdateSignature.h"
 #include "itsl3/ZipArchive.h"
 #include "launch/LaunchHookRegistry.h"
@@ -10,6 +11,8 @@
 #include <QFileInfo>
 #include <QJSEngine>
 #include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <miniz.h>
 
 namespace {
@@ -245,9 +248,13 @@ int main(int argc, char* argv[]) {
               && known.contains(QStringLiteral("game.control"))
               && known.contains(QStringLiteral("mods.manage"))
               && known.contains(QStringLiteral("accounts.manage"))
-              && known.size() == 10,
-              "权限目录包含全部 10 项权限");
-        check(PluginPackage::permissionCatalog().size() == 10, "permissionCatalog 与 knownPermissions 一一对应");
+              && known.size() == 20,
+              "权限目录包含全部 20 项权限");
+        check(PluginPackage::permissionCatalog().size() == 20, "permissionCatalog 与 knownPermissions 一一对应");
+        check(PluginPackage::permissionRiskLevel("process.manage") == "high"
+              && PluginPackage::permissionRiskLevel("pages.override") == "high"
+              && PluginPackage::permissionRiskLevel("instances.read") == "normal",
+              "高危与普通权限 riskLevel 分级正确");
 
         LaunchHookRegistry registry;
         PluginHostServices svc;
@@ -300,6 +307,203 @@ int main(int argc, char* argv[]) {
         check(registry.isEmpty() && !registry.hasHook(QStringLiteral("plugin-launch-hook:p3-b")),
               "PluginHostApi 销毁后自动从注册表移除钩子");
     }
+
+
+    // Phase A（0.6.0）：纯后台 main.js 插件、PluginContext（ctx）生命周期与自动回收
+    {
+        using namespace itsl3;
+        // 1) Schema 规范化与校验
+        QJsonObject rawSchema{
+            {QStringLiteral("fields"), QJsonArray{
+                QJsonObject{{"key", "enabled"}, {"type", "bool"}, {"default", true}, {"label", "启用"}},
+                QJsonObject{{"key", "delayMs"}, {"type", "int"}, {"default", 50}, {"min", 10}, {"max", 200}},
+                QJsonObject{{"key", "mode"}, {"type", "choice"}, {"default", "g1"},
+                            {"options", QJsonArray{"g1", "zgc"}}},
+                QJsonObject{{"key", "extra"}, {"type", "text"}, {"multiline", true}},
+            }},
+        };
+        QString schemaErr;
+        const QJsonObject schema = PluginPackage::normalizeConfigSchema(rawSchema, &schemaErr);
+        check(!schema.isEmpty() && schemaErr.isEmpty(), "configSchema 正常结构通过规范化");
+        const QVariantMap defaults = PluginPackage::defaultConfigValues(schema);
+        check(defaults.value("enabled").toBool() && defaults.value("delayMs").toInt() == 50
+              && defaults.value("mode").toString() == "g1" && defaults.value("extra").toString().isEmpty(),
+              "schema 默认值 map 生成正确");
+
+        QVariant norm;
+        check(PluginPackage::validateConfigValue(schema, "delayMs", 999, &norm) && norm.toInt() == 200,
+              "int 配置值超出上限被钳制到 max");
+        check(!PluginPackage::validateConfigValue(schema, "mode", "bad", &norm)
+              && PluginPackage::validateConfigValue(schema, "mode", "zgc", &norm),
+              "choice 配置只接受候选值");
+        check(!PluginPackage::validateConfigValue(schema, "enabled", "yes", &norm),
+              "bool 配置拒绝字符串伪装值");
+        check(PluginPackage::normalizeConfigSchema(QJsonObject{
+            {QStringLiteral("fields"), QJsonArray{QJsonObject{{"key", "x"}, {"type", "badtype"}}}}
+        }, &schemaErr).isEmpty(), "未知字段类型被 schema 规范化拒绝");
+
+        // 2) 纯 main.js 包检查（无 entry 不生成侧边栏页面）
+        const QString headDir = temp.path() + QStringLiteral("/headless-src");
+        writeFile(headDir + QStringLiteral("/plugin.json"), R"({
+  "id": "headless-tester",
+  "name": "纯后台测试插件",
+  "version": "2.0.0",
+  "main": "main.js",
+  "configSchema": "config.schema.json",
+  "minAppVersion": "0.6.0",
+  "permissions": ["launch.hook"]
+})");
+        writeFile(headDir + QStringLiteral("/config.schema.json"), QJsonDocument(schema).toJson(QJsonDocument::Compact));
+        const QByteArray mainJs = R"JS(
+var disposedOrder = [];
+function apply(ctx) {
+    ctx.launch.addHook(function(mc) {
+        if (mc.versionId === "cancel-me") return { cancelled: true, cancelReason: "ctx 拦截" };
+        return { jvmArgs: ["-Dctx.flag=" + ctx.config.get("mode", "g1")], gameArgs: ["--ctx"], environment: { "CTX_OK": "1" } };
+    }, { priority: 5 });
+    ctx.events.on("test.ping", function(ev) {
+        ctx.config.set("pings", ctx.config.get("pings", 0) + Number(ev.delta || 1));
+    });
+    ctx.services.provide("test.calc", {
+        add: function(a, b) { return a + b; },
+        greet: function(name) { return "hi-" + name; }
+    });
+    ctx.effect(function() {
+        ctx.config.set("effectStarted", true);
+        return function() { ctx.config.set("effectStopped", true); };
+    });
+    ctx.onDispose(function() { ctx.config.set("disposedFlag", "yes"); });
+    return function() { ctx.config.set("returnCleanup", 1); };
+}
+)JS";
+        writeFile(headDir + QStringLiteral("/main.js"), mainJs);
+        const QString headZip = temp.path() + QStringLiteral("/headless.itslpack");
+        itsl3::ZipArchive::compressDirectory(headZip.toStdString(), headDir.toStdString());
+        const auto headIns = PluginPackage::inspectPackage(headZip, QStringLiteral("0.6.0"));
+        check(headIns.ok && headIns.manifest.entry.isEmpty() && headIns.manifest.main == QStringLiteral("main.js")
+              && !headIns.manifest.configSchema.isEmpty(),
+              "无 entry、仅声明 main 的后台插件包检查通过且 entry 为空");
+
+        // 3) PluginRuntime 直接生命周期测试
+        LaunchHookRegistry hookReg;
+        PluginEventHub eventHub;
+        PluginServiceHub serviceHub;
+        PluginHostServices hsvc;
+        hsvc.appVersion = QStringLiteral("0.6.0");
+        hsvc.launchHooks = &hookReg;
+        QVariantMap cfgStore;
+        bool disposedNoticeSeen = false;
+
+        const QString rtDir = temp.path() + QStringLiteral("/installed-headless");
+        QDir().mkpath(rtDir);
+        QFile::copy(headDir + QStringLiteral("/plugin.json"), rtDir + QStringLiteral("/plugin.json"));
+        QFile::copy(headDir + QStringLiteral("/main.js"), rtDir + QStringLiteral("/main.js"));
+        QFile::copy(headDir + QStringLiteral("/config.schema.json"), rtDir + QStringLiteral("/config.schema.json"));
+        itsl3::PluginManifest rtManifest;
+        QString rtLoadErr;
+        check(PluginPackage::loadInstalledManifest(rtDir, &rtManifest, &rtLoadErr), "已解压目录 main 插件清单加载成功");
+
+        {
+            PluginRuntime::ConfigBridge bridge{
+                [&](const QString& k, const QVariant& def) { return cfgStore.value(k, def); },
+                [&](const QString& k, const QVariant& v) { cfgStore.insert(k, v); return true; },
+                [&]() { return cfgStore; },
+            };
+            auto* rt = new PluginRuntime(rtDir, rtManifest, {QStringLiteral("launch.hook")},
+                                         temp.path() + QStringLiteral("/rt-storage.json"), hsvc,
+                                         &hookReg, &eventHub, &serviceHub, bridge);
+            QString startErr;
+            check(rt->start(&startErr) && rt->isRunning(), "PluginRuntime 执行 apply(ctx) 启动成功");
+
+            LaunchHookContext lc; lc.versionId = "v-test"; lc.javaPath = "java";
+            QString hErr; QHash<QString, QString> henv;
+            QStringList args = {"-Xmx2G", "Main"};
+            check(hookReg.applyToArguments(args, "Main", lc, hErr, henv)
+                  && args.contains("-Dctx.flag=g1") && args.contains("--ctx") && henv.value("CTX_OK") == "1",
+                  "ctx.launch.addHook 注册的钩子参与真实参数构建");
+
+            lc.versionId = "cancel-me";
+            check(!hookReg.applyToArguments(args, "Main", lc, hErr, henv) && hErr.contains("ctx 拦截"),
+                  "ctx 钩子返回 cancelled 能拦截启动");
+
+            eventHub.publish(QStringLiteral("test.ping"), {{QStringLiteral("delta"), 3}});
+            check(cfgStore.value("pings").toInt() == 3, "ctx.events.on 订阅事件并收到载荷");
+
+            // 通过独立 QJSEngine（模拟另一个插件的引擎）跨引擎调用服务
+            check(serviceHub.call(QStringLiteral("test.calc"), QStringLiteral("add"), {20, 22}).toInt() == 42
+                  && serviceHub.call(QStringLiteral("test.calc"), QStringLiteral("greet"), {QStringLiteral("itsl3")}).toString() == QStringLiteral("hi-itsl3"),
+                  "跨调用方通过 JSON 封送调用插件服务成功");
+            // 在另一个 QJSEngine 里通过 ctx.services.use 调用（先销毁 ctx 与其内部 QJSValue，再销毁引擎）
+            {
+                auto* secondEng = new QJSEngine();
+                {
+                    auto* secondCtx = new PluginContext("consumer", {}, {}, nullptr, secondEng,
+                                                        nullptr, &eventHub, &serviceHub, {}, {}, {}, nullptr);
+                    QJSValue consumerFn = secondEng->evaluate(QStringLiteral("(function(ctx){ return ctx.services.use('test.calc').call('add', [5, 7]); })"));
+                    QJSValue res = consumerFn.call(QJSValueList{secondEng->newQObject(secondCtx)});
+                    check(res.toInt() == 12, "另一个 QJSEngine 的 ctx.services.use 跨插件调用返回正确结果");
+                    delete secondCtx;
+                }
+                delete secondEng;
+            }
+
+            rt->stop();
+            check(!rt->isRunning() && hookReg.isEmpty() && !serviceHub.contains("test.calc"),
+                  "PluginRuntime.stop 后钩子与服务全部自动移除");
+            check(cfgStore.value("effectStarted").toBool() && cfgStore.value("effectStopped").toBool()
+                  && cfgStore.value("disposedFlag").toString() == "yes" && cfgStore.value("returnCleanup").toInt() == 1,
+                  "ctx.effect 返回清理函数、onDispose 与 apply 返回清理函数均被执行");
+            eventHub.publish(QStringLiteral("test.ping"), {{QStringLiteral("delta"), 5}});
+            check(cfgStore.value("pings").toInt() == 3, "stop 后原事件订阅不再触发回调");
+            rt->deleteLater();
+        }
+
+        // 4) PluginManager 纯后台插件安装/启停/卸载与配置持久化
+        {
+            const QString mgrRoot = temp.path() + QStringLiteral("/pm-ctx-root");
+            PluginManager mgr(mgrRoot, hsvc);
+            const QVariantMap installed = mgr.installPluginPackage(headZip, {QStringLiteral("launch.hook")});
+            check(installed.value("ok").toBool(), "PluginManager 安装纯后台 main.js 插件成功");
+            check(mgr.pagePlugins().isEmpty(), "纯后台插件不进入侧边栏 pagePlugins");
+            bool hasHeadless = false;
+            for (const QVariant& v : mgr.plugins()) {
+                const QVariantMap m = v.toMap();
+                if (m.value("id").toString() == "headless-tester") hasHeadless = m.value("hasPage") == false && m.value("hasConfig") == true;
+            }
+            check(hasHeadless, "插件列表包含 hasPage=false 与 hasConfig=true");
+            check(mgr.pluginRuntimeStats("headless-tester").value("running").toBool()
+                  && hookReg.count() == 1, "启用后台插件后运行时与钩子生效");
+
+            // 默认配置读取
+            QVariant cfgMode = mgr.getPluginConfig("headless-tester").value("mode");
+            check(cfgMode.toString() == "g1", "后台插件默认配置来自 configSchema");
+
+            // 事件订阅通过 manager 总线触发
+            mgr.publishEvent("test.ping", {{QStringLiteral("delta"), 2}});
+            check(mgr.getPluginConfig("headless-tester").value("pings").toInt() == 2,
+                  "PluginManager 发布事件被后台插件接收并写入配置");
+
+            // 禁用立即回收
+            mgr.setPluginEnabled("headless-tester", false);
+            check(!mgr.pluginRuntimeStats("headless-tester").value("running").toBool() && hookReg.isEmpty(),
+                  "禁用纯后台插件立即注销全部钩子与运行时");
+
+            // 重新启用并保留配置
+            mgr.setPluginEnabled("headless-tester", true);
+            mgr.setPluginConfigValue("headless-tester", "mode", "zgc");
+            LaunchHookContext lc; lc.versionId = "v"; QString e; QHash<QString, QString> en;
+            QStringList args{"Main"};
+            hookReg.applyToArguments(args, "Main", lc, e, en);
+            check(args.contains("-Dctx.flag=zgc"), "通过 setPluginConfigValue 修改配置实时影响钩子参数");
+
+            // 卸载清理
+            check(mgr.uninstallPlugin("headless-tester") && hookReg.isEmpty(),
+                  "卸载后台插件后钩子清零且目录移除");
+        }
+        (void)disposedNoticeSeen;
+    }
+
+    runPluginV1Tests(temp.path() + QStringLiteral("/v1-tests"), failures);
 
     if (failures == 0) qInfo() << "PluginTests: all checks passed";
     return failures == 0 ? 0 : 1;

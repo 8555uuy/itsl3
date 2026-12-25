@@ -19,6 +19,10 @@ Item {
         hostApi: root.pluginId.length > 0 ? backend.pluginManager.hostApiForPlugin(root.pluginId) : null
         pluginInfo: root.pluginData || ({})
         themeObject: root.theme
+        pluginContext: {
+            backend.pluginManager.plugins
+            return backend.pluginManager.contextApiForPlugin(root.pluginId)
+        }
         onLoadFailed: function(message) {
             backend.pluginManager.reportRuntimeError(root.pluginId, message)
         }

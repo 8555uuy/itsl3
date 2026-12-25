@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace itsl3 {
@@ -24,6 +25,16 @@ public:
     /// sourceDir 本身不会成为条目前缀，空子目录不写入。任一文件添加失败即返回 false。
     static bool compressDirectory(const std::string& zipPath, const std::string& sourceDir,
                                   std::string* error = nullptr);
+
+    /// 读取单个条目的原始字节内容（限制最大字节数防止超大条目撑爆内存）。
+    static bool readEntry(const std::string& zipPath, const std::string& entryName,
+                          std::string* outBytes, size_t maxBytes = 32 * 1024 * 1024,
+                          std::string* error = nullptr);
+
+    /// 将内存中的 {条目名, 原始字节} 列表写入一个新 ZIP 文件（覆盖同名文件）。
+    static bool writeFiles(const std::string& zipPath,
+                           const std::vector<std::pair<std::string, std::string>>& files,
+                           std::string* error = nullptr);
 
     /// 条目名是否安全（相对路径、不含盘符、不以 '/' 或 '\\' 开头、无 ".." 段）。
     static bool isSafeEntryName(const std::string& name);

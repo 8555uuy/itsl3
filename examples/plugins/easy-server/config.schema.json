@@ -1,0 +1,25 @@
+{
+  "fields": [
+    {
+      "key": "defaultVersion",
+      "type": "text",
+      "label": "默认下载的游戏版本",
+      "description": "新建服务端配置时默认使用的 Mojang 正式版版本号（如 1.21.4、1.20.1）。",
+      "default": "1.21.1"
+    },
+    {
+      "key": "defaultMemoryMb",
+      "type": "int",
+      "label": "默认内存上限 (MB)",
+      "default": 2048,
+      "min": 512,
+      "max": 32768
+    },
+    {
+      "key": "onlineMode",
+      "type": "bool",
+      "label": "默认开启正版验证 (online-mode)",
+      "default": true
+    }
+  ]
+}

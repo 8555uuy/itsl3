@@ -16,6 +16,7 @@ class PluginView : public QQuickItem {
     Q_PROPERTY(QObject* hostApi READ hostApi WRITE setHostApi NOTIFY hostApiChanged)
     Q_PROPERTY(QVariantMap pluginInfo READ pluginInfo WRITE setPluginInfo NOTIFY pluginInfoChanged)
     Q_PROPERTY(QObject* themeObject READ themeObject WRITE setThemeObject NOTIFY themeObjectChanged)
+    Q_PROPERTY(QObject* pluginContext READ pluginContext WRITE setPluginContext NOTIFY pluginContextChanged)
 
 public:
     explicit PluginView(QQuickItem* parent = nullptr);
@@ -33,6 +34,9 @@ public:
     QObject* themeObject() const { return m_themeObject; }
     void setThemeObject(QObject* theme);
 
+    QObject* pluginContext() const { return m_pluginContext; }
+    void setPluginContext(QObject* ctx);
+
     void componentComplete() override;
     Q_INVOKABLE void reload();
 
@@ -41,6 +45,7 @@ signals:
     void hostApiChanged();
     void pluginInfoChanged();
     void themeObjectChanged();
+    void pluginContextChanged();
     void loaded();
     void loadFailed(const QString& message);
 
@@ -51,6 +56,7 @@ private:
     QObject* m_hostApi = nullptr;
     QVariantMap m_pluginInfo;
     QObject* m_themeObject = nullptr;
+    QObject* m_pluginContext = nullptr;
     QQmlComponent* m_component = nullptr;
     QQmlContext* m_context = nullptr;
     QQuickItem* m_item = nullptr;

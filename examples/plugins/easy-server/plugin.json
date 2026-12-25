@@ -1,0 +1,13 @@
+{
+  "id": "easy-server",
+  "name": "一键开服（Vanilla 原版）",
+  "version": "1.0.0",
+  "author": "itsl3 官方",
+  "description": "一键下载并启动官方原版 Minecraft Vanilla 服务端：自动获取官方 SHA-1 校验、写入 eula.txt 与 server.properties、托管 Java 进程与实时控制台日志。",
+  "subtitle": "官方原版服务端下载与进程托管",
+  "icon": "monitor",
+  "main": "main.js",
+  "minAppVersion": "1.0.0",
+  "permissions": ["ui.declare", "network.http", "process.manage"],
+  "configSchema": "config.schema.json"
+}

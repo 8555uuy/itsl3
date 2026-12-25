@@ -1,6 +1,36 @@
 {
   "version": 1,
+  "publicKey": "b0b845445b126efdb6e13e6f1736dec7422096bc8f4dab764c3de89a076e9fdf",
   "plugins": [
+    {
+      "id": "easy-server",
+      "name": "一键开服（Vanilla 原版）",
+      "version": "1.0.0",
+      "author": "itsl3 官方",
+      "description": "一键下载并启动官方原版 Minecraft Vanilla 服务端：SHA-1 校验、自动 eula/server.properties、托管 Java 进程与实时控制台。",
+      "subtitle": "官方原版服务端下载与进程托管",
+      "icon": "monitor",
+      "minAppVersion": "1.0.0",
+      "permissions": [
+        "ui.declare",
+        "network.http",
+        "process.manage"
+      ],
+      "category": "server",
+      "tags": [
+        "开服",
+        "Vanilla",
+        "原版",
+        "服务端"
+      ],
+      "featured": true,
+      "repository": "https://github.com/8555uuy/itsl3/tree/main/examples/plugins/easy-server",
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/easy-server-1.0.0.itslpack",
+      "sha256": "493200683b56b020d0bfd6ae3f3f44ad2f19ede877ce1b94837503359383909c",
+      "signature": "bnUR3ykU3C5bVO/3SCkUb5qWcaHPrC25j6dMyifzsq5jPds+fZ8j2ATMNdrwnK2tUNeQGGn+fq5Yuql27KQNBg==",
+      "size": 5960,
+      "readme": "# 一键开服（Vanilla 原版）\n\n官方 Vanilla 服务端一键下载与进程托管插件。\n\n## 功能\n- 自动查询 Mojang 官方版本清单并下载对应 `server.jar`（SHA-1 校验）。\n- 自动生成 `eula.txt` 与合并写入 `server.properties`（端口、MOTD、正版验证）。\n- 根据游戏版本匹配 Java，托管子进程运行并实时显示控制台日志。\n- 支持多配置档案切换、控制台命令发送（如 `op`、`time set day`）与优雅 `stop` 停机。\n\n## 权限说明\n- `ui.declare`：注册「一键开服」侧边栏页面与进度/日志视图。\n- `network.http`：访问 Mojang Piston Meta 清单并下载官方服务端核心。\n- `process.manage`：启动、写入 stdin 与停止 Java 服务端进程。\n\n> 服务端文件保存在插件私有数据目录 `servers/<profileId>/` 中。启动开服即表示同意 Mojang EULA。"
+    },
     {
       "id": "quick-launch",
       "name": "快捷启动面板",
@@ -21,24 +51,42 @@
       "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/quick-launch-1.0.1.itslpack",
       "sha256": "c0747938aa1178420c7578245eb10b038aeef6dc482686db18b2e9965805c4a0",
       "signature": "YStneQGj0uD0Fsuft961E6/KZplUDerq0VlhFHO5UskucRJc9poaT+WtbqNx0YjZ+B9boAzkW83Q/cnn0v5YCA==",
-      "size": 3649
+      "size": 3649,
+      "category": "ui",
+      "tags": [
+        "启动",
+        "面板",
+        "快捷操作"
+      ],
+      "featured": false,
+      "subtitle": "大号卡片一键启动实例",
+      "readme": "# 快捷启动面板\n\n大号卡片一键启动游戏实例、切换当前账号、查看运行状态并终止游戏，支持快速打开实例目录与 Mod 启停。\n\n需要 `instances.read`、`game.launch`、`game.control` 等细粒度权限，安装时可逐项勾选。"
     },
     {
       "id": "jvm-tuner",
       "name": "JVM 参数调优助手",
-      "version": "1.0.1",
+      "version": "2.0.1",
       "author": "itsl3 官方",
-      "description": "通过启动钩子注入 GC 调优预设、自定义 JVM/游戏参数与环境变量，可限定只对特定实例生效",
+      "description": "纯后台 JS 插件：通过 ctx.launch 启动钩子注入 G1GC 预设、log4j2 防护与自定义 JVM/游戏参数，在插件设置中实时修改。",
       "icon": "gauge",
-      "minAppVersion": "0.5.1",
+      "minAppVersion": "1.0.0",
       "permissions": [
         "launch.hook",
         "instances.read"
       ],
-      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-1.0.1.itslpack",
-      "sha256": "fe4d31118ba9cf1103a40b52943a58384cac091180a5b9ea3e6421002b4f8999",
-      "signature": "jNqbnltIH6lqCFPfykN6wIe74JGXaC1xytpq+N3guXzet5g8EMhVgwW/K/OF+Ppz8ZoMCLqlJRPzw6AuZhy3CA==",
-      "size": 3213
+      "category": "tools",
+      "tags": [
+        "JVM",
+        "性能",
+        "参数",
+        "纯后台"
+      ],
+      "featured": false,
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-2.0.1.itslpack",
+      "sha256": "15c0af83d0724133b3847fba5c8c2c42151a454ae92cdb191753c4f440499644",
+      "signature": "y6fJfO/zMjd2fadRWgJX5x5f16eCXXw8AoZi2jy4UD5df8JWmlUPOaE2Hqx9nTZTgb6plRiANWXDYKZUuHJSCw==",
+      "size": 2859,
+      "readme": "# JVM 参数调优助手\n\n纯后台 JS 插件示范（无侧边栏页面，基于 DSH 风格 `ctx` 接口）。\n\n## 功能\n- 通过 `ctx.launch.addHook` 注入 G1GC 预设、Log4j2 防护参数与自定义 JVM/游戏参数/环境变量。\n- 支持按实例版本 ID 过滤、自定义 GC 停顿目标。\n- 在「插件管理 → 设置」中直接修改配置，实时生效。\n\n## 权限说明\n- `launch.hook`：注册游戏启动参数注入钩子。\n- `instances.read`：读取当前实例信息用于匹配过滤条件。"
     }
   ]
 }

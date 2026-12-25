@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/0.5.1 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/1.0.0 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -315,7 +315,11 @@ Backend::Backend(QObject* parent) : QObject(parent) {
                                   ? ini.value("launch/minimizeOnStart").toBool()
                                   : setting("launch/minimizeOnStart", false).toBool();
         if (minimize) emit minimizeWindowRequested();
-        Q_UNUSED(log);
+        if (m_plugins) {
+            m_plugins->publishEvent(QStringLiteral("instance.launched"), QVariantMap{
+                {QStringLiteral("instanceId"), id}, {QStringLiteral("logPath"), log},
+            });
+        }
     });
     connect(&m_launcher, &GameLauncher::gameExited, this, &Backend::handleGameExited);
     connect(&m_launcher, &GameLauncher::runningChanged, this, [this]() {
@@ -328,6 +332,7 @@ Backend::Backend(QObject* parent) : QObject(parent) {
     });
     PluginHostServices pluginServices;
     pluginServices.appVersion = appVersion();
+    pluginServices.settingsFilePath = AppPaths::settingsFile();
     pluginServices.listInstances = [this]() -> QVariantList {
         QVariantList result;
         const QVariantList installed = m_repository.installed();
@@ -343,6 +348,15 @@ Backend::Backend(QObject* parent) : QObject(parent) {
             });
         }
         return result;
+    };
+    pluginServices.instanceRunDir = [this](const QString& id) -> QString {
+        return instanceRunDir(id);
+    };
+    pluginServices.javaForGameVersion = [this](const QString& gameVersion) -> QString {
+        const int feature = gameVersion.isEmpty() ? recommendedJava({})
+                                                  : itsl3::JavaRecommendation::featureForGameVersion(gameVersion.toStdString());
+        const QString best = m_java.bestPathFor(feature);
+        return best.isEmpty() ? QStandardPaths::findExecutable("java") : best;
     };
     pluginServices.launchInstance = [this](const QString& id) {
         launch(id);
@@ -400,6 +414,29 @@ Backend::Backend(QObject* parent) : QObject(parent) {
         return false;
     };
     m_plugins = std::make_unique<PluginManager>(AppPaths::dataRoot() + QStringLiteral("/plugins"), pluginServices, this);
+    connect(&m_launcher, &GameLauncher::gameExited, this,
+            [this](const QString& id, int exitCode, bool crashed, const QString& logPath) {
+                m_plugins->publishEvent(QStringLiteral("instance.exited"), QVariantMap{
+                    {QStringLiteral("instanceId"), id}, {QStringLiteral("exitCode"), exitCode},
+                    {QStringLiteral("crashed"), crashed}, {QStringLiteral("logPath"), logPath},
+                });
+            });
+    connect(this, &Backend::gameCrashReported, this, [this](const QVariantMap& report) {
+        m_plugins->publishEvent(QStringLiteral("game.crashed"), report);
+    });
+    connect(this, &Backend::accountsChanged, this, [this]() {
+        m_plugins->publishEvent(QStringLiteral("account.changed"),
+                                QVariantMap{{QStringLiteral("currentId"), currentAccountId()}});
+    });
+    connect(this, &Backend::runningInstancesChanged, this, [this]() {
+        m_plugins->publishEvent(QStringLiteral("instance.runningChanged"),
+                                QVariantMap{{QStringLiteral("runningIds"), runningInstanceIds()}});
+    });
+    connect(this, &Backend::contentBusyChanged, this, [this]() {
+        m_plugins->publishEvent(QStringLiteral("content.stateChanged"), QVariantMap{
+            {QStringLiteral("busy"), contentBusy()}, {QStringLiteral("status"), contentStatus()},
+        });
+    });
     m_repository.setDownloadOptions(setting("download/parallelFiles", itsl3::DownloadScheduler::kDefaultParallelFiles).toInt(),
                                     setting("download/shardCount", itsl3::DownloadScheduler::kDefaultShardCount).toInt());
     connect(this, &Backend::accountsChanged, this, &Backend::prefetchAvatars);
@@ -3247,6 +3284,7 @@ void Backend::handleGameExited(const QString& versionId, int exitCode, bool cras
     report[QStringLiteral("summary")] = summary;
     report[QStringLiteral("findings")] = findings;
     report[QStringLiteral("logTail")] = analysisText.right(12000);
+    if (m_plugins) report[QStringLiteral("pluginAnalyses")] = m_plugins->collectCrashAnalyses(report);
     setStatus(versionId + " 异常退出");
     emit gameCrashReported(report);
 }
@@ -3300,7 +3338,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 0.5.1\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 1.0.0\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();

@@ -123,10 +123,13 @@ private:
 
 PluginHostApi::PluginHostApi(const QString& pluginId, const QString& pluginName, const QString& pluginVersion,
                              const QStringList& grantedPermissions,
-                             const QString& storageFilePath, const PluginHostServices& services, QObject* parent)
+                             const QString& storageFilePath, const PluginHostServices& services,
+                             QObject* parent, const QString& hookScope)
     : QObject(parent), m_pluginId(pluginId), m_pluginName(pluginName), m_pluginVersion(pluginVersion),
       m_permissions(grantedPermissions), m_storageFilePath(storageFilePath), m_services(services),
-      m_hookId(QStringLiteral("plugin-launch-hook:") + pluginId), m_hookRegistry(services.launchHooks) {
+      m_hookId(QStringLiteral("plugin-launch-hook:") + pluginId
+               + (hookScope.isEmpty() ? QString() : QStringLiteral(":") + hookScope)),
+      m_hookRegistry(services.launchHooks) {
     loadStorage();
 }
 

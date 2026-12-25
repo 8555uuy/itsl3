@@ -1,15 +1,16 @@
 {
   "id": "jvm-tuner",
   "name": "JVM 参数调优助手",
-  "version": "1.0.1",
+  "version": "2.0.1",
   "author": "itsl3 官方",
-  "description": "通过启动钩子注入 GC 调优预设、自定义 JVM/游戏参数与环境变量，可限定只对特定实例生效",
-  "subtitle": "演示 launch.hook：启动前注入 JVM 参数与环境变量",
+  "description": "纯后台插件示范（apply(ctx)）：通过启动钩子注入 GC 预设、log4j2 修复与自定义 JVM/游戏参数；在「插件设置」里直接修改配置，不占侧边栏",
+  "subtitle": "纯后台插件 · ctx.launch + ctx.config",
   "icon": "gauge",
-  "entry": "Main.qml",
-  "minAppVersion": "0.5.1",
+  "main": "main.js",
+  "minAppVersion": "1.0.0",
   "permissions": [
     "launch.hook",
     "instances.read"
-  ]
+  ],
+  "configSchema": "config.schema.json"
 }

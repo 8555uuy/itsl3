@@ -1,11 +1,11 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v0.5.1**（2026-12-25 发布），技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.0.0**（2026-12-25 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v0.5.1>
-- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-win64.zip>（解压后运行 `itsl3.exe`）
-- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.0.0>
+- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
@@ -55,7 +55,7 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另�
 
 ## 尚未完成（后续迭代）
 
-官方插件生态继续扩充（当前已上架 `quick-launch` 与 `jvm-tuner` 两款官方签名插件）；插件嵌入宿主页面挂件、Sidecar 独立后台进程插件与更严格的沙箱隔离；NeoForge 整合包与 Quilt 启动实测；首页资讯；远古版本（1.6 以前）资源迁移；OptiFine 在线安装。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。更新包与官方插件包均已支持 SHA-256 与 Ed25519 数字签名校验。
+官方插件生态继续扩充（当前已上架 `easy-server`、`quick-launch` 与 `jvm-tuner` 三款官方签名插件）；Sidecar 独立进程插件与更强的跨进程沙箱隔离；NeoForge 整合包与 Quilt 启动实测；首页资讯；远古版本（1.6 以前）资源迁移；OptiFine 在线安装。光影安装后需要在实例中安装 Iris 或 OptiFine 才能生效。更新包与官方插件包均已支持 SHA-256 与 Ed25519 数字签名校验。
 
 加载器安装（Forge / NeoForge 官方安装器）目前只支持取消、不支持暂停；其他 Forge 版本组合尚未逐一实测。
 
@@ -128,15 +128,15 @@ bash scripts/build-core.sh
 
 ```json
 {
-  "version": "0.5.1",
-  "tag": "v0.5.1",
+  "version": "1.0.0",
+  "tag": "v1.0.0",
   "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v0.5.1",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v0.5.1/itsl3-0.5.1-win64.zip",
-  "sha256": "589f8cda3518f261ca8d466241c1cf81edac73d924198f7547075d21324dc802",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.0/itsl3-1.0.0-win64.zip",
+  "sha256": "fd79c2f2339be9b5b2ebad651ef0358bea3027cead47ab1467c80fd3db24b34b",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
-  "size": 45101892,
+  "size": 45721304,
   "mandatory": false
 }
 ```
@@ -144,108 +144,68 @@ bash scripts/build-core.sh
 发布流程：交叉编译或 Windows 本机编译 → 打包 `itsl3-<版本>-win64.zip`（顶层目录 `itsl3-win64/`）→ 在 GitHub 创建 Release 并上传 → 计算 `sha256sum` 并用发布私钥对安装包原始字节做 Ed25519 签名 → 更新 `update.json` 推送。启动器会下载安装包、校验 SHA-256 与 Ed25519 签名（公钥内置在程序中）、解压覆盖程序目录并重启；程序目录不可写（例如装在 `Program Files`）时会改为打开发布页。
 
 
-## 插件系统（QML 声明式插件）
+## 插件系统（DSH 风格 `ctx` + QML，1.0.0）
 
-启动器支持安装 `.itslpack` 插件包（本质是标准 ZIP）：左侧「插件」页可导入本地包、从官方 `plugins.json` 源下载、启停、卸载，并为每个启用的插件在侧边栏生成 `plugin:<id>` 页面。
+1.0.0 将插件系统升级为对标 **DSH（Cordis）** 的架构，并新增独立「插件市场」页。完整 API、组件树 schema 与市场协议详见 [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md)。
 
-- 插件入口通过独立 `QQmlContext` 加载，**不直接暴露 `backend`**；只提供 `host`（受控宿主接口）、`pluginInfo`（插件信息与运行态字段）与 `appTheme`（当前主题色板对象，含 `dark / accent / background / surface / surfaceAlt / field / text / secondaryText / mutedText / border / danger / success / warning` 等属性）。
-- 权限声明在包内 `plugin.json` 中（共 10 项，见下表），安装前弹窗逐项确认；`host` 内部逐方法校验用户批准的权限。
-- 官方插件由 `plugins.json` 提供 SHA-256 与 Ed25519 签名（复用更新签名的项目公钥），本地导入插件标记为「未签名」并提示风险。
-- QML 插件不是沙箱，加载/运行期失败会显示熔断卡片（重试/停用）；示例插件见 `examples/plugins/hello-itsl3/`。
+- **服务与生命周期**：`ctx.provide(name, obj)` / `ctx.get(name)` / `ctx.<name>` Proxy 直达、`ctx.inject([deps], cb)` 依赖注入——依赖就绪才执行、同名服务栈式回退（栈顶注销自动回退到前一提供者）、依赖消失整组回收全部副作用并在依赖恢复后自动重新注入；支持 `ctx.effect`、清理函数返回值。
+- **事件与定时器**：`ctx.on/once/off/emit/parallel/serial/bail/waterfall` 八种接口与插件事件、宿主事件统一命名空间；托管 `setTimeout` / `setInterval` 随插件停用自动清理。
+- **本机网站服务 `ctx.server`**（`network.listen`）：纯异步 `QTcpServer` 自实现 HTTP/1.1 与 RFC 6455 WebSocket，默认绑定 `127.0.0.1`、端口 `0` 自动分配并生成随机令牌鉴权（`?token=` 自动下发 HttpOnly Cookie），支持同步/异步 `respond`/Promise 返回与静态目录兜底、`lan: true` 显式开放局域网。
+- **高自由度底层能力**：`ctx.processes.exec` Shell 异步执行与超时终止、子进程长驻托管、`ctx.fs` 二进制/目录/压缩包扩展与 `files.fullAccess` 全盘文件访问；「插件管理」页提供**开发者完全信任模式**一键放开全部 20 项权限（关闭即恢复按勾选权限运行）。
+- **声明式 UI 与页面接管**（`ui.declare` / `pages.override`）：`ctx.ui.registerPage` 以 JSON 组件树渲染侧边栏页面（安全、不执行插件动态 QML），支持 `patchNode` 定向补丁与 `appendLog` 高性能日志追加；`overridePage` 可接管内置页面（**「插件管理」页 `plugins` 永久禁止接管**），顶部常驻「恢复内置页面」横幅；支持 `instance.menu`、`mods.toolbar` 插槽与弹窗。
+- **独立插件市场**：多源并发聚合（官方源优先防冒充）、离线缓存、分类/标签/精选/搜索/排序、Markdown README 详情与权限风险分色预览（普通/敏感/高危）、一键安装/更新/批量更新队列、自定义第三方源启停/删除/公钥验签与本地 `.itslpack` 导入。
+- **安全与签名**：包内 `sha256` 先验，官方源用内置 Ed25519 公钥（`b0b84544…9fdf`）验签，第三方源配置公钥后强制验签，验签失败拒绝安装；本地未签名包明确提示。20 项权限安装时逐项授权，权限拒绝通知去重防刷屏；JS 回调预算与连续超时/异常熔断自动暂停后台运行，可手动恢复。
 
-`plugin.json` 字段示例：
+### 最小纯后台插件示例
+
+`plugin.json`：
 
 ```json
 {
-  "id": "hello-itsl3",
-  "name": "示例面板",
+  "id": "hello-ctx",
+  "name": "Hello ctx",
   "version": "1.0.0",
-  "author": "itsl3",
-  "description": "演示插件",
-  "subtitle": "侧边栏/顶栏副标题",
-  "icon": "sparkle",
-  "entry": "Main.qml",
-  "minAppVersion": "0.4.0",
-  "permissions": ["instances.read", "game.launch", "account.read", "shell.openUrl"]
+  "author": "demo",
+  "main": "main.js",
+  "minAppVersion": "1.0.0",
+  "permissions": ["ui.declare"]
 }
 ```
 
-打包方式：将 `plugin.json` 与 `Main.qml`（及插件自带子文件/子目录）放在 ZIP 根目录（或唯一的一层子目录内），压缩后扩展名改为 `.itslpack` 即可。
-
-- 官方插件已上架：`quick-launch`（快捷启动面板）与 `jvm-tuner`（JVM 参数调优助手，演示启动钩子），源码在 `examples/plugins/` 下。
-
-### 权限与 `host` 方法一览（0.5.1+）
-
-| 权限名 | 允许调用的 `host` 方法 | 说明 |
-|---|---|---|
-| `instances.read` | `getInstances()` | 返回实例 `id / name / gameVersion / loader / favorite` |
-| `game.launch` | `launchInstance(id)` | 启动指定实例 |
-| `account.read` | `currentAccountName()` | 当前账号昵称（不含令牌） |
-| `shell.openUrl` | `openUrl(url)` | 打开外部链接（仅限 http/https） |
-| `game.control` | `isInstanceRunning(id)`、`terminateInstance(id)` | 查询运行状态、终止指定实例游戏进程 |
-| `instances.open` | `openInstanceFolder(id)`、`openInstanceSubDir(id, sub)` | 打开实例目录或白名单一级子目录（saves、mods、screenshots 等） |
-| `mods.read` | `getMods(instanceId)` | 返回 Mod 列表（含 `file`、`name`、`version`、`enabled`、`loader` 等） |
-| `mods.manage` | `setModEnabled(id, file, enabled)`、`openModsFolder(id)` | 启用/禁用指定 Mod 文件、打开 Mod 目录 |
-| `accounts.manage` | `getAccounts()`、`selectAccount(id)` | 读取 `{id, name, type, current}`（绝不含 token）并切换当前账号 |
-| `launch.hook` | `registerLaunchHook(fn)`、`unregisterLaunchHook()`、`hasLaunchHook()` | 注册/注销启动钩子 |
-
-无权限要求的 `host` 方法：`hasPermission(name)`、`getStorage(key, fallback)` / `setStorage(key, value)`（单插件独立 JSON 存储，上限 1 MiB）、`notify(message)`、`navigate(pageId)`。
-
-### 启动钩子（`launch.hook`，0.5.1+）
+`main.js`：
 
 ```js
-host.registerLaunchHook(function(ctx) {
-    // ctx: { versionId, gameVersion, instanceDir, javaPath, account: { id, name, type, uuid } }
-    return {
-        jvmArgs: ["-XX:+UseG1GC"],              // 插入到 mainClass 之前
-        gameArgs: ["--demo"],                   // 追加到游戏参数末尾
-        environment: { "MY_FLAG": "1" },        // 进程环境变量（真实启动时注入）
-        cancelled: false,                       // 设为 true 并填 cancelReason 可拦截本次启动
-        cancelReason: ""
-    };
-});
-// 注销：host.unregisterLaunchHook()；重复调用 registerLaunchHook 会覆盖同插件旧钩子
-```
-
-钩子接入在 `GameLauncher::buildCommand`，因此**真实启动、命令预览与导出脚本都会执行钩子**。JS 回调抛错不会中断游戏启动，只会弹通知并跳过本次钩子；返回非对象或 `{}` 表示不做修改。启用的插件页面在启动器内常驻（无需停留在插件页），**禁用、卸载或覆盖安装插件会立即注销其钩子并销毁 `host`**。
-
-### 官方插件源与打包
-
-官方 `plugins.json`（仓库根目录，当前含 `quick-launch` 1.0.1 与 `jvm-tuner` 1.0.1）结构：
-
-```json
-{
-  "version": 1,
-  "plugins": [
-    {
-      "id": "jvm-tuner",
-      "name": "JVM 参数调优助手",
-      "version": "1.0.1",
-      "author": "itsl3 官方",
-      "description": "通过启动钩子注入 GC 调优预设……",
-      "icon": "gauge",
-      "minAppVersion": "0.5.1",
-      "permissions": ["launch.hook", "instances.read"],
-      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/jvm-tuner-1.0.1.itslpack",
-      "sha256": "fe4d31118ba9cf1103a40b52943a58384cac091180a5b9ea3e6421002b4f8999",
-      "signature": "安装包原始字节的 Ed25519 detached 签名 base64",
-      "size": 3213
+module.exports = {
+    inject: [],
+    apply: function (ctx) {
+        ctx.provide("greeter", { hi: function (n) { return "hi " + n; } });
+        ctx.ui.registerPage({
+            id: "main", title: "你好页", icon: "bolt",
+            render: function () {
+                return { type: "text", text: ctx.greeter.hi("itsl3"), size: 16, bold: true };
+            }
+        });
     }
-  ]
-}
+};
 ```
 
-`downloadUrl` 必须为 HTTPS；启动器下载后核对 `sha256` 并用内置公钥验 `signature`，通过后再按包内 `plugin.json` 的 `permissions` 弹窗请求用户授权。安装包放在仓库 `plugins/packages/` 下。**维护注意**：GitHub Raw 有约 5 分钟 CDN 缓存，`downloadUrl` 必须使用带版本号的文件名（如 `xxx-1.0.1.itslpack`），每次发布递增版本号、不原地覆盖旧文件，且根目录 `plugins.json` 需一并提交，避免缓存导致装到旧包或哈希不匹配。
+打包方式：将 `plugin.json` 与 `main.js`（及子文件）放在 ZIP 根目录，压缩后改名 `.itslpack`。官方已签名上架三款插件：
 
-### 插件当前边界（截至 0.5.1）
+| 插件 | 版本 | 说明 |
+|---|---|---|
+| `easy-server` | 1.0.0 | 一键下载并启动官方原版 Vanilla 服务端（Mojang 清单 + SHA-1 校验 + eula/server.properties + Java 进程托管与实时日志控制台） |
+| `jvm-tuner` | 2.0.1 | 纯后台 DSH 示例插件：`ctx.launch.addHook` 注入 G1GC / Log4j2 参数，设置弹窗实时改配置 |
+| `quick-launch` | 1.0.1 | 传统 QML 页面插件：大号卡片一键启动实例、切换账号与 Mod 启停 |
 
-- 支持：声明式 QML 页面、受控 `host` 接口（实例查询/启动/终止、目录打开、Mod 查询与启停、账号列表与切换、本地 KV 存储、通知与页面跳转）、启动参数/环境变量钩子与启动取消、官方签名源一键安装。
-- 暂不支持：通过 `host` 在线搜索/下载安装 Mod 或整合包、安装新版本或执行文件修复（可 `openUrl` 引导或跳转内置页面）；往启动器现有页面内部嵌入插件挂件；Sidecar 独立进程插件；严格安全沙箱（QML 插件与启动器同进程运行，请勿安装来源不明的本地包）。
+### 兼容传统 QML 插件
+
+带 `entry: "Main.qml"` 的插件仍通过独立 `QQmlContext` 加载（不暴露 `backend`），提供受控 `host`（10 项传统宿主权限方法 + 本地 KV 存储等）与 `appTheme` 色板，支持 `host.registerLaunchHook(fn)`。示例见 `examples/plugins/hello-itsl3/`。
 
 ## 文档
 
-- `docs/STATUS.md`：当前版本状态（v0.5.1）、历史迭代记录、下一迭代优先级与已知限制
-- `docs/VERIFICATION.md`：各版本验证记录（含 v0.5.1 测试与插件端到端验证）
+- `docs/PLUGIN_API.md`：1.0.0 完整插件开发手册（DSH `ctx`、HTTP/WS 服务、声明式组件树、20 项权限与市场协议）
+- `docs/STATUS.md`：当前版本状态（v1.0.0）、历史迭代记录、下一迭代优先级与已知限制
+- `docs/VERIFICATION.md`：各版本验证记录（含 v1.0.0 测试与插件市场端到端验证）
 - `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
 - 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计
 

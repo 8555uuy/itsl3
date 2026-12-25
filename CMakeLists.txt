@@ -1,7 +1,32 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 0.5.1 LANGUAGES C CXX)
+project(itsl3 VERSION 1.0.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
+set(ITSL3_PLUGIN_RUNTIME_SOURCES
+    src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
+    src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
+    src/app/plugins/PluginSecrets.h src/app/plugins/PluginSecrets.cpp
+    src/app/plugins/PluginHubs.h src/app/plugins/PluginHubs.cpp
+    src/app/plugins/PluginCoreScopes.h src/app/plugins/PluginCoreScopes.cpp
+    src/app/plugins/PluginContext.h src/app/plugins/PluginContext.cpp
+    src/app/plugins/PluginRuntime.h src/app/plugins/PluginRuntime.cpp
+    src/app/plugins/PluginNetScope.h src/app/plugins/PluginNetScope.cpp
+    src/app/plugins/PluginProcessScope.h src/app/plugins/PluginProcessScope.cpp
+    src/app/plugins/PluginFileScope.h src/app/plugins/PluginFileScope.cpp
+    src/app/plugins/PluginAiScope.h src/app/plugins/PluginAiScope.cpp
+    src/app/plugins/PluginAiHub.h src/app/plugins/PluginAiHub.cpp
+    src/app/plugins/PluginAiTools.h src/app/plugins/PluginAiTools.cpp
+    src/app/plugins/PluginSecretsScope.h
+    src/app/plugins/PluginCrashScope.h
+    src/app/plugins/PluginCordisBridge.h src/app/plugins/PluginCordisBridge.cpp
+    src/app/plugins/PluginBootstrap.h
+    src/app/plugins/PluginHttpServer.h src/app/plugins/PluginHttpServer.cpp
+    src/app/plugins/PluginServerScope.h src/app/plugins/PluginServerScope.cpp
+    src/app/plugins/PluginUiBridge.h src/app/plugins/PluginUiBridge.cpp
+    src/app/plugins/PluginMarketplace.h src/app/plugins/PluginMarketplace.cpp
+    src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+)
+
 option(ITSL3_BUILD_TESTS "Build core tests" ON)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -74,9 +99,8 @@ if(ITSL3_BUILD_TESTS)
 
     add_executable(itsl3_plugin_tests
         tests/PluginTests.cpp
-        src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
-        src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
-        src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+        tests/PluginV1Tests.h tests/PluginV1Tests.cpp
+        ${ITSL3_PLUGIN_RUNTIME_SOURCES}
         src/app/launch/LaunchHookRegistry.h src/app/launch/LaunchHookRegistry.cpp
     )
     set_target_properties(itsl3_plugin_tests PROPERTIES AUTOMOC ON)
@@ -125,9 +149,7 @@ if(ITSL3_BUILD_APP)
         src/app/launch/LaunchCommandBuilder.h src/app/launch/LaunchCommandBuilder.cpp
         src/app/launch/NativesExtractor.h src/app/launch/NativesExtractor.cpp
         src/app/mods/ModMetadata.h src/app/mods/ModMetadata.cpp
-        src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
-        src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
-        src/app/plugins/PluginManager.h src/app/plugins/PluginManager.cpp
+        ${ITSL3_PLUGIN_RUNTIME_SOURCES}
         src/app/plugins/PluginView.h src/app/plugins/PluginView.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
@@ -206,6 +228,13 @@ if(ITSL3_BUILD_APP)
             qml/pages/SettingsPage.qml
             qml/pages/PluginsPage.qml
             qml/pages/PluginPageHost.qml
+            qml/components/pluginui/PluginUiNode.qml
+            qml/components/pluginui/PluginUiView.qml
+            qml/pages/PluginUiPage.qml
+            qml/pages/PluginUiDialog.qml
+            qml/pages/PluginMarketPage.qml
+            qml/pages/PluginInstallDialog.qml
+            qml/components/AiConfirmDialog.qml
     )
     if(ITSL3_BUILD_TESTS)
         add_executable(itsl3_app_tests tests/AppTests.cpp src/app/VersionJson.cpp src/app/LaunchRules.cpp src/app/JavaCatalog.cpp src/app/InstanceFiles.cpp src/app/UpdateFeed.cpp src/core/AppVersion.cpp src/core/NeoForgeCatalog.cpp)
@@ -233,9 +262,7 @@ if(ITSL3_BUILD_APP)
             src/app/launch/LaunchCommandBuilder.cpp
             src/app/launch/NativesExtractor.cpp
             src/app/mods/ModMetadata.cpp
-            src/app/plugins/PluginPackage.cpp
-            src/app/plugins/PluginHostApi.cpp
-            src/app/plugins/PluginManager.cpp
+            ${ITSL3_PLUGIN_RUNTIME_SOURCES}
             src/app/plugins/PluginView.cpp
             src/app/GameRepair.cpp
             src/app/InstanceFiles.cpp

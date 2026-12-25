@@ -1,4 +1,6 @@
 #include "PluginManager.h"
+#include "PluginSecrets.h"
+#include "PluginMarketplace.h"
 #include "launch/LaunchHookRegistry.h"
 
 #include "itsl3/UpdateSignature.h"
@@ -14,12 +16,25 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QSaveFile>
 #include <QUrl>
 #include <QUuid>
 #include <memory>
 
 namespace {
+
+QVariant readIniSetting(const QString& filePath, const QString& key, const QVariant& fallback) {
+    if (filePath.isEmpty()) return QSettings().value(key, fallback);
+    return QSettings(filePath, QSettings::IniFormat).value(key, fallback);
+}
+
+void writeIniSetting(const QString& filePath, const QString& key, const QVariant& value) {
+    if (filePath.isEmpty()) { QSettings().setValue(key, value); return; }
+    QSettings s(filePath, QSettings::IniFormat);
+    s.setValue(key, value);
+    s.sync();
+}
 
 const char* kOfficialPublicKeyHex = "b0b845445b126efdb6e13e6f1736dec7422096bc8f4dab764c3de89a076e9fdf";
 const qint64 kMaxDownloadBytes = 128LL * 1024 * 1024;
@@ -39,9 +54,10 @@ QString fileSha256(const QString& path) {
     return QString::fromLatin1(hasher.result().toHex());
 }
 
-bool verifyDetachedSignature(const QString& filePath, const QString& signatureBase64) {
+bool verifyDetachedSignature(const QString& filePath, const QString& signatureBase64,
+                             const QString& publicKeyHex = QString()) {
     const QByteArray sig = QByteArray::fromBase64(signatureBase64.toLatin1());
-    const QByteArray pub = QByteArray::fromHex(kOfficialPublicKeyHex);
+    const QByteArray pub = QByteArray::fromHex((publicKeyHex.isEmpty() ? QString::fromLatin1(kOfficialPublicKeyHex) : publicKeyHex).toLatin1());
     if (sig.size() != 64 || pub.size() != 32) return false;
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) return false;
@@ -62,15 +78,285 @@ QStringList variantListToStrings(const QVariantList& list) {
 } // namespace
 
 PluginManager::PluginManager(const QString& rootDir, const PluginHostServices& services, QObject* parent)
-    : QObject(parent), m_rootDir(QDir::cleanPath(QDir(rootDir).absolutePath())), m_services(services) {
+    : QObject(parent), m_rootDir(QDir::cleanPath(QDir(rootDir).absolutePath())), m_services(services),
+      m_eventHub(new PluginEventHub(this)), m_serviceHub(new PluginServiceHub(this)),
+      m_uiHub(new PluginUiHub(this)),
+      m_aiHub(new PluginAiHub(m_services, m_services.settingsFilePath, this)),
+      m_marketplace(new PluginMarketplace(m_rootDir, m_services.appVersion,
+                                          [this]() { return m_plugins; }, this)) {
     QDir().mkpath(m_rootDir);
     QDir().mkpath(m_rootDir + QStringLiteral("/storage"));
     QDir().mkpath(m_rootDir + QStringLiteral("/packages"));
+    QDir().mkpath(m_rootDir + QStringLiteral("/data"));
+    connect(this, &PluginManager::pluginConfigChanged, this,
+            [this](const QString& id, const QString& key, const QVariant& value) {
+                if (PluginRuntime* rt = m_jsRuntimes.value(id, nullptr)) rt->notifyConfigChanged(key, value);
+            });
+    connect(m_uiHub, &PluginUiHub::navPagesChanged, this, &PluginManager::pagePluginsChanged);
+    connect(m_uiHub, &PluginUiHub::pageOverridesChanged, this, &PluginManager::pagePluginsChanged);
+    connect(m_marketplace, &PluginMarketplace::downloadRequested, this, &PluginManager::startOfficialDownload);
+    connect(m_marketplace, &PluginMarketplace::noticeRequested, this, &PluginManager::noticeRequested);
+    connect(m_marketplace, &PluginMarketplace::officialEntriesChanged, this,
+            [this]() { syncOfficialRegistryFromMarket(); });
+    syncOfficialRegistryFromMarket();
+    connect(this, &PluginManager::installFlowFinished, this, [this](bool) {
+        if (m_marketplace) m_marketplace->notifyInstallFlowFinished(true);
+    });
+    m_developerMode = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/developerMode"), false).toBool();
     loadState();
     rescan();
 }
 
-PluginManager::~PluginManager() = default;
+QObject* PluginManager::marketplace() const { return m_marketplace; }
+
+void PluginManager::setDeveloperMode(bool enabled) {
+    if (m_developerMode == enabled) return;
+    m_developerMode = enabled;
+    writeIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/developerMode"), enabled);
+    emit developerModeChanged();
+    // 立即以新生效权限重启纯 JS 后台插件
+    const QList<QString> ids = m_jsRuntimes.keys();
+    for (const QString& id : ids) stopJsRuntime(id);
+    rescan();
+    emit noticeRequested(enabled
+        ? QStringLiteral("已开启「开发者完全信任模式」：已启用插件获得全部插件能力，请只安装可信插件")
+        : QStringLiteral("已关闭「开发者完全信任模式」，恢复按勾选权限运行"), !enabled);
+}
+
+PluginManager::~PluginManager() {
+    for (auto* rt : m_jsRuntimes) rt->stop();
+    qDeleteAll(m_jsRuntimes);
+    m_jsRuntimes.clear();
+}
+
+QVariantList PluginManager::sidebarPluginPages() const {
+    QVariantList out = m_pagePlugins;
+    for (const QVariant& v : m_uiHub->navPages()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("group")).toString() != QLatin1String("plugins")) continue;
+        out.append(QVariantMap{
+            {QStringLiteral("id"), m.value(QStringLiteral("routeId"))},
+            {QStringLiteral("routeId"), m.value(QStringLiteral("routeId"))},
+            {QStringLiteral("title"), m.value(QStringLiteral("title"))},
+            {QStringLiteral("subtitle"), m.value(QStringLiteral("subtitle"))},
+            {QStringLiteral("icon"), m.value(QStringLiteral("icon"))},
+            {QStringLiteral("viewHandle"), m.value(QStringLiteral("viewHandle"))},
+            {QStringLiteral("declarative"), true},
+        });
+    }
+    return out;
+}
+
+void PluginManager::restoreAllOverrides() {
+    const int n = m_uiHub->restoreAllOverrides();
+    if (n > 0) emit noticeRequested(QStringLiteral("已恢复 %1 个内置页面（插件仍保持启用）").arg(n), false);
+}
+
+QVariantList PluginManager::collectCrashAnalyses(const QVariantMap& report) {
+    QVariantList out;
+    for (auto it = m_jsRuntimes.constBegin(); it != m_jsRuntimes.constEnd(); ++it) {
+        PluginRuntime* rt = it.value();
+        if (!rt || !rt->isRunning() || !rt->context()) continue;
+        const QVariantList items = rt->context()->runCrashAnalyzers(report);
+        for (const QVariant& item : items) out.append(item);
+        if (out.size() >= 8) break;
+    }
+    return out;
+}
+
+void PluginManager::handleCircuitBreaker(const QString& id, const QString& reason) {
+    if (m_trippedPlugins.contains(id)) return;
+    m_trippedPlugins.insert(id, reason.left(400));
+    reportRuntimeError(id, QStringLiteral("已自动熔断：") + reason);
+    stopJsRuntime(id);
+    emit pluginsChanged();
+    emit noticeRequested(QStringLiteral("检测到插件持续异常/超时，已自动熔断暂停其后台运行。可在「插件」页点击「恢复运行」重新加载。"), true);
+}
+
+void PluginManager::publishEvent(const QString& name, const QVariantMap& payload) {
+    if (m_eventHub) m_eventHub->publish(name, payload);
+}
+
+void PluginManager::stopJsRuntime(const QString& id) {
+    PluginRuntime* rt = m_jsRuntimes.take(id);
+    if (!rt) return;
+    rt->stop();
+    delete rt;
+}
+
+void PluginManager::syncJsRuntimes() {
+    QSet<QString> activeIds;
+    for (const QVariant& v : m_plugins) {
+        const QVariantMap info = v.toMap();
+        const QString id = info.value(QStringLiteral("id")).toString();
+        const bool enabled = info.value(QStringLiteral("enabled")).toBool();
+        const bool suspended = m_suspendingPages.contains(id) || m_trippedPlugins.contains(id);
+        const QString main = info.value(QStringLiteral("main")).toString();
+        if (!enabled || suspended || main.isEmpty()) continue;
+        activeIds.insert(id);
+        if (m_jsRuntimes.contains(id)) continue;
+
+        itsl3::PluginManifest manifest;
+        QString loadErr;
+        const QString dirPath = m_rootDir + QLatin1Char('/') + id;
+        if (!itsl3::PluginPackage::loadInstalledManifest(dirPath, &manifest, &loadErr)) {
+            reportRuntimeError(id, loadErr);
+            continue;
+        }
+        PluginRuntime::ConfigBridge bridge{
+            [this, id](const QString& key, const QVariant& def) { return getPluginConfigValue(id, key, def); },
+            [this, id](const QString& key, const QVariant& val) { return setPluginConfigValue(id, key, val); },
+            [this, id]() { return getPluginConfig(id); },
+        };
+        auto* rt = new PluginRuntime(dirPath, manifest, grantedPermissionsFor(id),
+                                     storageFilePath(id), m_services, m_services.launchHooks,
+                                     m_eventHub, m_serviceHub, bridge, nullptr,
+                                     dataDirPath(id), m_uiHub, m_aiHub);
+        connect(rt, &PluginRuntime::noticeRequested, this, &PluginManager::noticeRequested);
+        connect(rt, &PluginRuntime::navigateRequested, this, &PluginManager::navigateRequested);
+        connect(rt, &PluginRuntime::circuitBreakerTripped, this,
+                [this, id](const QString& reason) { handleCircuitBreaker(id, reason); });
+        QString startErr;
+        if (rt->start(&startErr)) {
+            m_jsRuntimes.insert(id, rt);
+            clearRuntimeError(id);
+        } else {
+            delete rt;
+            reportRuntimeError(id, startErr);
+            emit noticeRequested(QStringLiteral("插件「%1」后台脚本启动失败：%2").arg(info.value(QStringLiteral("name")).toString(), startErr), true);
+        }
+    }
+    const QList<QString> existingIds = m_jsRuntimes.keys();
+    for (const QString& id : existingIds) {
+        if (!activeIds.contains(id)) stopJsRuntime(id);
+    }
+}
+
+QObject* PluginManager::contextApiForPlugin(const QString& id) {
+    PluginRuntime* rt = m_jsRuntimes.value(id, nullptr);
+    return rt ? qobject_cast<QObject*>(rt->context()) : nullptr;
+}
+
+void PluginManager::reloadPlugin(const QString& id) {
+    if (!itsl3::PluginPackage::isValidPluginId(id)) return;
+    m_trippedPlugins.remove(id);
+    emit runtimeErrorsChanged();
+    clearRuntimeError(id);
+    stopJsRuntime(id);
+    rescan();
+    emit retryRequested(id);
+}
+
+QJsonObject PluginManager::configSchemaForPlugin(const QString& id) const {
+    for (const QVariant& v : m_plugins) {
+        const QVariantMap map = v.toMap();
+        if (map.value(QStringLiteral("id")).toString() == id)
+            return QJsonObject::fromVariantMap(map.value(QStringLiteral("configSchema")).toMap());
+    }
+    return {};
+}
+
+QStringList PluginManager::grantedPermissionsFor(const QString& id) const {
+    QStringList out;
+    bool found = false;
+    for (const QVariant& v : m_plugins) {
+        const QVariantMap map = v.toMap();
+        if (map.value(QStringLiteral("id")).toString() == id) {
+            out = map.value(QStringLiteral("grantedPermissions")).toStringList();
+            found = true;
+            break;
+        }
+    }
+    if (!found) out = findState(id).value(QStringLiteral("grantedPermissions")).toStringList();
+    if (m_developerMode) {
+        for (const QString& p : itsl3::PluginPackage::knownPermissions())
+            if (!out.contains(p)) out.append(p);
+    }
+    return out;
+}
+
+itsl3::PluginSecretsStore PluginManager::secretsStoreFor(const QString& id) const {
+    return itsl3::PluginSecretsStore(dataDirPath(id) + QLatin1Char('/') + QStringLiteral("secrets.json"));
+}
+
+QVariantMap PluginManager::getPluginConfig(const QString& id) const {
+    const QJsonObject schema = configSchemaForPlugin(id);
+    QVariantMap out = itsl3::PluginPackage::defaultConfigValues(schema);
+    const QVariantMap saved = findState(id).value(QStringLiteral("config")).toMap();
+    for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+        out.insert(it.key(), it.value());
+
+    // secret 字段从加密密钥库读取（覆盖默认值/历史残留值）
+    const QJsonArray fields = schema.value(QStringLiteral("fields")).toArray();
+    for (const QJsonValue& fv : fields) {
+        const QJsonObject f = fv.toObject();
+        if (f.value(QStringLiteral("secret")).toBool(false))
+            out.insert(f.value(QStringLiteral("key")).toString(),
+                       getPluginConfigValue(id, f.value(QStringLiteral("key")).toString(), QString()));
+    }
+    return out;
+}
+
+QVariant PluginManager::getPluginConfigValue(const QString& id, const QString& key, const QVariant& fallback) const {
+    if (itsl3::PluginPackage::isSecretConfigField(configSchemaForPlugin(id), key)) {
+        if (!grantedPermissionsFor(id).contains(QStringLiteral("secrets.use"))) return fallback;
+        QString value;
+        if (secretsStoreFor(id).get(key, &value) && !value.isEmpty()) return value;
+        return fallback;
+    }
+    const QVariantMap all = getPluginConfig(id);
+    return all.contains(key) ? all.value(key) : fallback;
+}
+
+bool PluginManager::setPluginConfigValue(const QString& id, const QString& key, const QVariant& value) {
+    if (!itsl3::PluginPackage::isValidPluginId(id)) return false;
+    QVariant norm;
+    if (!itsl3::PluginPackage::validateConfigValue(configSchemaForPlugin(id), key, value, &norm)) {
+        emit noticeRequested(QStringLiteral("配置项 %1 的值不合法，未保存").arg(key), true);
+        return false;
+    }
+    if (itsl3::PluginPackage::isSecretConfigField(configSchemaForPlugin(id), key)) {
+        if (!grantedPermissionsFor(id).contains(QStringLiteral("secrets.use"))) {
+            emit noticeRequested(QStringLiteral("保存密钥需要 secrets.use 权限，请检查插件权限设置"), true);
+            return false;
+        }
+        QDir().mkpath(dataDirPath(id));
+        if (!secretsStoreFor(id).set(key, norm.toString())) {
+            emit noticeRequested(QStringLiteral("密钥保存失败：无法写入加密密钥库"), true);
+            return false;
+        }
+        emit pluginConfigChanged(id, key, norm);
+        return true;
+    }
+
+    QVariantMap state = findState(id);
+    QVariantMap cfg = state.value(QStringLiteral("config")).toMap();
+    cfg.insert(key, norm);
+    state.insert(QStringLiteral("config"), cfg);
+    m_state.insert(id, state);
+    if (!saveState()) {
+        emit noticeRequested(QStringLiteral("配置保存失败：无法写入 state.json"), true);
+        return false;
+    }
+    emit pluginConfigChanged(id, key, norm);
+    return true;
+}
+
+QVariantMap PluginManager::pluginRuntimeStats(const QString& id) const {
+    PluginRuntime* rt = m_jsRuntimes.value(id, nullptr);
+    QVariantMap map;
+    const bool running = rt && rt->isRunning();
+    map.insert(QStringLiteral("running"), running);
+    int hooks = 0;
+    int subs = 0;
+    if (running && rt->context()) {
+        hooks = rt->context()->launchScope()->hookCount();
+        subs = rt->context()->eventScope()->subscriptionCount();
+    }
+    map.insert(QStringLiteral("hooks"), hooks);
+    map.insert(QStringLiteral("subscriptions"), subs);
+    return map;
+}
 
 QVariantMap PluginManager::findState(const QString& id) const {
     return m_state.value(id).toMap();
@@ -99,6 +385,10 @@ QString PluginManager::storageFilePath(const QString& id) const {
     return m_rootDir + QStringLiteral("/storage/") + id + QStringLiteral(".json");
 }
 
+QString PluginManager::dataDirPath(const QString& id) const {
+    return m_rootDir + QStringLiteral("/data/") + id;
+}
+
 void PluginManager::rescan() {
     QVariantList pluginList;
     QVariantList pageList;
@@ -106,7 +396,7 @@ void PluginManager::rescan() {
     const QStringList dirs = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString& dirName : dirs) {
         if (dirName.startsWith(QLatin1Char('.')) || dirName == QLatin1String("storage")
-            || dirName == QLatin1String("packages")) continue;
+            || dirName == QLatin1String("packages") || dirName == QLatin1String("data")) continue;
         if (!itsl3::PluginPackage::isValidPluginId(dirName)) continue;
         itsl3::PluginManifest manifest;
         QString error;
@@ -126,6 +416,7 @@ void PluginManager::rescan() {
             permTitles.append(itsl3::PluginPackage::permissionTitle(p));
 
         const bool officialSigned = state.value(QStringLiteral("officialSigned"), false).toBool();
+        const bool sourceVerified = state.value(QStringLiteral("sourceVerified"), false).toBool();
         QVariantMap info{
             {QStringLiteral("id"), manifest.id},
             {QStringLiteral("name"), manifest.name},
@@ -135,16 +426,22 @@ void PluginManager::rescan() {
             {QStringLiteral("subtitle"), manifest.subtitle},
             {QStringLiteral("icon"), manifest.icon},
             {QStringLiteral("entry"), manifest.entry},
+            {QStringLiteral("main"), manifest.main},
+            {QStringLiteral("hasPage"), !manifest.entry.isEmpty()},
+            {QStringLiteral("configSchema"), manifest.configSchema},
+            {QStringLiteral("hasConfig"), !manifest.configSchema.value(QStringLiteral("fields")).toArray().isEmpty()},
+            {QStringLiteral("jsRunning"), m_jsRuntimes.contains(manifest.id)},
             {QStringLiteral("minAppVersion"), manifest.minAppVersion},
             {QStringLiteral("permissions"), permTitles},
             {QStringLiteral("grantedPermissions"), granted},
             {QStringLiteral("enabled"), enabled},
             {QStringLiteral("officialSigned"), officialSigned},
+            {QStringLiteral("sourceVerified"), sourceVerified},
             {QStringLiteral("path"), dirPath},
             {QStringLiteral("errorMessage"), error},
         };
         pluginList.append(info);
-        if (enabled && !m_suspendingPages.contains(manifest.id)) {
+        if (enabled && !m_suspendingPages.contains(manifest.id) && !manifest.entry.isEmpty()) {
             pageList.append(QVariantMap{
                 {QStringLiteral("id"), QStringLiteral("plugin:") + manifest.id},
                 {QStringLiteral("pageId"), QStringLiteral("plugin:") + manifest.id},
@@ -161,9 +458,17 @@ void PluginManager::rescan() {
     }
     m_plugins = pluginList;
     m_pagePlugins = pageList;
+    // 先同步启动/停止后台运行时，再回写真实 jsRunning 状态并发出变更通知，避免卡片显示过期状态
+    syncJsRuntimes();
+    for (int i = 0; i < m_plugins.size(); ++i) {
+        QVariantMap m = m_plugins.at(i).toMap();
+        m.insert(QStringLiteral("jsRunning"), m_jsRuntimes.contains(m.value(QStringLiteral("id")).toString()));
+        m_plugins[i] = m;
+    }
     emit pluginsChanged();
     emit pagePluginsChanged();
     rebuildOfficialList();
+    if (m_marketplace) m_marketplace->refreshInstalledState();
 }
 
 QVariantMap PluginManager::enrichPreview(const itsl3::PluginPackage::InspectResult& inspected) {
@@ -171,8 +476,22 @@ QVariantMap PluginManager::enrichPreview(const itsl3::PluginPackage::InspectResu
     bool officialSigned = false;
     bool signatureInvalid = false;
     QString statusText;
-    checkOfficialSignature(inspected.packagePath, inspected, &officialSigned, &signatureInvalid, &statusText);
+    bool sourceVerified = false;
+    checkOfficialSignature(inspected.packagePath, inspected, &officialSigned, &signatureInvalid, &statusText, &sourceVerified);
     map.insert(QStringLiteral("officialSigned"), officialSigned);
+    map.insert(QStringLiteral("sourceVerified"), sourceVerified);
+    QString sourceName;
+    if (m_marketplace) {
+        const QVariantList es = m_marketplace->entries();
+        for (const QVariant& ev : es) {
+            const QVariantMap em = ev.toMap();
+            if (em.value(QStringLiteral("id")).toString() == inspected.manifest.id) {
+                sourceName = em.value(QStringLiteral("sourceName")).toString();
+                break;
+            }
+        }
+    }
+    map.insert(QStringLiteral("sourceName"), sourceName);
     map.insert(QStringLiteral("signatureInvalid"), signatureInvalid);
     map.insert(QStringLiteral("signatureStatus"), statusText);
     QVariantList details;
@@ -193,9 +512,10 @@ QVariantMap PluginManager::enrichPreview(const itsl3::PluginPackage::InspectResu
 bool PluginManager::checkOfficialSignature(const QString& packagePath,
                                            const itsl3::PluginPackage::InspectResult& inspected,
                                            bool* officialSigned, bool* signatureInvalid,
-                                           QString* statusText) const {
+                                           QString* statusText, bool* sourceVerified) const {
     *officialSigned = false;
     *signatureInvalid = false;
+    if (sourceVerified) *sourceVerified = false;
     for (const QVariantMap& entry : m_officialRegistry) {
         if (entry.value(QStringLiteral("id")).toString() != inspected.manifest.id) continue;
         const QString expectedSha = entry.value(QStringLiteral("sha256")).toString().trimmed().toLower();
@@ -216,6 +536,34 @@ bool PluginManager::checkOfficialSignature(const QString& packagePath,
         *officialSigned = true;
         *statusText = QStringLiteral("官方 Ed25519 签名校验通过");
         return true;
+    }
+    if (m_marketplace) {
+        const QVariantList entries = m_marketplace->entries();
+        for (const QVariant& v : entries) {
+            const QVariantMap entry = v.toMap();
+            if (entry.value(QStringLiteral("id")).toString() != inspected.manifest.id) continue;
+            if (entry.value(QStringLiteral("sourceBuiltin")).toBool()) continue;
+            const QString pubKey = entry.value(QStringLiteral("sourcePublicKey")).toString();
+            if (pubKey.size() != 64) continue;
+            const QString expectedSha = entry.value(QStringLiteral("sha256")).toString().trimmed().toLower();
+            if (expectedSha != inspected.sha256.toLower()) {
+                *statusText = QStringLiteral("未签名（文件哈希与插件源记录不一致）");
+                return true;
+            }
+            const QString signature = entry.value(QStringLiteral("signature")).toString().trimmed();
+            if (signature.isEmpty()) {
+                *statusText = QStringLiteral("未签名（该插件源配置了公钥，但条目未提供签名）");
+                return true;
+            }
+            if (!verifyDetachedSignature(packagePath, signature, pubKey)) {
+                *signatureInvalid = true;
+                *statusText = QStringLiteral("插件源签名校验失败：文件可能被篡改，已禁止安装");
+                return false;
+            }
+            if (sourceVerified) *sourceVerified = true;
+            *statusText = QStringLiteral("来源插件源签名校验通过（%1）").arg(entry.value(QStringLiteral("sourceName")).toString());
+            return true;
+        }
     }
     *statusText = QStringLiteral("未签名（本地导入的第三方插件）");
     return true;
@@ -240,7 +588,8 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     bool officialSigned = false;
     bool signatureInvalid = false;
     QString statusText;
-    checkOfficialSignature(localPath, inspected, &officialSigned, &signatureInvalid, &statusText);
+    bool sourceVerified = false;
+    checkOfficialSignature(localPath, inspected, &officialSigned, &signatureInvalid, &statusText, &sourceVerified);
     if (signatureInvalid)
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), statusText}};
 
@@ -269,7 +618,10 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     const QString prefix = inspected.rootPrefix;
     const QString sourceDir = QDir::cleanPath(QDir(stagingDir).absoluteFilePath(prefix));
     if (extracted <= 0 || !zipError.empty()
-        || !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.entry)) {
+        || (!inspected.manifest.entry.isEmpty()
+            && !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.entry))
+        || (!inspected.manifest.main.isEmpty()
+            && !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.main))) {
         cleanupStaging();
         m_suspendingPages.remove(id);
         rescan();
@@ -303,7 +655,9 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
         {QStringLiteral("enabled"), wasEnabled},
         {QStringLiteral("grantedPermissions"), granted},
         {QStringLiteral("officialSigned"), officialSigned},
+        {QStringLiteral("sourceVerified"), sourceVerified},
         {QStringLiteral("sha256"), inspected.sha256},
+        {QStringLiteral("config"), findState(id).value(QStringLiteral("config"), QVariantMap())},
     };
     m_state.insert(id, newState);
     saveState();
@@ -325,13 +679,16 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), inspected.manifest.name},
         {QStringLiteral("version"), inspected.manifest.version},
-        {QStringLiteral("pageId"), QStringLiteral("plugin:") + id},
+        {QStringLiteral("pageId"), inspected.manifest.entry.isEmpty() ? QString() : (QStringLiteral("plugin:") + id)},
         {QStringLiteral("officialSigned"), officialSigned},
+        {QStringLiteral("sourceVerified"), sourceVerified},
     };
 }
 
 void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
     if (!itsl3::PluginPackage::isValidPluginId(id)) return;
+    m_trippedPlugins.remove(id);
+    emit runtimeErrorsChanged();
     QVariantMap state = findState(id);
     if (state.isEmpty() && !QDir(m_rootDir + QLatin1Char('/') + id).exists()) return;
     state.insert(QStringLiteral("enabled"), enabled);
@@ -358,7 +715,10 @@ bool PluginManager::uninstallPlugin(const QString& id) {
         emit noticeRequested(QStringLiteral("卸载失败：无法删除插件目录（文件可能被占用）"), true);
         return false;
     }
+    const QString dataDir = dataDirPath(id);
+    if (QDir(dataDir).exists()) QDir(dataDir).removeRecursively();
     QFile::remove(storageFilePath(id));
+    m_trippedPlugins.remove(id);
     m_state.remove(id);
     saveState();
     m_suspendingPages.remove(id);
@@ -369,8 +729,7 @@ bool PluginManager::uninstallPlugin(const QString& id) {
 }
 
 void PluginManager::retryPluginPage(const QString& id) {
-    clearRuntimeError(id);
-    emit retryRequested(id);
+    reloadPlugin(id);
 }
 
 void PluginManager::reportRuntimeError(const QString& id, const QString& message) {
@@ -393,7 +752,7 @@ QObject* PluginManager::hostApiForPlugin(const QString& id) {
         if (map.value(QStringLiteral("id")).toString() != id) continue;
         auto* host = new PluginHostApi(
             id, map.value(QStringLiteral("name")).toString(), map.value(QStringLiteral("version")).toString(),
-            map.value(QStringLiteral("grantedPermissions")).toStringList(),
+            grantedPermissionsFor(id),
             storageFilePath(id), m_services, this);
         connect(host, &PluginHostApi::noticeRequested, this, &PluginManager::noticeRequested);
         connect(host, &PluginHostApi::navigateRequested, this, &PluginManager::navigateRequested);
@@ -423,77 +782,20 @@ void PluginManager::rebuildOfficialList() {
     emit officialPluginsChanged();
 }
 
-void PluginManager::refreshOfficialRegistry() {
-    if (m_registryBusy) return;
-    m_registryBusy = true;
-    m_registryStatus = QStringLiteral("正在获取官方插件源…");
-    emit registryChanged();
-    const QStringList urls = {
-        QStringLiteral("https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins.json"),
-        QStringLiteral("https://github.com/8555uuy/itsl3/raw/main/plugins.json"),
-    };
-    fetchRegistryUrl(urls, 0);
+void PluginManager::syncOfficialRegistryFromMarket() {
+    if (!m_marketplace) return;
+    QVector<QVariantMap> next;
+    for (const QVariant& v : m_marketplace->officialRawEntries()) next.append(v.toMap());
+    m_officialRegistry = next;
+    rebuildOfficialList();
 }
 
-void PluginManager::fetchRegistryUrl(const QStringList& urls, int index) {
-    if (index >= urls.size()) {
-        m_registryBusy = false;
-        m_registryStatus = QStringLiteral("暂时无法连接官方插件源（可正常使用本地插件包）");
-        emit registryChanged();
-        return;
-    }
-    QNetworkRequest req{QUrl(urls.at(index))};
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setTransferTimeout(15000);
-    req.setRawHeader("User-Agent", "itsl3-plugin-registry");
-    QNetworkReply* reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, urls, index]() {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) {
-            fetchRegistryUrl(urls, index + 1);
-            return;
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        if (!doc.isObject() || !doc.object().value(QStringLiteral("plugins")).isArray()) {
-            fetchRegistryUrl(urls, index + 1);
-            return;
-        }
-        QVector<QVariantMap> valid;
-        static const QRegularExpression shaRe(QStringLiteral("^[0-9a-fA-F]{64}$"));
-        for (const QJsonValue& value : doc.object().value(QStringLiteral("plugins")).toArray()) {
-            if (!value.isObject()) continue;
-            const QVariantMap item = value.toObject().toVariantMap();
-            const QString id = item.value(QStringLiteral("id")).toString();
-            const QUrl downloadUrl(item.value(QStringLiteral("downloadUrl")).toString());
-            const QString sha = item.value(QStringLiteral("sha256")).toString();
-            if (!itsl3::PluginPackage::isValidPluginId(id)) continue;
-            if (item.value(QStringLiteral("name")).toString().isEmpty()) continue;
-            if (downloadUrl.scheme().toLower() != QLatin1String("https")) continue;
-            if (!shaRe.match(sha).hasMatch()) continue;
-            valid.append(item);
-        }
-        m_officialRegistry = valid;
-        rebuildOfficialList();
-        m_registryBusy = false;
-        m_registryStatus = m_officialRegistry.isEmpty()
-                               ? QStringLiteral("官方插件源已连接（暂无上架插件）")
-                               : QStringLiteral("官方插件源已连接（%1 个插件）").arg(m_officialRegistry.size());
-        emit registryChanged();
-    });
+void PluginManager::refreshOfficialRegistry() {
+    if (m_marketplace) m_marketplace->refresh();
 }
 
 void PluginManager::installOfficialPlugin(const QString& id) {
-    if (m_installBusy) {
-        emit noticeRequested(QStringLiteral("已有插件正在下载，请稍候"), true);
-        return;
-    }
-    for (const QVariantMap& entry : m_officialRegistry) {
-        if (entry.value(QStringLiteral("id")).toString() == id) {
-            startOfficialDownload(entry);
-            return;
-        }
-    }
-    emit noticeRequested(QStringLiteral("官方插件源中未找到该插件，请先刷新官方源"), true);
+    if (m_marketplace) m_marketplace->installPlugin(id);
 }
 
 void PluginManager::startOfficialDownload(const QVariantMap& entry) {
@@ -521,6 +823,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
         m_installBusy = false;
         emit installBusyChanged();
         emit noticeRequested(QStringLiteral("无法写入插件下载缓存目录"), true);
+        emit installFlowFinished(false);
         return;
     }
     std::shared_ptr<qint64> received = std::make_shared<qint64>(0);
@@ -547,6 +850,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                     emit installBusyChanged();
                     emit noticeRequested(aborted ? QStringLiteral("插件包体积超出限制")
                                                  : QStringLiteral("插件下载失败：") + reply->errorString(), true);
+                    emit installFlowFinished(false);
                     return;
                 }
                 QFile::remove(finalPath);
@@ -554,6 +858,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                     m_installBusy = false;
                     emit installBusyChanged();
                     emit noticeRequested(QStringLiteral("无法保存插件包缓存文件"), true);
+                    emit installFlowFinished(false);
                     return;
                 }
                 const QString actualSha = fileSha256(finalPath).toLower();
@@ -562,6 +867,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                 if (actualSha != expectedSha) {
                     QFile::remove(finalPath);
                     emit noticeRequested(QStringLiteral("插件包 SHA-256 校验不匹配，已丢弃文件"), true);
+                    emit installFlowFinished(false);
                     return;
                 }
                 QVariantMap preview = inspectPluginPackage(finalPath);

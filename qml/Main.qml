@@ -100,7 +100,8 @@ ApplicationWindow {
         { id: "diagnose",    title: "诊断",     subtitle: "离线分析崩溃日志与启动错误",                           icon: "pulse",    group: "support" },
         { id: "feedback",    title: "提问题",   subtitle: "整理信息并生成 GitHub Issue 草稿",                     icon: "message",  group: "support" },
         { id: "tasks",       title: "任务中心", subtitle: "所有下载、修复、备份任务的进度与失败原因",             icon: "download", group: "support" },
-        { id: "plugins",     title: "插件",     subtitle: "安装、启停与管理 QML 扩展插件",                       icon: "plug",     group: "support" },
+        { id: "market",      title: "插件市场", subtitle: "浏览、搜索与一键安装社区和官方插件",                     icon: "package",  group: "support" },
+        { id: "plugins",     title: "插件管理", subtitle: "启停、配置与卸载已安装的扩展插件",                       icon: "plug",     group: "support" },
         { id: "settings",    title: "设置",     subtitle: "下载、启动与外观偏好",                                 icon: "settings", group: "footer" }
     ]
     readonly property var currentPage: pageInfo(currentPageId) || builtinPages[0]
@@ -109,6 +110,21 @@ ApplicationWindow {
     function pageInfo(id) {
         for (let i = 0; i < builtinPages.length; ++i)
             if (builtinPages[i].id === id) return builtinPages[i]
+        if (id && id.indexOf("pui:") === 0) {
+            const navList = backend.pluginManager.uiHub.navPages || []
+            for (let i = 0; i < navList.length; ++i) {
+                if (navList[i].routeId === id) {
+                    return {
+                        id: id,
+                        title: navList[i].title,
+                        subtitle: navList[i].subtitle || "插件声明式页面",
+                        icon: navList[i].icon || "plug",
+                        group: navList[i].group || "plugins"
+                    }
+                }
+            }
+            return null
+        }
         if (id && id.indexOf("plugin:") === 0) {
             const list = backend.pluginManager.pagePlugins || []
             for (let i = 0; i < list.length; ++i) {
@@ -130,6 +146,9 @@ ApplicationWindow {
         const list = []
         for (let i = 0; i < builtinPages.length; ++i)
             if (builtinPages[i].group === group) list.push(builtinPages[i])
+        const navList = backend.pluginManager.uiHub.navPages || []
+        for (let j = 0; j < navList.length; ++j)
+            if (navList[j].group === group) list.push({ id: navList[j].routeId, title: navList[j].title, icon: navList[j].icon || "plug", group: group })
         return list
     }
 
@@ -139,7 +158,7 @@ ApplicationWindow {
     }
 
     function pageStackIndex(id) {
-        for (let i = 0; i < pageStack.count; ++i) {
+        for (let i = pageStack.count - 1; i >= 0; --i) {
             const item = pageStack.itemAt(i)
             if (item && item.pageId === id) return i
         }
@@ -256,7 +275,8 @@ ApplicationWindow {
         function onNoticeRequested(message, error) { window.showNotice(message, error) }
         function onNavigateRequested(pageId) { window.navigateTo(pageId) }
         function onPagePluginsChanged() {
-            if (window.currentPageId.indexOf("plugin:") === 0 && !window.pageInfo(window.currentPageId))
+            if ((window.currentPageId.indexOf("plugin:") === 0 || window.currentPageId.indexOf("pui:") === 0)
+                    && !window.pageInfo(window.currentPageId))
                 window.navigateTo("plugins")
         }
     }
@@ -385,7 +405,7 @@ ApplicationWindow {
                 }
 
                 Text {
-                    visible: backend.pluginManager.pagePlugins.length > 0
+                    visible: backend.pluginManager.sidebarPluginPages.length > 0
                     text: "扩展插件"
                     color: theme.mutedText
                     font.pixelSize: 12
@@ -397,7 +417,7 @@ ApplicationWindow {
                 }
 
                 ScrollView {
-                    visible: backend.pluginManager.pagePlugins.length > 0
+                    visible: backend.pluginManager.sidebarPluginPages.length > 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(pluginNavColumn.implicitHeight, 170)
                     clip: true
@@ -409,7 +429,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 2
                         Repeater {
-                            model: backend.pluginManager.pagePlugins
+                            model: backend.pluginManager.sidebarPluginPages
                             NavButton {
                                 width: pluginNavColumn.width
                                 palette: theme
@@ -434,7 +454,7 @@ ApplicationWindow {
                 }
 
                 Text {
-                    text: "v" + backend.appVersion + "-beta"
+                    text: "v" + backend.appVersion
                     color: theme.mutedText
                     font.pixelSize: 12
                     Layout.leftMargin: 10
@@ -496,6 +516,42 @@ ApplicationWindow {
                             color: theme.mutedText
                             font.pixelSize: 12
                             elide: Text.ElideRight
+                        }
+                    }
+
+                    Rectangle {
+                        implicitHeight: 32
+                        implicitWidth: aiChipRow.implicitWidth + 16
+                        radius: 9
+                        color: backend.pluginManager.aiHub.enabled
+                               ? (theme.dark ? Qt.alpha(theme.accent, 0.2) : theme.accentSoft)
+                               : theme.surfaceAlt
+                        border.width: 1
+                        border.color: theme.border
+                        RowLayout {
+                            id: aiChipRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Icon {
+                                name: backend.pluginManager.aiHub.enabled ? "check" : "close"
+                                size: 13
+                                color: backend.pluginManager.aiHub.enabled ? theme.accentText : theme.mutedText
+                            }
+                            Text {
+                                text: backend.pluginManager.aiHub.enabled ? "AI 已开" : "AI 已关"
+                                color: backend.pluginManager.aiHub.enabled ? theme.accentText : theme.mutedText
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                const next = !backend.pluginManager.aiHub.enabled
+                                backend.pluginManager.aiHub.setEnabled(next)
+                                backend.notify(next ? "已开启全局 AI 功能" : "已一键关闭全局 AI 功能，所有插件 AI 请求将被拦截", false)
+                            }
                         }
                     }
 
@@ -644,6 +700,11 @@ ApplicationWindow {
                     onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
                 }
                 MultiplayerPage { readonly property string pageId: "multiplayer"; theme: theme }
+                PluginMarketPage {
+                    readonly property string pageId: "market"
+                    theme: theme
+                    onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
+                }
                 PluginsPage {
                     readonly property string pageId: "plugins"
                     theme: theme
@@ -655,6 +716,29 @@ ApplicationWindow {
                         required property var modelData
                         pluginData: modelData
                         theme: window.themePalette
+                    }
+                }
+                Repeater {
+                    model: backend.pluginManager.uiHub.navPages
+                    PluginUiPage {
+                        required property var modelData
+                        pageId: modelData.routeId
+                        viewHandle: modelData.viewHandle
+                        theme: window.themePalette
+                        uiHub: backend.pluginManager.uiHub
+                        isOverride: false
+                    }
+                }
+                // 放在最后且 pageStackIndex 倒序查找：override 视图优先于内置页面显示，恢复后立即回退内置页
+                Repeater {
+                    model: backend.pluginManager.uiHub.overridePages
+                    PluginUiPage {
+                        required property var modelData
+                        pageId: modelData.routeId
+                        viewHandle: modelData.viewHandle
+                        theme: window.themePalette
+                        uiHub: backend.pluginManager.uiHub
+                        isOverride: true
                     }
                 }
             }
@@ -875,6 +959,30 @@ ApplicationWindow {
         }
     }
 
+    PluginUiDialog {
+        id: pluginUiDialog
+        parent: window.contentItem
+        theme: window.themePalette
+        uiHub: backend.pluginManager.uiHub
+    }
+
+    PluginInstallDialog {
+        id: globalPluginInstallDialog
+        theme: window.themePalette
+    }
+
+    Connections {
+        target: backend.pluginManager
+        function onPluginInstallPreviewReady(preview) { globalPluginInstallDialog.openPreview(preview) }
+    }
+
+    AiConfirmDialog {
+        id: aiConfirmDialog
+        parent: window.contentItem
+        theme: window.themePalette
+        aiHub: backend.pluginManager.aiHub
+    }
+
     // 游戏异常退出 / 崩溃自动诊断弹窗
     Dialog {
         id: crashDialog
@@ -930,6 +1038,33 @@ ApplicationWindow {
                         spacing: 3
                         Text { text: modelData.summary || ""; color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Text { text: modelData.suggestions || ""; color: theme.secondaryText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    }
+                }
+            }
+            Repeater {
+                model: (window.lastCrashReport.pluginAnalyses || []).slice(0, 4)
+                delegate: AppCard {
+                    required property var modelData
+                    palette: theme
+                    Layout.fillWidth: true
+                    padding: 10
+                    ColumnLayout {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        spacing: 4
+                        RowLayout {
+                            spacing: 6
+                            Badge { palette: theme; text: "插件扩展分析"; tone: "violet" }
+                            Text { text: modelData.title || ""; color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                        }
+                        Text { text: modelData.summary || ""; color: theme.text; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Text {
+                            text: Array.isArray(modelData.suggestions) ? modelData.suggestions.join("\n") : String(modelData.suggestions || "")
+                            color: theme.secondaryText
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                        }
                     }
                 }
             }
