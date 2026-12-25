@@ -95,12 +95,13 @@ Rectangle {
     Component.onCompleted: applyHook()
 
     ScrollView {
+        id: pageScroll
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
-            width: Math.min(parent.availableWidth - 40, 860)
+            width: Math.min(pageScroll.availableWidth - 40, 860)
             x: 20
             y: 4
             spacing: 14

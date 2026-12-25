@@ -57,12 +57,13 @@ Rectangle {
     }
 
     ScrollView {
+        id: pageScroll
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
-            width: Math.min(parent.availableWidth - 40, 1000)
+            width: Math.min(pageScroll.availableWidth - 40, 1000)
             x: 20
             y: 4
             spacing: 14
