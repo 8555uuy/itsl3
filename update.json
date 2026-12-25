@@ -1,12 +1,12 @@
 {
-  "version": "1.0.1",
-  "tag": "v1.0.1",
+  "version": "1.0.2",
+  "tag": "v1.0.2",
   "publishedAt": "2026-12-26",
-  "notes": "1.0.1 体验与弹窗易用性修正：\n- 撤掉顶栏「AI 已开 / AI 已关」胶囊（仅保留设置页中面向第三方插件 ctx.ai 的总开关，启动器本身不内置 AI 助手）\n- 为全部 21 个弹窗补齐右上角统一 × 关闭按钮；为市场详情、插件源管理、实例备份等补齐底部「关闭/完成」按钮\n- 查看类弹窗支持点击外部遮罩空白处直接关闭；Mod/整合包详情与版本详情页右上角也增加 × 关闭\n- 修复覆盖安装/重装插件后旧 JS 运行时未自动销毁重建的问题（安装完成即运行新代码与新权限）\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.1",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.1/itsl3-1.0.1-win64.zip",
-  "sha256": "28f2f2f8405d9a835f58ebf7a0c4fe6f00ca37c01232b1fe9a2b4b80c3f55c14",
-  "signature": "BeRLxNUiwDLQvui862tQzLjhFoWYqw/B5Clm6V24BG4z7Db7HPtNaAtW6x94R4Nio4ctJ8bz60OL4PVx4d/2Bg==",
-  "size": 45727979,
+  "notes": "1.0.2 修复 G1 启动参数导致 JVM 无法创建而直接退出的问题：\n- 内置 G1GC 参数在 G1NewSizePercent / G1ReservePercent 前自动加 -XX:+UnlockExperimentalVMOptions（此前只在自定义参数末尾补加会因顺序靠后报 The unlock option must precede）\n- 官方插件「JVM 参数调优助手」（jvm-tuner）同步修复并上架 2.0.2，v1.0.1 也可直接在「插件市场」刷新并点击「更新」修复插件注入的参数\n- Java 24 UseCompactObjectHeaders 同步前置解锁；新增参数顺序与启动钩子回归测试\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.2",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.2/itsl3-1.0.2-win64.zip",
+  "sha256": "2fc5f01a782ee46e6ebce399e6e685c5d19b74bbf40435fc308652434951f0a1",
+  "signature": "4A4bd5dSJNp919fo6trSNPHUqe0voyjOncwdSZ6Int2qBvfM93y8WoQLHjXemuTYC38pKsu4I8H8pqWS90c6BQ==",
+  "size": 45728073,
   "mandatory": false
 }

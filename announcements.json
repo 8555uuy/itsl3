@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-26-v1.0.2",
+      "title": "v1.0.2 / jvm-tuner 2.0.2：修复 G1 参数报错导致游戏无法启动",
+      "content": "部分实例启动即报 Error: VM option 'G1NewSizePercent' is experimental ... Could not create the Java Virtual Machine：内置 G1 预设与 jvm-tuner 插件注入 G1NewSizePercent 时未前置 -XX:+UnlockExperimentalVMOptions。\n- 启动器 v1.0.2 已修复内置 G1 参数顺序；点启动器内更新或到 Release 下载新版即可\n- 不想升级启动器也可先在「插件市场」刷新并更新「JVM 参数调优助手」到 2.0.2，同时在实例设置里把 GC 模式临时改为「不修改/默认」以避开旧版内置 G1 参数",
+      "date": "2026-12-26",
+      "level": "important",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.2",
+      "linkText": "下载 1.0.2",
+      "pinned": true
+    },
+    {
       "id": "2026-12-26-v1.0.1",
       "title": "v1.0.1：补齐全部弹窗关闭按钮，撤掉顶栏 AI 胶囊",
       "content": "针对 1.0.0 的界面反馈修正：\n- 右上角不再显示「AI 已开 / AI 已关」胶囊；启动器不内置 AI 助手，设置页保留的开关仅作为第三方插件 ctx.ai 的总闸门\n- 所有弹窗右上角统一有 × 关闭按钮；市场详情、插件源管理、备份等弹窗补齐底部关闭按钮，查看类弹窗可点击外部空白关闭\n- 修复覆盖安装新版插件后仍需手动重载才生效的问题",
