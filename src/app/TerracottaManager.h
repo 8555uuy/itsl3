@@ -50,9 +50,9 @@ public:
     /// 停止核心（先请求优雅退出，超时后强制结束）
     Q_INVOKABLE void stop();
     /// 以房主身份创建房间（先进入存档并对局域网开放，核心会自动扫描本机端口）
-    Q_INVOKABLE void hostRoom(const QString& room, const QString& player);
+    Q_INVOKABLE void hostRoom(const QString& room, const QString& player, const QString& publicNode = QString());
     /// 以加入方身份加入房间
-    Q_INVOKABLE void joinRoom(const QString& room, const QString& player);
+    Q_INVOKABLE void joinRoom(const QString& room, const QString& player, const QString& publicNode = QString());
     /// 返回待机状态（关闭/离开房间、取消扫描或连接）
     Q_INVOKABLE void leaveRoom();
     Q_INVOKABLE void refreshState();

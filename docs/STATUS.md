@@ -1,9 +1,10 @@
 # 实现状态
 
-## 当前版本：v1.0.2（2026-12-26）
+## 当前版本：v1.0.3（2026-12-26）
 
-当前仓库与 GitHub 最新 Release 均为 **v1.0.2**（程序内版本号 `1.0.2`，`update.json` 版本 `1.0.2`，标签 `v1.0.2`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
+当前仓库与 GitHub 最新 Release 均为 **v1.0.3**（程序内版本号 `1.0.3`，`update.json` 版本 `1.0.3`，标签 `v1.0.3`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
 
+- **v1.0.3（2026-12-26）**：修复陶瓦联机无法互通的问题。实测 Terracotta v0.4.2 内置 4 个默认公共引导节点全部失效（`public.easytier.top`/`public2.easytier.cn` DNS NXDOMAIN，`etnode.zkitefly.eu.org` 不再重定向返回普通网页），界面「房间已就绪」仅表示本地核心运行、EasyTier 实际未接入公共网络。现 `TerracottaManager::hostRoom/joinRoom` 支持传 `public_nodes` 参数给核心 `/state/scanning`、`/state/guesting`，联机页新增「公共节点」输入框（默认填实测可连通的 `udp://boi.de5.net:11010`，记忆用户设置，提示房主与好友须一致及备用节点）。
 - **v1.0.2（2026-12-26）**：修复 G1 启动参数导致 JVM 无法创建而崩溃的问题。`LaunchCommandBuilder` 与官方插件 `jvm-tuner` 均注入实验性参数 `G1NewSizePercent` 却未在其前加 `-XX:+UnlockExperimentalVMOptions`（自定义参数里补加解锁也因排在后面报 `The unlock option must precede 'G1NewSizePercent'`）。现两处均前置解锁参数（Java 24 `UseCompactObjectHeaders` 同步处理）；`jvm-tuner` 发布 2.0.2 并更新官方市场 `plugins.json` 签名清单，存量 v1.0.1 可直接在市场「更新」插件解决插件侧参数；补充参数顺序与插件钩子回归测试。
 - **v1.0.1（2026-12-26）**：弹窗易用性与界面反馈修正。移除顶栏「AI 已开 / AI 已关」胶囊（`aiHub` 仅保留在设置页作为第三方插件 `ctx.ai` 的全局闸门，启动器本身不内置 AI 助手）；21 个弹窗补齐右上角统一 `×` 关闭按钮，市场详情/插件源管理/实例备份等补齐底部关闭按钮，查看类弹窗允许点击外部遮罩关闭，Mod/整合包与版本详情子页右上角也加 `×`；修复 `installPluginPackage` 覆盖安装后未销毁旧 JS 运行时导致仍跑旧代码/旧权限的缺陷（补回归测试）。
 

@@ -10,13 +10,15 @@ Item {
     readonly property string stateName: (tc.state && tc.state.state) ? tc.state.state : "waiting"
     property bool logVisible: false
     property string playerName: ""
+    property string defaultPublicNode: "udp://boi.de5.net:11010"
+    property string publicNode: defaultPublicNode
 
     function loadPlayerName() {
         let saved = String(backend.setting("terracotta/player", "") || "").trim()
         if (saved.length === 0) {
             const list = backend.accounts || []
             for (let i = 0; i < list.length; ++i) {
-                if (list[i].id === backend.currentAccountId) { saved = (list[i].name || "").toString().trimmed(); break }
+                if (list[i].id === backend.currentAccountId) { saved = (list[i].name || "").toString().trim(); break }
             }
         }
         if (saved.length === 0) saved = "玩家"
@@ -101,6 +103,8 @@ Item {
     Component.onCompleted: {
         root.tc.refresh()
         root.loadPlayerName()
+        root.publicNode = String(backend.setting("terracotta/publicNode", root.defaultPublicNode) || root.defaultPublicNode)
+        publicNodeField.text = root.publicNode
     }
 
     ScrollView {
@@ -319,6 +323,36 @@ Item {
                         }
                     }
 
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Text {
+                            text: "公共节点"
+                            color: root.theme.text
+                            font.pixelSize: 13
+                            Layout.preferredWidth: 64
+                        }
+                        Field {
+                            id: publicNodeField
+                            palette: root.theme
+                            Layout.preferredWidth: 240
+                            placeholderText: root.defaultPublicNode
+                            onEditingFinished: {
+                                const v = text.trim() || root.defaultPublicNode
+                                text = v
+                                root.publicNode = v
+                                backend.setSetting("terracotta/publicNode", v)
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "核心内置默认节点已失效，默认使用社区节点。房主与好友须填同一个节点（备用：udp://225284.xyz:11010）"
+                            color: root.theme.mutedText
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
                     Rectangle { Layout.fillWidth: true; height: 1; color: root.theme.border }
 
                     // 房主
@@ -346,7 +380,11 @@ Item {
                                 text: "创建房间"
                                 onClicked: {
                                     root.rememberPlayerName()
-                                    root.tc.hostRoom("", nameField.text)
+                                    const node = publicNodeField.text.trim() || root.defaultPublicNode
+                                    publicNodeField.text = node
+                                    root.publicNode = node
+                                    backend.setSetting("terracotta/publicNode", node)
+                                    root.tc.hostRoom("", nameField.text, node)
                                 }
                             }
                         }
@@ -388,7 +426,11 @@ Item {
                                 text: "加入房间"
                                 onClicked: {
                                     root.rememberPlayerName()
-                                    root.tc.joinRoom(roomField.text, nameField.text)
+                                    const node = publicNodeField.text.trim() || root.defaultPublicNode
+                                    publicNodeField.text = node
+                                    root.publicNode = node
+                                    backend.setSetting("terracotta/publicNode", node)
+                                    root.tc.joinRoom(roomField.text, nameField.text, node)
                                 }
                             }
                         }

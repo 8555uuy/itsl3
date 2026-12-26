@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -592,9 +593,14 @@ void TerracottaManager::sendControl(const QString& path, const QUrlQuery& query,
     });
 }
 
-void TerracottaManager::hostRoom(const QString& room, const QString& player) {
+void TerracottaManager::hostRoom(const QString& room, const QString& player, const QString& publicNode) {
     if (!m_running || m_port == 0) {
         emit errorOccurred(QStringLiteral("请先启动陶瓦联机核心"));
+        return;
+    }
+    const QString node = publicNode.trimmed();
+    if (node.contains(QRegularExpression(QStringLiteral("\\s")))) {
+        emit errorOccurred(QStringLiteral("公共节点一次只填一个地址（如 udp://boi.de5.net:11010），不能包含空格"));
         return;
     }
     QUrlQuery query;
@@ -602,10 +608,11 @@ void TerracottaManager::hostRoom(const QString& room, const QString& player) {
     const QString name = player.trimmed();
     if (!roomCode.isEmpty()) query.addQueryItem("room", roomCode);
     if (!name.isEmpty()) query.addQueryItem("player", name);
+    if (!node.isEmpty()) query.addQueryItem("public_nodes", node);
     sendControl("/state/scanning", query, QStringLiteral("创建房间失败：陶瓦联机当前不在待机状态，请稍后重试"));
 }
 
-void TerracottaManager::joinRoom(const QString& room, const QString& player) {
+void TerracottaManager::joinRoom(const QString& room, const QString& player, const QString& publicNode) {
     if (!m_running || m_port == 0) {
         emit errorOccurred(QStringLiteral("请先启动陶瓦联机核心"));
         return;
@@ -615,10 +622,16 @@ void TerracottaManager::joinRoom(const QString& room, const QString& player) {
         emit errorOccurred(QStringLiteral("请先填写房间码（形如 U/XXXX-XXXX-XXXX-XXXX）"));
         return;
     }
+    const QString node = publicNode.trimmed();
+    if (node.contains(QRegularExpression(QStringLiteral("\\s")))) {
+        emit errorOccurred(QStringLiteral("公共节点一次只填一个地址（如 udp://boi.de5.net:11010），不能包含空格"));
+        return;
+    }
     QUrlQuery query;
     query.addQueryItem("room", roomCode);
     const QString name = player.trimmed();
     if (!name.isEmpty()) query.addQueryItem("player", name);
+    if (!node.isEmpty()) query.addQueryItem("public_nodes", node);
     sendControl("/state/guesting", query, QStringLiteral("加入房间失败：房间码格式不正确，或当前不在待机状态"));
 }
 

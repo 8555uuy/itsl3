@@ -1,5 +1,14 @@
 # 验证记录
 
+## v1.0.3 验证（2026-12-26）
+
+- 用户请求实进房间 `U/YY31-06DH-RWG5-ABBV`（房主 hg，核心 v0.4.2）：
+  - 沙箱内直接跑官方 v0.4.2 Linux 核心加入，日志报默认节点 `public.easytier.cn`/`public.easytier.top` DNS `no records found`（1.1.1.1 公共 DNS 亦返回 NXDOMAIN），`etnode.zkitefly.eu.org` 返回 HTTP 200 HTML 而非节点重定向，`exception PingHostFail`。
+  - 通过 `public_nodes` 传可用社区节点 `udp://boi.de5.net:11010`（以及 `udp://225284.xyz:11010`、`udp://161.33.207.13:51010`）实测成功连上公共服务器（`new peer connection added`），但 `[RoomExperiment]: Cannot find scaffolding server` 后 `PingHostFail`，并在网络内未见任何 `scaffolding-mc-server-*` 房主节点——证明房主端 EasyTier 同样未接入公共网络。
+  - 另确认当前沙箱对非白名单 TCP 端口代答 SYN-ACK 后丢弃非 HTTP 流量（UDP 不受影响），为环境网络限制而非核心缺陷。
+- 代码修改：`TerracottaManager::hostRoom/joinRoom` 增加可选 `publicNode`（拒绝含空白的多个地址拼写）并透传 `public_nodes`；`MultiplayerPage.qml` 新增公共节点输入框并持久化到 `terracotta/publicNode`；顺手修复 `loadPlayerName` 中 JS 字符串误调 `.trimmed()` 的问题。
+- 本机 Release 构建 `ctest` 8/8 通过，`qmllint` 无 Error；MinGW 交叉编译 `itsl3.exe` 通过（UA 为 `itsl3/1.0.3`）。
+
 ## v1.0.2 验证（2026-12-26）
 
 - 根因复现与定位：用户启动 1.21 日志报 `VM option 'G1NewSizePercent' is experimental and must be enabled via -XX:+UnlockExperimentalVMOptions` 与 `The unlock option must precede 'G1NewSizePercent'`。核对源码确认 `LaunchCommandBuilder.cpp`（内置 G1 分支）与 `examples/plugins/jvm-tuner/main.js`（`useG1Preset`）均未在 `G1NewSizePercent` 前注入解锁参数；而实例自定义 JVM 参数与 `jvm-tuner.customJvm` 均拼接在预设之后，用户在自定义框补加解锁参数会因顺序靠后再次报错。
