@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 1.2.0 LANGUAGES C CXX)
+project(itsl3 VERSION 1.2.1 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 set(ITSL3_PLUGIN_RUNTIME_SOURCES

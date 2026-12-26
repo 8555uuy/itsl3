@@ -232,31 +232,12 @@ Item {
                             Layout.maximumWidth: 100000
                             spacing: 2
                             Text { text: "自动检查更新"; color: root.theme.text; font.pixelSize: 14 }
-                            Text { text: "启动时与每 6 小时检查 GitHub 上的 update.json"; color: root.theme.mutedText; font.pixelSize: 12 }
+                            Text { text: "启动时与每 6 小时检查更新，仅弹窗提示，由你选择更新或不更新"; color: root.theme.mutedText; font.pixelSize: 12 }
                         }
                         AppSwitch {
                             palette: root.theme
                             checked: backend.setting("update/autoCheck", true)
                             onToggled: backend.setSetting("update/autoCheck", checked)
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: 100000
-                        Layout.bottomMargin: 10
-                        spacing: 14
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 100000
-                            spacing: 2
-                            Text { text: "自动下载更新"; color: root.theme.text; font.pixelSize: 14 }
-                            Text { text: "发现新版本后后台下载并校验 SHA-256，完成后提示重启安装"; color: root.theme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                        }
-                        AppSwitch {
-                            palette: root.theme
-                            checked: backend.setting("update/autoDownload", true)
-                            onToggled: backend.setSetting("update/autoDownload", checked)
                         }
                     }
 

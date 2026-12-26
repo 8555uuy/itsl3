@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/1.2.0 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/1.2.1 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -1430,7 +1430,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
         return false;
     }
     const QString instanceRoot = instanceRunDir(id);
-    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.2.0") : packVersion.trimmed();
+    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.2.1") : packVersion.trimmed();
     const bool wantOptions = options.value("options", false).toBool();
     const bool wantMods = options.value("mods", true).toBool();
     const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
@@ -3327,7 +3327,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 1.2.0\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 1.2.1\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();
@@ -4986,6 +4986,116 @@ QString Backend::appVersion() const {
     return version.isEmpty() ? QStringLiteral("0.0.0") : version;
 }
 
+QString Backend::portableOuterExePath() const {
+    QString path = QString::fromUtf8(qgetenv("ITSL3_PORTABLE_EXE_PATH")).trimmed();
+    if (path.isEmpty()) {
+        QFile file(QCoreApplication::applicationDirPath() + QStringLiteral("/portable-launcher.path"));
+        if (file.open(QIODevice::ReadOnly)) {
+            QByteArray raw = file.readAll();
+            if (raw.startsWith("\xEF\xBB\xBF")) raw.remove(0, 3);
+            path = QString::fromUtf8(raw).trimmed();
+        }
+    }
+    if (path.isEmpty() || !path.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) return {};
+    const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    if (clean.compare(QDir::cleanPath(QCoreApplication::applicationFilePath()), Qt::CaseInsensitive) == 0) return {};
+    return clean;
+}
+
+bool Backend::isPortableExe() const {
+    return !portableOuterExePath().isEmpty();
+}
+
+void Backend::installPortableExeUpdate() {
+#if !defined(Q_OS_WIN)
+    emit notice("自动安装仅支持 Windows，已为你打开发布页", false);
+    openReleasePage();
+#else
+    const QString outerExe = portableOuterExePath();
+    if (outerExe.isEmpty() || !QFileInfo::exists(m_updateDownloadedExePath)) {
+        m_updateReady = false;
+        m_updateStatus = "更新缓存不完整，请重新下载";
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+    const QString targetDir = QFileInfo(outerExe).absolutePath();
+    if (!AppPaths::isWritable(targetDir)) {
+        m_updateStatus = "当前 EXE 所在目录不可写，无法自动替换，已打开发布页";
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        openReleasePage();
+        return;
+    }
+
+    bool shaOk = false;
+    const QString targetSha = fileSha256(m_updateDownloadedExePath, &shaOk);
+    if (!shaOk) {
+        emit notice("无法读取已下载的更新包，请重新下载", true);
+        return;
+    }
+
+    const QString updatesDir = AppPaths::updatesDir();
+    QDir().mkpath(updatesDir);
+    const QString scriptPath = updatesDir + "/apply_portable_update.ps1";
+    static const char kApplyScript[] =
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        "$pidToWait = [int]$env:ITSL3_UPDATE_PID\n"
+        "$deadline = (Get-Date).AddSeconds(60)\n"
+        "while ((Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {\n"
+        "    Start-Sleep -Milliseconds 250\n"
+        "}\n"
+        "if (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { exit 1 }\n"
+        "Start-Sleep -Milliseconds 400\n"
+        "$src = $env:ITSL3_UPDATE_EXE_SRC\n"
+        "$dst = $env:ITSL3_UPDATE_EXE_DST\n"
+        "$expected = $env:ITSL3_UPDATE_EXE_SHA.ToLower()\n"
+        "$ok = $false\n"
+        "for ($i = 0; $i -lt 6 -and -not $ok; $i++) {\n"
+        "    Copy-Item -LiteralPath $src -Destination $dst -Force\n"
+        "    if (Test-Path -LiteralPath $dst) {\n"
+        "        $h = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLower()\n"
+        "        if ($h -eq $expected) { $ok = $true }\n"
+        "    }\n"
+        "    if (-not $ok) { Start-Sleep -Milliseconds 800 }\n"
+        "}\n"
+        "if ($ok) {\n"
+        "    Start-Process -FilePath $dst -WorkingDirectory (Split-Path -Parent $dst)\n"
+        "    Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue\n"
+        "}\n";
+    QSaveFile scriptFile(scriptPath);
+    if (!scriptFile.open(QIODevice::WriteOnly) || scriptFile.write(kApplyScript) < 0 || !scriptFile.commit()) {
+        m_updateStatus = "无法写入更新脚本";
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+
+    QProcess helper;
+    helper.setProgram("powershell.exe");
+    helper.setArguments({"-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                         "-File", QDir::toNativeSeparators(scriptPath)});
+    helper.setWorkingDirectory(updatesDir);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("ITSL3_UPDATE_PID", QString::number(QCoreApplication::applicationPid()));
+    env.insert("ITSL3_UPDATE_EXE_SRC", QDir::toNativeSeparators(m_updateDownloadedExePath));
+    env.insert("ITSL3_UPDATE_EXE_DST", QDir::toNativeSeparators(outerExe));
+    env.insert("ITSL3_UPDATE_EXE_SHA", targetSha);
+    helper.setProcessEnvironment(env);
+    if (!helper.startDetached()) {
+        m_updateStatus = "无法启动更新程序：" + helper.errorString();
+        emit notice(m_updateStatus, true);
+        emit updateChanged();
+        return;
+    }
+    QSettings(AppPaths::settingsFile(), QSettings::IniFormat).setValue("update/lastAppliedVersion", m_updateInfo.value("version"));
+    m_updateStatus = "正在退出并替换 EXE…";
+    emit updateChanged();
+    emit notice("启动器即将退出，新版 EXE 将自动启动", false);
+    QTimer::singleShot(400, this, []() { QCoreApplication::quit(); });
+#endif
+}
+
 bool Backend::installSupported() const {
 #if defined(Q_OS_WIN)
     return true;
@@ -5088,6 +5198,10 @@ void Backend::checkForUpdates(bool manual) {
         manifest.insert("available", available);
         manifest.insert("skipped", skipped);
         manifest.insert("ready", false);
+        const QVariantMap pkg = UpdateFeed::selectPackage(manifest, isPortableExe(), feedAllowsInsecure());
+        manifest.insert("packageKind", pkg.value("kind"));
+        manifest.insert("packageSize", pkg.value("size"));
+        manifest.insert("manualOnly", !pkg.value("ok").toBool());
         m_updateInfo = manifest;
 
         if (!available) {
@@ -5099,11 +5213,7 @@ void Backend::checkForUpdates(bool manual) {
 
         m_updateStatus = "发现新版本 v" + latest;
         emit updateChanged();
-        const bool autoDownload = !manual && !skipped && setting("update/autoDownload", true).toBool();
-        if (autoDownload && !manifest.value("manualOnly", true).toBool()) {
-            emit notice("发现新版本 v" + latest + "，正在后台下载更新", false);
-            downloadUpdate();
-        }
+        // 不做后台自动下载：发现新版本只弹窗，由用户选择「更新」或「不更新」。
         const bool shouldPrompt = manual
                                   || (!skipped && manifest.value("mandatory", false).toBool())
                                   || (!skipped && m_promptedUpdateVersion != latest);
@@ -5120,16 +5230,17 @@ void Backend::downloadUpdate() {
         emit updateDialogRequested();
         return;
     }
-    if (m_updateInfo.value("manualOnly", true).toBool()) {
-        emit notice("该版本缺少 SHA-256 校验值，无法自动安装，已打开发布页", true);
+    const QVariantMap pkg = UpdateFeed::selectPackage(m_updateInfo, isPortableExe(), feedAllowsInsecure());
+    if (!pkg.value("ok").toBool()) {
+        emit notice("该版本缺少更新所需的 HTTPS 下载地址或 SHA-256 校验值，请前往发布页手动下载", true);
         openReleasePage();
         return;
     }
-    if (!m_updateInfo.value("downloadUrl").toString().startsWith("https://") && !feedAllowsInsecure()) {
-        emit notice("该版本未提供安全的 HTTPS 下载地址，已打开发布页", true);
-        openReleasePage();
-        return;
-    }
+    const bool exePackage = pkg.value("kind").toString() == QLatin1String("exe");
+    const QString packageUrl = pkg.value("url").toString();
+    const QString expectedSha = pkg.value("sha256").toString().toLower();
+    const qint64 expectedSize = pkg.value("size").toLongLong();
+    const QString signature = pkg.value("signature").toString().trimmed();
 
     const QString version = m_updateInfo.value("version").toString();
     const QString safeVersion = sanitizeVersionDir(version);
@@ -5140,7 +5251,9 @@ void Backend::downloadUpdate() {
         emit updateChanged();
         return;
     }
-    const QString zipPath = updatesDir + "/itsl3-" + safeVersion + "-win64.zip";
+    const QString zipPath = exePackage
+        ? updatesDir + "/itsl3-" + safeVersion + "-portable.exe"
+        : updatesDir + "/itsl3-" + safeVersion + "-win64.zip";
     const QString partPath = zipPath + ".part";
     QFile::remove(partPath);
     auto* file = new QFile(partPath);
@@ -5161,7 +5274,7 @@ void Backend::downloadUpdate() {
     m_updateStatus = "正在下载更新 v" + version + "…";
     emit updateChanged();
 
-    QNetworkRequest request{QUrl(m_updateInfo.value("downloadUrl").toString())};
+    QNetworkRequest request{QUrl(packageUrl)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
     request.setTransferTimeout(300000);
@@ -5180,10 +5293,8 @@ void Backend::downloadUpdate() {
             emit updateChanged();
         }
     });
-    const QString expectedSha = m_updateInfo.value("sha256").toString().toLower();
-    const qint64 expectedSize = m_updateInfo.value("size").toLongLong();
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, partPath, zipPath, safeVersion, version, expectedSha, expectedSize]() {
+            [this, reply, partPath, zipPath, safeVersion, version, exePackage, expectedSha, expectedSize, signature]() {
         const QByteArray rest = reply->readAll();
         if (m_updateFile && !rest.isEmpty()) m_updateFile->write(rest);
         const auto error = reply->error();
@@ -5233,7 +5344,6 @@ void Backend::downloadUpdate() {
             emit updateChanged();
             return;
         }
-        const QString signature = m_updateInfo.value("signature").toString().trimmed();
         if (!signature.isEmpty()) {
             QString sigError;
             if (!verifyUpdateSignature(partPath, signature, &sigError)) {
@@ -5252,6 +5362,19 @@ void Backend::downloadUpdate() {
             m_updateStatus = "无法保存更新包：" + zipPath;
             emit notice(m_updateStatus, true);
             emit updateChanged();
+            return;
+        }
+
+        if (exePackage) {
+            QDir(AppPaths::updatesDir() + "/" + safeVersion).removeRecursively();
+            m_updateStagingRoot.clear();
+            m_updateDownloadedExePath = zipPath;
+            m_updateReady = true;
+            m_updateProgress = 100;
+            m_updateStatus = "更新已下载，点击「重启并安装」完成 v" + version;
+            m_updateInfo.insert("ready", true);
+            emit updateChanged();
+            emit notice("更新 v" + version + " 下载完成，重启后自动生效", false);
             return;
         }
 
@@ -5325,7 +5448,7 @@ bool Backend::extractUpdatePackage(const QString& zipPath, const QString& versio
 }
 
 void Backend::installUpdate() {
-    if (!m_updateReady || m_updateStagingRoot.isEmpty()) {
+    if (!m_updateReady || (m_updateStagingRoot.isEmpty() && m_updateDownloadedExePath.isEmpty())) {
         emit notice("尚未下载可安装的更新", true);
         return;
     }
@@ -5334,6 +5457,10 @@ void Backend::installUpdate() {
     openReleasePage();
     return;
 #else
+    if (!m_updateDownloadedExePath.isEmpty()) {
+        installPortableExeUpdate();
+        return;
+    }
     const QString appDir = QDir::cleanPath(QCoreApplication::applicationDirPath());
     if (!QFileInfo(m_updateStagingRoot + "/itsl3.exe").isFile() ||
         !QFileInfo(m_updateStagingRoot + "/Qt6Core.dll").isFile()) {
@@ -5412,7 +5539,7 @@ void Backend::dismissUpdate() {
     if (version.isEmpty()) return;
     setSetting("update/skipVersion", version);
     m_updateInfo.insert("skipped", true);
-    m_updateStatus = "已跳过 v" + version + "，可在发布页手动下载";
+    m_updateStatus = "已选择不更新 v" + version + "（发布下一版本时会再次提醒）";
     emit updateChanged();
 }
 

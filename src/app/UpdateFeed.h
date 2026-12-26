@@ -15,6 +15,10 @@ bool parseUpdateManifest(const QByteArray& data, bool allowInsecure,
 
 /// 解析 announcements.json，按 pinned 优先、日期倒序排序，并按 currentVersion 过滤
 /// minVersion / maxVersion 范围。无效条目直接跳过。
+/// 根据当前运行形态选择更新包：便携单 EXE 优先选 exeDownloadUrl/exeSha256，
+/// 缺失时回退 zip（downloadUrl/sha256）。返回 {kind, url, sha256, size, signature, ok}。
+QVariantMap selectPackage(const QVariantMap& info, bool preferExe, bool allowInsecure = false);
+
 QVariantList parseAnnouncements(const QByteArray& data, const QString& currentVersion,
                                QString* error = nullptr);
 

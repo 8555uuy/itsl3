@@ -1509,8 +1509,10 @@ ApplicationWindow {
                     }
                     Item { Layout.fillWidth: true }
                     Text {
-                        text: Number(backend.updateInfo.size || 0) > 0
-                              ? "安装包 " + window.formatBytes(backend.updateInfo.size) : ""
+                        text: {
+                            const s = Number(backend.updateInfo.packageSize || backend.updateInfo.size || 0)
+                            return s > 0 ? "安装包 " + window.formatBytes(s) : ""
+                        }
                         color: theme.mutedText
                         font.pixelSize: 12
                     }
@@ -1618,7 +1620,7 @@ ApplicationWindow {
                     visible: !backend.updateReady && !backend.updateDownloading && backend.updateInfo.mandatory !== true
                     palette: theme
                     variant: "ghost"
-                    text: "跳过此版本"
+                    text: "不更新"
                     onClicked: {
                         backend.dismissUpdate()
                         updateDialog.close()
@@ -1656,7 +1658,7 @@ ApplicationWindow {
                     palette: theme
                     variant: "primary"
                     iconName: backend.updateInfo.manualOnly === true ? "external" : "download"
-                    text: backend.updateInfo.manualOnly === true ? "打开发布页" : "立即下载更新"
+                    text: backend.updateInfo.manualOnly === true ? "打开发布页" : "更新"
                     onClicked: {
                         if (backend.updateInfo.manualOnly === true) {
                             backend.openReleasePage()

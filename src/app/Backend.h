@@ -422,6 +422,9 @@ private:
     QStringList feedUrls(const QString& file) const;
     bool feedAllowsInsecure() const;
     bool extractUpdatePackage(const QString& zipPath, const QString& version, QString* error);
+    bool isPortableExe() const;
+    QString portableOuterExePath() const;
+    void installPortableExeUpdate();
     void fetchFeedUrl(const QStringList& urls, int index, const QString& firstError,
                       std::function<void(bool, const QByteArray&, const QString&)> done);
     QStringList settingIdList(const QString& key) const;
@@ -494,6 +497,7 @@ private:
     int m_announcementsGeneration = 0;
     QString m_updateStagingRoot;
     QString m_updateZipPath;
+    QString m_updateDownloadedExePath;
     QFile* m_updateFile = nullptr;
     QObject* m_updateReply = nullptr;
     QString m_promptedUpdateVersion;

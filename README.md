@@ -1,12 +1,12 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.2.0**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.2.1**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.2.0>
-- Windows x64 便携单文件（推荐）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.exe>（双击即运行，无需解压安装；首次运行自动释放运行文件，之后秒开）
-- Windows x64 压缩包（备用）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
-- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.2.1>
+- Windows x64 便携单文件（推荐）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.1/itsl3-1.2.1-win64.exe>（双击即运行，无需解压安装；首次运行自动释放运行文件，之后秒开）
+- Windows x64 压缩包（备用）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.1/itsl3-1.2.1-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.1/itsl3-1.2.1-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
@@ -129,12 +129,12 @@ bash scripts/build-core.sh
 
 ```json
 {
-  "version": "1.2.0",
-  "tag": "v1.2.0",
+  "version": "1.2.1",
+  "tag": "v1.2.1",
   "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.0",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.1",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.2.1/itsl3-1.2.1-win64.zip",
   "sha256": "28f2f2f8405d9a835f58ebf7a0c4fe6f00ca37c01232b1fe9a2b4b80c3f55c14",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
   "size": 45727979,
@@ -200,12 +200,12 @@ module.exports = {
 
 ### 统一插件架构与仓库结构
 
-自 v1.2.0 起插件只保留**一条路线**：`main.js` 导出 `apply(ctx)`（`main` 默认 `"main.js"`），界面统一经 `ctx.ui` 声明式组件树注册与局部刷新，不再加载插件自带 QML。旧的 `PluginView` / 独立 `QQmlContext` / `PluginHostApi` 兼容层已整体移除。官方插件源码位于 `plugins/src/`，签名分发包位于 `plugins/packages/`，开发模板示例见 `examples/plugins/hello-itsl3/`。
+自 v1.2.1 起插件只保留**一条路线**：`main.js` 导出 `apply(ctx)`（`main` 默认 `"main.js"`），界面统一经 `ctx.ui` 声明式组件树注册与局部刷新，不再加载插件自带 QML。旧的 `PluginView` / 独立 `QQmlContext` / `PluginHostApi` 兼容层已整体移除。官方插件源码位于 `plugins/src/`，签名分发包位于 `plugins/packages/`，开发模板示例见 `examples/plugins/hello-itsl3/`。
 
 ## 文档
 
 - `docs/PLUGIN_API.md`：最新插件开发手册（DSH `ctx`、声明式 UI、命令面板、HTTP/WS 服务、20 项权限与市场协议）
-- `docs/STATUS.md`：当前版本状态（v1.2.0）、历史迭代记录、下一迭代优先级与已知限制
+- `docs/STATUS.md`：当前版本状态（v1.2.1）、历史迭代记录、下一迭代优先级与已知限制
 - `docs/VERIFICATION.md`：各版本测试与实机验证记录
 - `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
 - 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计

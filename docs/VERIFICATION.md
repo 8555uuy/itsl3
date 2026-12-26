@@ -297,3 +297,9 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 自动化测试：Linux Qt 6.4.2 下 `ctest --output-on-failure` **8/8 全部通过**；`itsl3_plugin_tests` 连跑 **10 轮 0 失败**（含 `patchNode children`、新权限作用域、`quick-launch` 声明式树与局部刷新断言）。
 - Xvfb 实机 GUI 验证（隔离数据目录预装 `quick-launch` 2.0.0 与 `jvm-tuner` 2.1.0 并授予权限）：主界面布局、内置导航顺序与原版一致；侧边栏「扩展插件」分组正确显示「快捷启动面板」，点击进入页面标题、实例计数、搜索框与空实例提示卡片均正常渲染；搜索框连续输入字符后仍保持焦点（局部刷新生效）；`Ctrl+K` 命令面板可正常打开、`Esc` 关闭；运行日志无 QML/JS 报错。插件页两插件均显示「官方签名」「已授权」权限标签与「后台脚本运行中」。
 - 发布核验：Windows MinGW 交叉编译通过（`itsl3.exe` 含 `itsl3/1.2.0` UA 与 `.rsrc` 图标资源段）；双平台包上传 Release 后从公共下载 URL 回下载核对 SHA-256 与 Ed25519 签名一致，`update.json` 升级至 `1.2.0`。
+
+## v1.2.1 手动选择更新与便携单 EXE 应用内自更新（2026-12-26）
+
+- 更新策略：移除后台自动下载逻辑与 `update/autoDownload` 设置项，检测到新版本仅弹更新对话框，按钮为「不更新」（跳过该版本，下版本再提醒）与「更新」（点击后才下载）。保留启动时/每 6 小时自动检查开关。
+- 单 EXE 自更新：NSIS 外壳在缓存目录写入 `portable-launcher.path`（每次启动刷新为当前 `$EXEPATH`）；`Backend` 据此识别便携单 EXE 模式，`UpdateFeed::selectPackage` 优先选择 `exeDownloadUrl`/`exeSha256`/`exeSignature`，下载新 EXE 校验哈希与签名后通过 PowerShell 脚本等待旧进程退出、覆盖外部 EXE 并重新启动。zip 模式保持原 zip 解压覆盖流程，`update.json` 的 zip 字段保持兼容旧客户端。
+- 验证：全量 `ctest` 8/8 通过（新增 `selectPackage` 选择/回退/非 https 拒绝用例）；Xvfb 隔离环境使用本地 `ITSL3_FEED_BASE` 模拟 v9.9.9 新版本：更新弹窗正确显示「不更新 / 打开发布页 / 更新」且未触发后台下载；点击「不更新」后 `settings.ini` 写入 `skipVersion=9.9.9`，重启应用不再弹出更新对话框；日志无 QML/JS 报错。NSIS 单 EXE 经 7z 解包逐文件比对 693 个文件 SHA-256 一致。

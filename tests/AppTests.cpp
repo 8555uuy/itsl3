@@ -352,6 +352,36 @@ void testUpdateFeed() {
     expect(info.value("hasChecksum").toBool() && !info.value("manualOnly").toBool(), "checksum allows auto update");
     expect(info.value("downloadUrl").toString().endsWith("itsl3-0.2.1-win64.zip"), "https download url kept");
 
+    // 便携单 EXE 更新包选择：EXE 模式优先 exeDownloadUrl，缺失或非法时回退 zip
+    const QString exeSha(64, QChar('b'));
+    QJsonObject exeManifest = manifest;
+    exeManifest["exeDownloadUrl"] = "https://github.com/8555uuy/itsl3/releases/download/v0.2.1/itsl3-0.2.1-win64.exe";
+    exeManifest["exeSha256"] = exeSha;
+    exeManifest["exeSize"] = 30917705;
+    exeManifest["exeSignature"] = "sig-exe";
+    expect(UpdateFeed::parseUpdateManifest(QJsonDocument(exeManifest).toJson(), false, &info, &error),
+           "parse exe update manifest");
+    expect(info.value("hasExePackage").toBool(), "exe package fields recognized");
+    const QVariantMap exePkg = UpdateFeed::selectPackage(info, true, false);
+    expect(exePkg.value("ok").toBool() && exePkg.value("kind").toString() == "exe"
+               && exePkg.value("url").toString().endsWith(".exe")
+               && exePkg.value("sha256").toString() == exeSha
+               && exePkg.value("size").toLongLong() == 30917705
+               && exePkg.value("signature").toString() == "sig-exe",
+           "portable exe prefers exe package");
+    const QVariantMap zipPkg = UpdateFeed::selectPackage(info, false, false);
+    expect(zipPkg.value("kind").toString() == "zip" && zipPkg.value("url").toString().endsWith(".zip"),
+           "zip mode selects zip package");
+
+    QVariantMap badExe = info;
+    badExe.insert("exeSha256", "not-a-hash");
+    const QVariantMap fallbackZip = UpdateFeed::selectPackage(badExe, true, false);
+    expect(fallbackZip.value("ok").toBool() && fallbackZip.value("kind").toString() == "zip",
+           "invalid exe sha falls back to zip package");
+    badExe.insert("exeDownloadUrl", "http://example.com/a.exe");
+    expect(UpdateFeed::selectPackage(badExe, true, false).value("kind").toString() == "zip",
+           "insecure exe url falls back to zip package");
+
     QJsonObject httpManifest = manifest;
     httpManifest["downloadUrl"] = "http://example.com/itsl3.zip";
     expect(UpdateFeed::parseUpdateManifest(QJsonDocument(httpManifest).toJson(), false, &info, &error),

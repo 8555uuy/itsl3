@@ -80,9 +80,45 @@ bool parseUpdateManifest(const QByteArray& data, bool allowInsecure, QVariantMap
     info.insert("size", valueToInt64(root.value("size")));
     info.insert("mandatory", root.value("mandatory").toBool(false));
     info.insert("hasChecksum", hasChecksum);
+    const QString exeSha256 = root.value("exeSha256").toString().trimmed().toLower();
+    const bool hasExeChecksum = QRegularExpression("^[0-9a-f]{64}$").match(exeSha256).hasMatch();
+    QString exeDownloadUrl = root.value("exeDownloadUrl").toString().trimmed();
+    if (!validWebUrl(exeDownloadUrl, allowInsecure)) exeDownloadUrl.clear();
+    info.insert("exeDownloadUrl", exeDownloadUrl);
+    info.insert("exeSha256", hasExeChecksum ? exeSha256 : QString());
+    info.insert("exeSize", valueToInt64(root.value("exeSize")));
+    info.insert("exeSignature", root.value("exeSignature").toString().trimmed());
+    info.insert("hasExePackage", !exeDownloadUrl.isEmpty() && hasExeChecksum);
     info.insert("manualOnly", downloadUrl.isEmpty() || !hasChecksum);
     if (out) *out = info;
     return true;
+}
+
+QVariantMap selectPackage(const QVariantMap& info, bool preferExe, bool allowInsecure) {
+    static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
+    const QString exeUrl = info.value(QStringLiteral("exeDownloadUrl")).toString().trimmed();
+    const QString exeSha = info.value(QStringLiteral("exeSha256")).toString().trimmed().toLower();
+    if (preferExe && validWebUrl(exeUrl, allowInsecure) && hex64.match(exeSha).hasMatch()) {
+        return QVariantMap{
+            {QStringLiteral("kind"), QStringLiteral("exe")},
+            {QStringLiteral("url"), exeUrl},
+            {QStringLiteral("sha256"), exeSha},
+            {QStringLiteral("size"), info.value(QStringLiteral("exeSize")).toLongLong()},
+            {QStringLiteral("signature"), info.value(QStringLiteral("exeSignature")).toString().trimmed()},
+            {QStringLiteral("ok"), true},
+        };
+    }
+    const QString zipUrl = info.value(QStringLiteral("downloadUrl")).toString().trimmed();
+    const QString zipSha = info.value(QStringLiteral("sha256")).toString().trimmed().toLower();
+    const bool ok = validWebUrl(zipUrl, allowInsecure) && hex64.match(zipSha).hasMatch();
+    return QVariantMap{
+        {QStringLiteral("kind"), QStringLiteral("zip")},
+        {QStringLiteral("url"), zipUrl},
+        {QStringLiteral("sha256"), zipSha},
+        {QStringLiteral("size"), info.value(QStringLiteral("size")).toLongLong()},
+        {QStringLiteral("signature"), info.value(QStringLiteral("signature")).toString().trimmed()},
+        {QStringLiteral("ok"), ok},
+    };
 }
 
 QVariantList parseAnnouncements(const QByteArray& data, const QString& currentVersion, QString* error) {

@@ -1,6 +1,6 @@
 # 实现状态
 
-## 当前版本：v1.2.0（2026-12-26）
+## 当前版本：v1.2.1（2026-12-26）
 
 当前仓库最新版本为 **v1.2.0**（程序内版本号 `1.2.0`，标签 `v1.2.0`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
 
@@ -28,6 +28,12 @@
 - **v0.5.1（2026-12-25）**：插件系统 Phase 3——`launch.hook` 权限开放 QML 启动钩子（`host.registerLaunchHook(fn)`，可注入 `jvmArgs`/`gameArgs`/`environment` 或返回 `cancelled` 拦截启动，接入 `GameLauncher::buildCommand` 对真实启动/命令预览/脚本导出同时生效，JS 抛错跳过不阻断游戏，禁用/卸载/覆盖安装立即注销钩子且插件常驻）；宿主权限从 4 项扩到 10 项（新增 `game.control`、`instances.open`、`mods.read`、`mods.manage`、`accounts.manage`、`launch.hook`）；官方签名插件源上架「快捷启动面板（quick-launch 1.0.1）」与「JVM 参数调优助手（jvm-tuner 1.0.1）」。
 
 ## 历史迭代详细记录（v0.2.0-beta 起）
+
+### v1.2.1 便携单 EXE 与应用内手动选择更新
+- Windows 发布同时提供便携单 EXE（`itsl3-x.y.z-win64.exe`）与 zip。单 EXE 双击即运行，无安装/注册表/快捷方式；首次释放到 `%LOCALAPPDATA%\itsl3-portable\runtime\<tag>` 并写入外部 EXE 路径标记，后续启动直接拉起缓存中的程序。
+- 更新策略取消后台自动下载（移除 `update/autoDownload` 开关与逻辑）：检测到新版本只弹更新弹窗，由用户点「更新」（下载并校验 SHA-256/Ed25519 后重启安装）或「不更新」（跳过该版本）。
+- `update.json` 新增 `exeDownloadUrl` / `exeSha256` / `exeSize` / `exeSignature`：单 EXE 模式优先下载新 EXE 并用 PowerShell 脚本原地替换用户手中的外部 EXE 后自动拉起新版；zip 模式继续走原 zip 原地覆盖流程。
+
 
 1. 核心库可在无 Qt 环境编译；测试覆盖离线玩家名、UUID 位格式、Java 版本推荐、镜像 URL、下载分片 / 降级 / 源排序、并发与分片数钳制、zip 安全解压（拒绝 `..`、绝对路径、盘符）、启动参数、版本继承合并和崩溃规则。
 2. 原版安装流程是实际网络实现，不是模拟数据：版本清单 -> 版本 JSON -> 客户端与库 -> 资源索引 -> 资源对象 -> natives 解压。
