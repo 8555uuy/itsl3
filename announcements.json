@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-26-1.2.2",
+      "title": "v1.2.2 版本更新",
+      "content": "修复 CDN 缓存停在旧版 update.json 导致检查更新提示「已是最新」、进而装不上新版插件的死循环：更新检查改为同时请求 GitHub Release 最新资产源、raw 和 jsDelivr 三个源并自动选版本最高的结果。仍保持手动选择更新（点「更新」才下载，点「不更新」跳过该版本），便携单 EXE 和 ZIP 都支持软件内直接更新。",
+      "date": "2026-12-26",
+      "level": "info",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.2",
+      "linkText": "下载 1.2.2",
+      "pinned": true
+    },
+    {
       "id": "2026-12-26-v1.2.1",
       "title": "v1.2.1：更新改为手动选择，便携单 EXE 支持软件内更新",
       "content": "不再后台自动下载更新：发现新版本只弹出提示，点「更新」才下载安装，点「不更新」跳过当前版本。便携单 EXE 版（itsl3-x.y.z-win64.exe）现在也能在软件内一键更新：点更新后自动下载新版 EXE、校验签名并替换重启。Windows 用户推荐直接下载单文件 EXE，双击即用。",
