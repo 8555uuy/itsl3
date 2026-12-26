@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-26-v1.0.3",
+      "title": "v1.0.3：修复陶瓦联机默认公共节点失效导致的进不去房",
+      "content": "陶瓦联机 v0.4.2 内置的公共引导节点已失效，仅本地启动核心会显示「房间已就绪」但好友搜不到房主。1.0.3 在联机页新增「公共节点」输入框，默认填可用社区节点（房主与好友保持一致即可）；包含联机需求建议先升级到 1.0.3（同时包含 1.0.2 的 G1 参数启动崩溃修复）。",
+      "date": "2026-12-26",
+      "level": "important",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.3",
+      "linkText": "下载 1.0.3",
+      "pinned": true
+    },
+    {
       "id": "2026-12-26-v1.0.2",
       "title": "v1.0.2 / jvm-tuner 2.0.2：修复 G1 参数报错导致游戏无法启动",
       "content": "部分实例启动即报 Error: VM option 'G1NewSizePercent' is experimental ... Could not create the Java Virtual Machine：内置 G1 预设与 jvm-tuner 插件注入 G1NewSizePercent 时未前置 -XX:+UnlockExperimentalVMOptions。\n- 启动器 v1.0.2 已修复内置 G1 参数顺序；点启动器内更新或到 Release 下载新版即可\n- 不想升级启动器也可先在「插件市场」刷新并更新「JVM 参数调优助手」到 2.0.2，同时在实例设置里把 GC 模式临时改为「不修改/默认」以避开旧版内置 G1 参数",

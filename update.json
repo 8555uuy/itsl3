@@ -1,12 +1,12 @@
 {
-  "version": "1.0.2",
-  "tag": "v1.0.2",
+  "version": "1.0.3",
+  "tag": "v1.0.3",
   "publishedAt": "2026-12-26",
-  "notes": "1.0.2 修复 G1 启动参数导致 JVM 无法创建而直接退出的问题：\n- 内置 G1GC 参数在 G1NewSizePercent / G1ReservePercent 前自动加 -XX:+UnlockExperimentalVMOptions（此前只在自定义参数末尾补加会因顺序靠后报 The unlock option must precede）\n- 官方插件「JVM 参数调优助手」（jvm-tuner）同步修复并上架 2.0.2，v1.0.1 也可直接在「插件市场」刷新并点击「更新」修复插件注入的参数\n- Java 24 UseCompactObjectHeaders 同步前置解锁；新增参数顺序与启动钩子回归测试\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.2",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.2/itsl3-1.0.2-win64.zip",
-  "sha256": "2fc5f01a782ee46e6ebce399e6e685c5d19b74bbf40435fc308652434951f0a1",
-  "signature": "4A4bd5dSJNp919fo6trSNPHUqe0voyjOncwdSZ6Int2qBvfM93y8WoQLHjXemuTYC38pKsu4I8H8pqWS90c6BQ==",
-  "size": 45728073,
+  "notes": "1.0.3 修复陶瓦联机无法互通的问题：\n- Terracotta v0.4.2 内置的 4 个默认公共引导节点已全部失效，导致界面虽显示「房间已就绪」但公网找不到房主\n- 联机页新增「公共节点」输入框并透传给核心，默认填入实测可用的社区节点 udp://boi.de5.net:11010（房主与好友保持一致即可互通）\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.3",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.3/itsl3-1.0.3-win64.zip",
+  "sha256": "b7d24d29d4283c8ce9d787aaf1b057291f5874031f48cfe323a53b563d8a2fd1",
+  "signature": "PACeyzvr0ozhDsXOE5GCpfsEE9Q97hbCbs+MUDjwbYf8Bulj+ia8ccFEhjHDnzQWxMwaCypceAar5g0el9dXCA==",
+  "size": 45729830,
   "mandatory": false
 }
