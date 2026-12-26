@@ -289,3 +289,11 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 修复覆盖安装测试偶发失败：`ctxBeforeOverwrite` 改用 `QPointer` 验证旧实例确已销毁（裸地址比较会受 tcache 堆地址复用误判）。
 - `InternalFsGuard` 释放时设置 1.2s 自动热重载冷却窗口，拦截安装/卸载/重载完成后异步投递的 inotify 迟到通知，避免内部安装后被多自动重载一次。
 - 修复后连续运行 `itsl3_plugin_tests` 20 轮零失败，完整 `ctest` 8/8 通过。
+
+## v1.2.0 统一纯 JS 插件路线与代码/仓库精简（2026-12-26）
+
+- 架构收敛：整体删除旧 QML 插件路线（`PluginView`、独立 `QQmlContext`、`PluginPageHost.qml`）与旧 `PluginHostApi` 兼容层，只保留 `main.js` 导出 `apply(ctx)` 一条路线；新增 `ctx.instances` / `ctx.storage` / `ctx.shell` 与 `ctx.hasPermission`，权限目录保持 20 项。声明式 UI 新增 `patchNode` `children` 子树替换与 `input` `live` 实时输入模式（局部刷新不重建同级搜索框，避免输入失焦）。
+- 官方插件与仓库整理：`quick-launch` 2.0.0 用新声明式 API 1:1 重写（一键启动/终止、运行徽标、实时搜索、账号切换、目录打开、Mod 速管弹窗），`jvm-tuner` 2.1.0 迁移 `ctx.storage`；源码统一归入 `plugins/src/`，签名包仅保留当前在售版本于 `plugins/packages/`，`examples/plugins/hello-itsl3` 更新为新 API 模板。清理 `PluginManager`/`Backend` 死代码与冗余状态、未引用图片、过期历史插件包和多余 CMake include；相对 v1.1.0 净减少约 705 行（删除 1729 行 / 新增 1024 行）。
+- 自动化测试：Linux Qt 6.4.2 下 `ctest --output-on-failure` **8/8 全部通过**；`itsl3_plugin_tests` 连跑 **10 轮 0 失败**（含 `patchNode children`、新权限作用域、`quick-launch` 声明式树与局部刷新断言）。
+- Xvfb 实机 GUI 验证（隔离数据目录预装 `quick-launch` 2.0.0 与 `jvm-tuner` 2.1.0 并授予权限）：主界面布局、内置导航顺序与原版一致；侧边栏「扩展插件」分组正确显示「快捷启动面板」，点击进入页面标题、实例计数、搜索框与空实例提示卡片均正常渲染；搜索框连续输入字符后仍保持焦点（局部刷新生效）；`Ctrl+K` 命令面板可正常打开、`Esc` 关闭；运行日志无 QML/JS 报错。插件页两插件均显示「官方签名」「已授权」权限标签与「后台脚本运行中」。
+- 发布核验：Windows MinGW 交叉编译通过（`itsl3.exe` 含 `itsl3/1.2.0` UA 与 `.rsrc` 图标资源段）；双平台包上传 Release 后从公共下载 URL 回下载核对 SHA-256 与 Ed25519 签名一致，`update.json` 升级至 `1.2.0`。

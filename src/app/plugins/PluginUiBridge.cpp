@@ -29,7 +29,7 @@ const QStringList& propsForType(const QString& type) {
         {QStringLiteral("badge"), QStringList{QStringLiteral("text"), QStringLiteral("tone")}},
         {QStringLiteral("callout"), QStringList{QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("tone")}},
         {QStringLiteral("button"), QStringList{QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("variant"), QStringLiteral("compact"), QStringLiteral("enabled")}},
-        {QStringLiteral("input"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("secret"), QStringLiteral("enabled")}},
+        {QStringLiteral("input"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("secret"), QStringLiteral("enabled"), QStringLiteral("live")}},
         {QStringLiteral("textarea"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("enabled"), QStringLiteral("height")}},
         {QStringLiteral("number"), QStringList{QStringLiteral("value"), QStringLiteral("min"), QStringLiteral("max"), QStringLiteral("step"), QStringLiteral("enabled")}},
         {QStringLiteral("select"), QStringList{QStringLiteral("value"), QStringLiteral("options"), QStringLiteral("enabled")}},
@@ -154,7 +154,7 @@ void applyPropsToTreeNode(QVariantMap& node, const QString& key, const QVariantM
     if (node.value(QStringLiteral("key")).toString() == key) {
         const QStringList allowed = allAllowedProps(node.value(QStringLiteral("type")).toString());
         for (auto it = props.constBegin(); it != props.constEnd(); ++it)
-            if (allowed.contains(it.key())) node.insert(it.key(), it.value());
+            if (it.key() == QLatin1String("children") || allowed.contains(it.key())) node.insert(it.key(), it.value());
     }
     QVariantList children = node.value(QStringLiteral("children")).toList();
     for (int i = 0; i < children.size(); ++i) {
@@ -422,6 +422,29 @@ bool PluginUiHub::patchNode(PluginContext* ctx, const QString& handle, const QSt
     for (auto it = props.constBegin(); it != props.constEnd(); ++it) {
         if (it.key() != QLatin1String("key") && it.key() != QLatin1String("type"))
             cleanProps.insert(it.key(), it.value());
+    }
+    // children 局部替换：经 normalizeNode 重新校验属性并注册新回调（仅容器子树刷新，不影响同级输入框焦点）
+    if (cleanProps.contains(QStringLiteral("children"))) {
+        const QVariantList rawChildren = cleanProps.value(QStringLiteral("children")).toList();
+        if (rawChildren.size() > 1000 || !v->owner || !v->owner->engine()) {
+            cleanProps.remove(QStringLiteral("children"));
+        } else {
+            QJSEngine* eng = v->owner->engine();
+            QVariantList normalizedList;
+            QHash<QString, std::shared_ptr<QJSValue>> newCbs;
+            int cbSeq = m_nextPatchCbSeq;
+            int budget = 3000;
+            for (const QVariant& item : rawChildren) {
+                const QJSValue childJs = eng->toScriptValue(item);
+                if (!childJs.isObject()) continue;
+                const QVariantMap child = normalizeNode(childJs, newCbs, cbSeq, 1, budget);
+                if (!child.isEmpty()) normalizedList.append(child);
+            }
+            m_nextPatchCbSeq = cbSeq + 1;
+            for (auto it = newCbs.constBegin(); it != newCbs.constEnd(); ++it)
+                v->callbacks.insert(it.key(), it.value());
+            cleanProps.insert(QStringLiteral("children"), normalizedList);
+        }
     }
     applyPropsToTreeNode(v->tree, key, cleanProps);
     emit nodePatched(handle, key, cleanProps);

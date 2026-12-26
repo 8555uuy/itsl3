@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/1.1.0 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/1.2.0 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -1023,10 +1023,6 @@ int Backend::installLocalModFiles(const QString& id, const QStringList& paths) {
     return installed;
 }
 
-QVariantMap Backend::modUpdatesFor(const QString& id) const {
-    return m_modUpdatesByInstance.value(id);
-}
-
 void Backend::checkModUpdates(const QString& id) {
     if (!instanceExists(id) || m_modUpdatesChecking) {
         if (m_modUpdatesChecking) emit notice("已有 Mod 更新检查正在进行中", false);
@@ -1434,7 +1430,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
         return false;
     }
     const QString instanceRoot = instanceRunDir(id);
-    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.1.0") : packVersion.trimmed();
+    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.2.0") : packVersion.trimmed();
     const bool wantOptions = options.value("options", false).toBool();
     const bool wantMods = options.value("mods", true).toBool();
     const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
@@ -3293,13 +3289,6 @@ int Backend::recommendedJava(const QString& version) const {
     return itsl3::JavaRecommendation::featureForGameVersion(version.toStdString());
 }
 
-QString Backend::scanJava() const {
-    const auto configured = setting("launch/javaPath").toString().trimmed();
-    if (!configured.isEmpty()) return configured;
-    const auto best = m_java.bestPathFor(recommendedJava({}));
-    return best.isEmpty() ? QStandardPaths::findExecutable("java") : best;
-}
-
 void Backend::rescanJava() {
     m_java.scan();
 }
@@ -3338,7 +3327,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 1.1.0\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 1.2.0\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();
@@ -3649,18 +3638,6 @@ void Backend::cfWidgetRequest(const QString& kind, const QString& projectRef,
     });
 }
 
-void Backend::searchContent(const QString& kind, const QString& query) {
-    searchContentInternal(kind, query);
-}
-
-void Backend::searchMods(const QString& query) {
-    searchContentInternal("mod", query);
-}
-
-void Backend::searchContentInternal(const QString& kind, const QString& query) {
-    searchContentFrom(kind, query, QString());
-}
-
 void Backend::searchContentFrom(const QString& kind, const QString& query, const QString& source) {
     if (!m_contentProviders) return;
     IContentProvider* provider = m_contentProviders->providerForSearch(kind, query, source);
@@ -3684,10 +3661,6 @@ void Backend::searchContentFrom(const QString& kind, const QString& query, const
         }
         m_contentResults.insert(kind, results);
         emit contentResultsChanged();
-        if (kind == "mod") {
-            m_modResults = results;
-            emit modResultsChanged();
-        }
         setStatus(QString("找到 %1 个结果").arg(results.size()));
     });
 }
@@ -5045,6 +5018,7 @@ void Backend::fetchFeedUrl(const QStringList& urls, int index, const QString& fi
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
     request.setTransferTimeout(15000);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     auto* reply = m_network.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, urls, index, firstError, done]() {
         const QByteArray data = reply->readAll();

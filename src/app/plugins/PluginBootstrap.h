@@ -102,7 +102,10 @@ inline const char* pluginBootstrapJs() {
         var target = {
             pluginId: raw.pluginId,
             pluginInfo: raw.pluginInfo,
-            host: raw.host,
+            instances: raw.instances,
+            storage: raw.storage,
+            shell: raw.shell,
+            hasPermission: function (p) { return raw.hasPermission(String(p)); },
             launch: raw.launch,
             services: raw.services,
             ui: raw.ui,

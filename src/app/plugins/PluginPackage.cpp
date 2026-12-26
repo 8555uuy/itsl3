@@ -70,22 +70,14 @@ bool parseManifestJson(const QJsonObject& obj, const QString& appVersion, bool c
         m.icon = icon;
     }
 
-    const QString entryRaw = obj.value(QStringLiteral("entry")).toString().trimmed();
     m.main = obj.value(QStringLiteral("main")).toString().trimmed();
+    if (m.main.isEmpty()) m.main = QStringLiteral("main.js");
     for (const QJsonValue& iv : obj.value(QStringLiteral("inject")).toArray()) {
         const QString s = iv.toString().trimmed();
         if (!s.isEmpty() && s.size() <= 128 && !m.inject.contains(s)) m.inject.append(s);
     }
-    if (!m.main.isEmpty()) {
-        if (!m.main.endsWith(QStringLiteral(".js"), Qt::CaseInsensitive) || !PluginPackage::isSafeRelativePath(m.main))
-            return fail(QStringLiteral("插件 main 必须是包内安全的 .js 相对路径"));
-    }
-    if (!entryRaw.isEmpty()) m.entry = entryRaw;
-    else m.entry = m.main.isEmpty() ? QStringLiteral("Main.qml") : QString();
-    if (!m.entry.isEmpty()) {
-        if (!m.entry.endsWith(QStringLiteral(".qml"), Qt::CaseInsensitive) || !PluginPackage::isSafeRelativePath(m.entry))
-            return fail(QStringLiteral("插件 entry 必须是包内安全的 .qml 相对路径"));
-    }
+    if (!m.main.endsWith(QStringLiteral(".js"), Qt::CaseInsensitive) || !PluginPackage::isSafeRelativePath(m.main))
+        return fail(QStringLiteral("插件 main 必须是包内安全的 .js 相对路径"));
 
     m.minAppVersion = obj.value(QStringLiteral("minAppVersion")).toString().trimmed();
     if (!m.minAppVersion.isEmpty()) {
@@ -246,7 +238,6 @@ QVariantMap PluginPackage::InspectResult::toVariantMap() const {
         {QStringLiteral("description"), manifest.description},
         {QStringLiteral("subtitle"), manifest.subtitle},
         {QStringLiteral("icon"), manifest.icon},
-        {QStringLiteral("entry"), manifest.entry},
         {QStringLiteral("main"), manifest.main},
         {QStringLiteral("inject"), QJsonArray::fromStringList(manifest.inject).toVariantList()},
         {QStringLiteral("configSchema"), manifest.configSchema},
@@ -381,23 +372,10 @@ PluginPackage::InspectResult PluginPackage::inspectPackage(const QString& zipPat
         return result;
     }
 
-    if (result.manifest.entry.isEmpty() && result.manifest.main.isEmpty()) {
-        result.error = QStringLiteral("插件必须声明 entry（QML 页面）或 main（JS 后台脚本）至少一项");
+    const QString fullMain = result.rootPrefix + result.manifest.main;
+    if (!names.contains(fullMain)) {
+        result.error = QStringLiteral("插件 main 脚本不存在于包内：") + result.manifest.main;
         return result;
-    }
-    if (!result.manifest.entry.isEmpty()) {
-        const QString fullEntry = result.rootPrefix + result.manifest.entry;
-        if (!names.contains(fullEntry)) {
-            result.error = QStringLiteral("插件入口文件不存在于包内：%1").arg(result.manifest.entry);
-            return result;
-        }
-    }
-    if (!result.manifest.main.isEmpty()) {
-        const QString fullMain = result.rootPrefix + result.manifest.main;
-        if (!names.contains(fullMain)) {
-            result.error = QStringLiteral("插件 main 脚本不存在于包内：%1").arg(result.manifest.main);
-            return result;
-        }
     }
     auto readZipFile = [&](const QString& rel) -> QByteArray {
         QByteArray bytes;
@@ -425,15 +403,7 @@ bool PluginPackage::loadInstalledManifest(const QString& pluginDir, PluginManife
     }
     PluginManifest m;
     if (!parseManifestJson(doc.object(), QString(), false, &m, error)) return false;
-    if (m.entry.isEmpty() && m.main.isEmpty()) {
-        if (error) *error = QStringLiteral("插件必须声明 entry 或 main 至少一项");
-        return false;
-    }
-    if (!m.entry.isEmpty() && !QFileInfo::exists(pluginDir + QLatin1Char('/') + m.entry)) {
-        if (error) *error = QStringLiteral("插件入口文件缺失：") + m.entry;
-        return false;
-    }
-    if (!m.main.isEmpty() && !QFileInfo::exists(pluginDir + QLatin1Char('/') + m.main)) {
+    if (!QFileInfo::exists(pluginDir + QLatin1Char('/') + m.main)) {
         if (error) *error = QStringLiteral("插件 main 脚本缺失：") + m.main;
         return false;
     }

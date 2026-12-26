@@ -16,16 +16,15 @@ struct PluginManifest {
     QString description;
     QString subtitle;
     QString icon = QStringLiteral("plug");
-    // entry 与 main 至少存在一个：entry 为空表示纯后台 JS 插件（不进侧边栏），main 为可选 main.js
-    QString entry = QStringLiteral("Main.qml");
-    QString main;
+    // 统一 JS 插件路线：入口脚本 main.js 导出 apply(ctx)，界面经 ctx.ui 声明式注册
+    QString main = QStringLiteral("main.js");
     QJsonObject configSchema; // 规范化后的 {"fields": [...]}，空表示无自动配置表单
     QString minAppVersion;
     QStringList permissions;
     QStringList inject; // 声明式依赖的服务名列表（对应 Cordis inject，就绪后才执行 apply）
 };
 
-/// QML 插件包（.itslpack，标准 zip）的清单解析与安装前安全校验。
+/// 插件包（.itslpack，标准 zip）的清单解析与安装前安全校验。
 /// 不执行包内任何代码，可在安装确认弹窗前同步调用。
 namespace PluginPackage {
 

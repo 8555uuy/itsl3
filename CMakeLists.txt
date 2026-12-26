@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 1.1.0 LANGUAGES C CXX)
+project(itsl3 VERSION 1.2.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 set(ITSL3_PLUGIN_RUNTIME_SOURCES
     src/app/plugins/PluginPackage.h src/app/plugins/PluginPackage.cpp
-    src/app/plugins/PluginHostApi.h src/app/plugins/PluginHostApi.cpp
+    src/app/plugins/PluginInstanceScopes.h src/app/plugins/PluginInstanceScopes.cpp
     src/app/plugins/PluginSecrets.h src/app/plugins/PluginSecrets.cpp
     src/app/plugins/PluginHubs.h src/app/plugins/PluginHubs.cpp
     src/app/plugins/PluginCoreScopes.h src/app/plugins/PluginCoreScopes.cpp
@@ -151,7 +151,6 @@ if(ITSL3_BUILD_APP)
         src/app/launch/NativesExtractor.h src/app/launch/NativesExtractor.cpp
         src/app/mods/ModMetadata.h src/app/mods/ModMetadata.cpp
         ${ITSL3_PLUGIN_RUNTIME_SOURCES}
-        src/app/plugins/PluginView.h src/app/plugins/PluginView.cpp
         src/app/GlassShatter.h src/app/GlassShatter.cpp
         src/app/GameRepair.h src/app/GameRepair.cpp
         src/app/InstanceFiles.h src/app/InstanceFiles.cpp
@@ -161,7 +160,7 @@ if(ITSL3_BUILD_APP)
         src/app/Backend.h src/app/Backend.cpp
         src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
-    target_include_directories(itsl3 PRIVATE src/app third_party/miniz ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+    target_include_directories(itsl3 PRIVATE src/app third_party/miniz)
     if(WIN32)
         target_sources(itsl3 PRIVATE resources/itsl3.rc)
         set_source_files_properties(resources/itsl3.rc PROPERTIES
@@ -245,7 +244,6 @@ if(ITSL3_BUILD_APP)
             qml/pages/FeedbackPage.qml
             qml/pages/SettingsPage.qml
             qml/pages/PluginsPage.qml
-            qml/pages/PluginPageHost.qml
             qml/components/pluginui/PluginUiNode.qml
             qml/components/pluginui/PluginUiView.qml
             qml/pages/PluginUiPage.qml
@@ -281,7 +279,6 @@ if(ITSL3_BUILD_APP)
             src/app/launch/NativesExtractor.cpp
             src/app/mods/ModMetadata.cpp
             ${ITSL3_PLUGIN_RUNTIME_SOURCES}
-            src/app/plugins/PluginView.cpp
             src/app/GameRepair.cpp
             src/app/InstanceFiles.cpp
             src/app/JavaCatalog.cpp

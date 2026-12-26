@@ -17,7 +17,7 @@ ApplicationWindow {
     minimumHeight: 660
     title: "itsl3 · 我的世界启动器"
     property string selectedVersion: ""
-    // 字符串页面路由：内置页用固定 id，后续插件页用 "plugin:<id>"
+    // 字符串页面路由：内置页用固定 id，插件声明式页面用 "pui:<id>"
     property string currentPageId: "home"
     property var lastCrashReport: ({})
     property bool closing: false
@@ -106,6 +106,15 @@ ApplicationWindow {
     ]
     readonly property var currentPage: pageInfo(currentPageId) || builtinPages[0]
     readonly property var themePalette: theme
+    // 声明式插件侧边栏页面（group == "plugins"）
+    readonly property var sidebarPluginPages: {
+        const out = []
+        const list = backend.pluginManager.uiHub.navPages || []
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].group === "plugins")
+                out.push({ id: list[i].routeId, routeId: list[i].routeId, title: list[i].title, icon: list[i].icon })
+        return out
+    }
 
     function pageInfo(id) {
         for (let i = 0; i < builtinPages.length; ++i)
@@ -124,20 +133,6 @@ ApplicationWindow {
                 }
             }
             return null
-        }
-        if (id && id.indexOf("plugin:") === 0) {
-            const list = backend.pluginManager.pagePlugins || []
-            for (let i = 0; i < list.length; ++i) {
-                if (list[i].id === id) {
-                    return {
-                        id: list[i].id,
-                        title: list[i].title,
-                        subtitle: list[i].subtitle,
-                        icon: "plug",
-                        group: "plugins"
-                    }
-                }
-            }
         }
         return null
     }
@@ -280,9 +275,12 @@ ApplicationWindow {
         target: backend.pluginManager
         function onNoticeRequested(message, error) { window.showNotice(message, error) }
         function onNavigateRequested(pageId) { window.navigateTo(pageId) }
-        function onPagePluginsChanged() {
-            if ((window.currentPageId.indexOf("plugin:") === 0 || window.currentPageId.indexOf("pui:") === 0)
-                    && !window.pageInfo(window.currentPageId))
+    }
+
+    Connections {
+        target: backend.pluginManager.uiHub
+        function onNavPagesChanged() {
+            if (window.currentPageId.indexOf("pui:") === 0 && !window.pageInfo(window.currentPageId))
                 window.navigateTo("plugins")
         }
     }
@@ -411,7 +409,7 @@ ApplicationWindow {
                 }
 
                 Text {
-                    visible: backend.pluginManager.sidebarPluginPages.length > 0
+                    visible: sidebarPluginPages.length > 0
                     text: "扩展插件"
                     color: theme.mutedText
                     font.pixelSize: 12
@@ -423,7 +421,7 @@ ApplicationWindow {
                 }
 
                 ScrollView {
-                    visible: backend.pluginManager.sidebarPluginPages.length > 0
+                    visible: sidebarPluginPages.length > 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(pluginNavColumn.implicitHeight, 170)
                     clip: true
@@ -435,7 +433,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 2
                         Repeater {
-                            model: backend.pluginManager.sidebarPluginPages
+                            model: sidebarPluginPages
                             NavButton {
                                 width: pluginNavColumn.width
                                 palette: theme
@@ -706,14 +704,6 @@ ApplicationWindow {
                     readonly property string pageId: "plugins"
                     theme: theme
                     onNavigateRequested: function(pageId) { window.navigateTo(pageId) }
-                }
-                Repeater {
-                    model: backend.pluginManager.pagePlugins
-                    PluginPageHost {
-                        required property var modelData
-                        pluginData: modelData
-                        theme: window.themePalette
-                    }
                 }
                 Repeater {
                     model: backend.pluginManager.uiHub.navPages

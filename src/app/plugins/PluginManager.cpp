@@ -109,16 +109,11 @@ PluginManager::PluginManager(const QString& rootDir, const PluginHostServices& s
             [this](const QString& id, const QString& key, const QVariant& value) {
                 if (PluginRuntime* rt = m_jsRuntimes.value(id, nullptr)) rt->notifyConfigChanged(key, value);
             });
-    connect(m_uiHub, &PluginUiHub::navPagesChanged, this, &PluginManager::pagePluginsChanged);
-    connect(m_uiHub, &PluginUiHub::pageOverridesChanged, this, &PluginManager::pagePluginsChanged);
     connect(m_marketplace, &PluginMarketplace::downloadRequested, this, &PluginManager::startOfficialDownload);
     connect(m_marketplace, &PluginMarketplace::noticeRequested, this, &PluginManager::noticeRequested);
     connect(m_marketplace, &PluginMarketplace::officialEntriesChanged, this,
             [this]() { syncOfficialRegistryFromMarket(); });
     syncOfficialRegistryFromMarket();
-    connect(this, &PluginManager::installFlowFinished, this, [this](bool) {
-        if (m_marketplace) m_marketplace->notifyInstallFlowFinished(true);
-    });
     m_developerMode = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/developerMode"), false).toBool();
     m_autoReload = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/autoReload"), true).toBool();
 
@@ -161,8 +156,10 @@ void PluginManager::setAutoReload(bool enabled) {
         m_pendingReloadIds.clear();
         m_rootRescanPending = false;
         if (m_fsWatcher) {
-        m_fsWatcher->removePaths(m_fsWatcher->directories());
-        m_fsWatcher->removePaths(m_fsWatcher->files());
+        const QStringList oldDirs = m_fsWatcher->directories();
+        const QStringList oldFiles = m_fsWatcher->files();
+        if (!oldDirs.isEmpty()) m_fsWatcher->removePaths(oldDirs);
+        if (!oldFiles.isEmpty()) m_fsWatcher->removePaths(oldFiles);
     }
     } else {
         refreshWatches();
@@ -306,31 +303,16 @@ void PluginManager::flushAutoReloads() {
 PluginManager::~PluginManager() {
     if (m_reloadTimer) m_reloadTimer->stop();
     if (m_fsWatcher) {
-        m_fsWatcher->removePaths(m_fsWatcher->directories());
-        m_fsWatcher->removePaths(m_fsWatcher->files());
+        const QStringList oldDirs = m_fsWatcher->directories();
+        const QStringList oldFiles = m_fsWatcher->files();
+        if (!oldDirs.isEmpty()) m_fsWatcher->removePaths(oldDirs);
+        if (!oldFiles.isEmpty()) m_fsWatcher->removePaths(oldFiles);
     }
     for (auto* rt : m_jsRuntimes) rt->stop();
     qDeleteAll(m_jsRuntimes);
     m_jsRuntimes.clear();
 }
 
-QVariantList PluginManager::sidebarPluginPages() const {
-    QVariantList out = m_pagePlugins;
-    for (const QVariant& v : m_uiHub->navPages()) {
-        const QVariantMap m = v.toMap();
-        if (m.value(QStringLiteral("group")).toString() != QLatin1String("plugins")) continue;
-        out.append(QVariantMap{
-            {QStringLiteral("id"), m.value(QStringLiteral("routeId"))},
-            {QStringLiteral("routeId"), m.value(QStringLiteral("routeId"))},
-            {QStringLiteral("title"), m.value(QStringLiteral("title"))},
-            {QStringLiteral("subtitle"), m.value(QStringLiteral("subtitle"))},
-            {QStringLiteral("icon"), m.value(QStringLiteral("icon"))},
-            {QStringLiteral("viewHandle"), m.value(QStringLiteral("viewHandle"))},
-            {QStringLiteral("declarative"), true},
-        });
-    }
-    return out;
-}
 
 void PluginManager::restoreAllOverrides() {
     const int n = m_uiHub->restoreAllOverrides();
@@ -375,7 +357,7 @@ void PluginManager::syncJsRuntimes() {
         const QVariantMap info = v.toMap();
         const QString id = info.value(QStringLiteral("id")).toString();
         const bool enabled = info.value(QStringLiteral("enabled")).toBool();
-        const bool suspended = m_suspendingPages.contains(id) || m_trippedPlugins.contains(id);
+        const bool suspended = m_trippedPlugins.contains(id);
         const QString main = info.value(QStringLiteral("main")).toString();
         if (!enabled || suspended || main.isEmpty()) continue;
         activeIds.insert(id);
@@ -417,9 +399,13 @@ void PluginManager::syncJsRuntimes() {
     }
 }
 
-QObject* PluginManager::contextApiForPlugin(const QString& id) {
+PluginContext* PluginManager::pluginContextForPlugin(const QString& id) const {
     PluginRuntime* rt = m_jsRuntimes.value(id, nullptr);
-    return rt ? qobject_cast<QObject*>(rt->context()) : nullptr;
+    return rt ? rt->context() : nullptr;
+}
+
+void PluginManager::notifyInstallFlowFinished(bool installed) {
+    if (m_marketplace) m_marketplace->notifyInstallFlowFinished(installed);
 }
 
 void PluginManager::reloadPlugin(const QString& id) {
@@ -431,7 +417,6 @@ void PluginManager::reloadPlugin(const QString& id) {
     clearRuntimeError(id);
     stopJsRuntime(id);
     rescan();
-    emit retryRequested(id);
 }
 
 QJsonObject PluginManager::configSchemaForPlugin(const QString& id) const {
@@ -578,7 +563,6 @@ QString PluginManager::dataDirPath(const QString& id) const {
 
 void PluginManager::rescan() {
     QVariantList pluginList;
-    QVariantList pageList;
     const QDir root(m_rootDir);
     const QStringList dirs = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString& dirName : dirs) {
@@ -591,20 +575,17 @@ void PluginManager::rescan() {
         if (!itsl3::PluginPackage::loadInstalledManifest(dirPath, &manifest, &error)) continue;
 
         QVariantMap state = findState(manifest.id);
-        bool enabled = state.value(QStringLiteral("enabled"), true).toBool();
-        const QStringList manifestPerms = manifest.permissions;
+        const bool enabled = state.value(QStringLiteral("enabled"), true).toBool();
         QStringList granted = state.value(QStringLiteral("grantedPermissions")).toStringList();
-        // 若状态中没有记录（例如手工放入目录），默认不授予敏感权限
+        // 手工放入目录且尚无授权记录时，默认不授予敏感权限
         if (!state.contains(QStringLiteral("grantedPermissions"))) granted.clear();
-        granted = itsl3::PluginPackage::intersectPermissions(manifestPerms, granted);
+        granted = itsl3::PluginPackage::intersectPermissions(manifest.permissions, granted);
 
         QVariantList permTitles;
         for (const QString& p : granted)
             permTitles.append(itsl3::PluginPackage::permissionTitle(p));
 
-        const bool officialSigned = state.value(QStringLiteral("officialSigned"), false).toBool();
-        const bool sourceVerified = state.value(QStringLiteral("sourceVerified"), false).toBool();
-        QVariantMap info{
+        pluginList.append(QVariantMap{
             {QStringLiteral("id"), manifest.id},
             {QStringLiteral("name"), manifest.name},
             {QStringLiteral("version"), manifest.version},
@@ -612,9 +593,7 @@ void PluginManager::rescan() {
             {QStringLiteral("description"), manifest.description},
             {QStringLiteral("subtitle"), manifest.subtitle},
             {QStringLiteral("icon"), manifest.icon},
-            {QStringLiteral("entry"), manifest.entry},
             {QStringLiteral("main"), manifest.main},
-            {QStringLiteral("hasPage"), !manifest.entry.isEmpty()},
             {QStringLiteral("configSchema"), manifest.configSchema},
             {QStringLiteral("hasConfig"), !manifest.configSchema.value(QStringLiteral("fields")).toArray().isEmpty()},
             {QStringLiteral("jsRunning"), m_jsRuntimes.contains(manifest.id)},
@@ -622,30 +601,14 @@ void PluginManager::rescan() {
             {QStringLiteral("permissions"), permTitles},
             {QStringLiteral("grantedPermissions"), granted},
             {QStringLiteral("enabled"), enabled},
-            {QStringLiteral("officialSigned"), officialSigned},
-            {QStringLiteral("sourceVerified"), sourceVerified},
+            {QStringLiteral("officialSigned"), state.value(QStringLiteral("officialSigned"), false).toBool()},
+            {QStringLiteral("sourceVerified"), state.value(QStringLiteral("sourceVerified"), false).toBool()},
             {QStringLiteral("path"), dirPath},
             {QStringLiteral("errorMessage"), error},
-        };
-        pluginList.append(info);
-        if (enabled && !m_suspendingPages.contains(manifest.id) && !manifest.entry.isEmpty()) {
-            pageList.append(QVariantMap{
-                {QStringLiteral("id"), QStringLiteral("plugin:") + manifest.id},
-                {QStringLiteral("pageId"), QStringLiteral("plugin:") + manifest.id},
-                {QStringLiteral("pluginId"), manifest.id},
-                {QStringLiteral("name"), manifest.name},
-                {QStringLiteral("version"), manifest.version},
-                {QStringLiteral("title"), manifest.name},
-                {QStringLiteral("subtitle"), manifest.subtitle.isEmpty()
-                                                 ? QStringLiteral("插件扩展页面") : manifest.subtitle},
-                {QStringLiteral("icon"), manifest.icon},
-                {QStringLiteral("url"), QUrl::fromLocalFile(dirPath + QLatin1Char('/') + manifest.entry).toString()},
-            });
-        }
+        });
     }
     m_plugins = pluginList;
-    m_pagePlugins = pageList;
-    // 先同步启动/停止后台运行时，再回写真实 jsRunning 状态并发出变更通知，避免卡片显示过期状态
+    // 先同步启动/停止后台运行时，再回写真实 jsRunning 状态并发出变更通知
     syncJsRuntimes();
     for (int i = 0; i < m_plugins.size(); ++i) {
         QVariantMap m = m_plugins.at(i).toMap();
@@ -653,8 +616,6 @@ void PluginManager::rescan() {
         m_plugins[i] = m;
     }
     emit pluginsChanged();
-    emit pagePluginsChanged();
-    rebuildOfficialList();
     if (m_marketplace) m_marketplace->refreshInstalledState();
     if (m_autoReload) refreshWatches();
 }
@@ -787,15 +748,13 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     if (QFileInfo(targetDir).isSymLink())
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("插件目标目录不能是符号链接")}};
 
-    // 先让 QML 卸载正在运行的旧插件实例，释放 QML 文件句柄后再替换目录
-    m_suspendingPages.insert(id);
-    rescan();
+    // 先停止旧 JS 运行时释放文件句柄，替换目录后由 rescan 启动新实例
+    stopJsRuntime(id);
 
     const QString stagingDir = m_rootDir + QStringLiteral("/.staging-")
                                + QUuid::createUuid().toString(QUuid::WithoutBraces);
     QDir staging(stagingDir);
     if (!QDir().mkpath(stagingDir)) {
-        m_suspendingPages.remove(id);
         rescan();
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("无法创建临时安装目录")}};
     }
@@ -807,12 +766,8 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     const QString prefix = inspected.rootPrefix;
     const QString sourceDir = QDir::cleanPath(QDir(stagingDir).absoluteFilePath(prefix));
     if (extracted <= 0 || !zipError.empty()
-        || (!inspected.manifest.entry.isEmpty()
-            && !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.entry))
-        || (!inspected.manifest.main.isEmpty()
-            && !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.main))) {
+        || !QFileInfo::exists(sourceDir + QLatin1Char('/') + inspected.manifest.main)) {
         cleanupStaging();
-        m_suspendingPages.remove(id);
         rescan();
         return {{QStringLiteral("ok"), false},
                 {QStringLiteral("error"), zipError.empty() ? QStringLiteral("插件包解压失败") : QString::fromUtf8(zipError.c_str())}};
@@ -823,14 +778,12 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     const bool hadOld = QDir(targetDir).exists();
     if (hadOld && !QDir().rename(targetDir, backupDir)) {
         cleanupStaging();
-        m_suspendingPages.remove(id);
         rescan();
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("无法备份旧版本插件目录，安装已取消")}};
     }
     if (!QDir().rename(sourceDir, targetDir)) {
         if (hadOld) QDir().rename(backupDir, targetDir);
         cleanupStaging();
-        m_suspendingPages.remove(id);
         rescan();
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("写入插件目录失败")}};
     }
@@ -851,17 +804,7 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
     m_state.insert(id, newState);
     saveState();
 
-    // 旧 hostApi 权限与版本可能已变，销毁后按需重建
-    if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
-    if (PluginHostApi* oldHost = m_hosts.take(id)) oldHost->deleteLater();
-    if (m_runtimeErrors.contains(id)) {
-        m_runtimeErrors.remove(id);
-        emit runtimeErrorsChanged();
-    }
-
-    // 覆盖安装/重装后必须销毁旧 JS 运行时，否则 syncJsRuntimes 会因 m_jsRuntimes 已有该 id 而继续跑旧代码
-    stopJsRuntime(id);
-    m_suspendingPages.remove(id);
+    clearRuntimeError(id);
     rescan();
 
     return {
@@ -870,7 +813,6 @@ QVariantMap PluginManager::installPluginPackage(const QString& packagePath, cons
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), inspected.manifest.name},
         {QStringLiteral("version"), inspected.manifest.version},
-        {QStringLiteral("pageId"), inspected.manifest.entry.isEmpty() ? QString() : (QStringLiteral("plugin:") + id)},
         {QStringLiteral("officialSigned"), officialSigned},
         {QStringLiteral("sourceVerified"), sourceVerified},
     };
@@ -885,10 +827,6 @@ void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
     state.insert(QStringLiteral("enabled"), enabled);
     m_state.insert(id, state);
     saveState();
-    if (!enabled) {
-        if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
-        if (PluginHostApi* host = m_hosts.take(id)) host->deleteLater();
-    }
     rescan();
 }
 
@@ -897,31 +835,21 @@ bool PluginManager::uninstallPlugin(const QString& id) {
     if (!itsl3::PluginPackage::isValidPluginId(id)) return false;
     const QString dirPath = m_rootDir + QLatin1Char('/') + id;
     if (QFileInfo(dirPath).isSymLink()) return false;
-    m_suspendingPages.insert(id);
-    rescan();
-    if (m_services.launchHooks) m_services.launchHooks->removeHook(QStringLiteral("plugin-launch-hook:") + id);
-    if (PluginHostApi* host = m_hosts.take(id)) host->deleteLater();
+    stopJsRuntime(id);
     if (QDir(dirPath).exists() && !QDir(dirPath).removeRecursively()) {
-        m_suspendingPages.remove(id);
         rescan();
         emit noticeRequested(QStringLiteral("卸载失败：无法删除插件目录（文件可能被占用）"), true);
         return false;
     }
-    const QString dataDir = dataDirPath(id);
-    if (QDir(dataDir).exists()) QDir(dataDir).removeRecursively();
+    QDir(dataDirPath(id)).removeRecursively();
     QFile::remove(storageFilePath(id));
     m_trippedPlugins.remove(id);
     m_state.remove(id);
     saveState();
-    m_suspendingPages.remove(id);
     clearRuntimeError(id);
     rescan();
     emit noticeRequested(QStringLiteral("插件已卸载"), false);
     return true;
-}
-
-void PluginManager::retryPluginPage(const QString& id) {
-    reloadPlugin(id);
 }
 
 void PluginManager::reportRuntimeError(const QString& id, const QString& message) {
@@ -936,58 +864,17 @@ void PluginManager::clearRuntimeError(const QString& id) {
     emit runtimeErrorsChanged();
 }
 
-QObject* PluginManager::hostApiForPlugin(const QString& id) {
-    if (!itsl3::PluginPackage::isValidPluginId(id)) return nullptr;
-    if (m_hosts.contains(id)) return m_hosts.value(id);
-    for (const QVariant& v : m_plugins) {
-        const QVariantMap map = v.toMap();
-        if (map.value(QStringLiteral("id")).toString() != id) continue;
-        auto* host = new PluginHostApi(
-            id, map.value(QStringLiteral("name")).toString(), map.value(QStringLiteral("version")).toString(),
-            grantedPermissionsFor(id),
-            storageFilePath(id), m_services, this);
-        connect(host, &PluginHostApi::noticeRequested, this, &PluginManager::noticeRequested);
-        connect(host, &PluginHostApi::navigateRequested, this, &PluginManager::navigateRequested);
-        m_hosts.insert(id, host);
-        return host;
-    }
-    return nullptr;
-}
 
-void PluginManager::rebuildOfficialList() {
-    QVariantList list;
-    for (const QVariantMap& entry : m_officialRegistry) {
-        QVariantMap item = entry;
-        QString installedVersion;
-        for (const QVariant& pv : m_plugins) {
-            const QVariantMap pm = pv.toMap();
-            if (pm.value(QStringLiteral("id")).toString() == entry.value(QStringLiteral("id")).toString()) {
-                installedVersion = pm.value(QStringLiteral("version")).toString();
-                break;
-            }
-        }
-        item.insert(QStringLiteral("installed"), !installedVersion.isEmpty());
-        item.insert(QStringLiteral("installedVersion"), installedVersion);
-        list.append(item);
-    }
-    m_officialPlugins = list;
-    emit officialPluginsChanged();
-}
 
 void PluginManager::syncOfficialRegistryFromMarket() {
     if (!m_marketplace) return;
     QVector<QVariantMap> next;
     for (const QVariant& v : m_marketplace->officialRawEntries()) next.append(v.toMap());
     m_officialRegistry = next;
-    rebuildOfficialList();
 }
 
 void PluginManager::refreshOfficialRegistry() {
     if (m_marketplace) m_marketplace->refresh();
-}
-
-void PluginManager::installOfficialPlugin(const QString& id) {
-    if (m_marketplace) m_marketplace->installPlugin(id);
 }
 
 void PluginManager::startOfficialDownload(const QVariantMap& entry) {
@@ -1015,7 +902,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
         m_installBusy = false;
         emit installBusyChanged();
         emit noticeRequested(QStringLiteral("无法写入插件下载缓存目录"), true);
-        emit installFlowFinished(false);
+        notifyInstallFlowFinished(false);
         return;
     }
     std::shared_ptr<qint64> received = std::make_shared<qint64>(0);
@@ -1042,7 +929,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                     emit installBusyChanged();
                     emit noticeRequested(aborted ? QStringLiteral("插件包体积超出限制")
                                                  : QStringLiteral("插件下载失败：") + reply->errorString(), true);
-                    emit installFlowFinished(false);
+                    notifyInstallFlowFinished(false);
                     return;
                 }
                 QFile::remove(finalPath);
@@ -1050,7 +937,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                     m_installBusy = false;
                     emit installBusyChanged();
                     emit noticeRequested(QStringLiteral("无法保存插件包缓存文件"), true);
-                    emit installFlowFinished(false);
+                    notifyInstallFlowFinished(false);
                     return;
                 }
                 const QString actualSha = fileSha256(finalPath).toLower();
@@ -1059,7 +946,7 @@ void PluginManager::startOfficialDownload(const QVariantMap& entry) {
                 if (actualSha != expectedSha) {
                     QFile::remove(finalPath);
                     emit noticeRequested(QStringLiteral("插件包 SHA-256 校验不匹配，已丢弃文件"), true);
-                    emit installFlowFinished(false);
+                    notifyInstallFlowFinished(false);
                     return;
                 }
                 QVariantMap preview = inspectPluginPackage(finalPath);

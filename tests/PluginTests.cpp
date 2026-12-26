@@ -3,6 +3,7 @@
 #include "itsl3/ZipArchive.h"
 #include "launch/LaunchHookRegistry.h"
 #include "plugins/PluginManager.h"
+#include "plugins/PluginInstanceScopes.h"
 #include "plugins/PluginPackage.h"
 #include <QGuiApplication>
 #include <QCoreApplication>
@@ -52,7 +53,7 @@ QString makePluginZip(const QString& dir, const QString& zipName, const QByteArr
     const QString root = prefix.isEmpty() ? srcDir : srcDir + QLatin1Char('/') + prefix;
     writeFile(root + QStringLiteral("/plugin.json"), manifest);
     if (includeEntry)
-        writeFile(root + QStringLiteral("/Main.qml"), QByteArray("import QtQuick\nItem {}\n"));
+        writeFile(root + QStringLiteral("/main.js"), QByteArray("function apply(ctx) {}\n"));
     const QString zipPath = dir + QLatin1Char('/') + zipName;
     itsl3::ZipArchive::compressDirectory(zipPath.toStdString(), srcDir.toStdString());
     return zipPath;
@@ -88,7 +89,7 @@ int main(int argc, char* argv[]) {
     const QString rootZip = makePluginZip(temp.path(), QStringLiteral("root.itslpack"), manifestJson());
     const auto rootRes = PluginPackage::inspectPackage(rootZip, QStringLiteral("0.4.0"));
     check(rootRes.ok, "标准根目录插件包应通过检查");
-    check(rootRes.manifest.id == QLatin1String("test-plugin") && rootRes.manifest.entry == QLatin1String("Main.qml"),
+    check(rootRes.manifest.id == QLatin1String("test-plugin") && rootRes.manifest.main == QLatin1String("main.js"),
           "插件清单字段解析正确");
     check(rootRes.sha256.size() == 64, "包 SHA-256 应为 64 位十六进制");
 
@@ -122,7 +123,7 @@ int main(int argc, char* argv[]) {
         const auto r2 = PluginPackage::inspectPackage(
             makePluginZip(temp.path(), QStringLiteral("noentry.itslpack"), manifestJson(), QString(), false),
             QStringLiteral("0.4.0"));
-        check(!r2.ok, "入口 Main.qml 不存在应拒绝");
+        check(!r2.ok, "入口 main.js 不存在应拒绝");
 
         QByteArray unknownPerm = manifestJson();
         unknownPerm.replace("\"shell.openUrl\"", "\"system.root\"");
@@ -136,20 +137,18 @@ int main(int argc, char* argv[]) {
             makePluginZip(temp.path(), QStringLiteral("minver.itslpack"), minVer), QStringLiteral("0.4.0"));
         check(!r4.ok, "高于当前宿主版本的 minAppVersion 应拒绝");
 
-        QByteArray badEntry = manifestJson();
-        badEntry.replace("\"Main.qml\"", "\"../Main.qml\"");
-        QByteArray entryObj = badEntry;
-        entryObj.replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.0\", \"entry\": \"../Main.qml\"");
+        QByteArray badMain = manifestJson();
+        badMain.replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.0\", \"main\": \"../main.js\"");
         const auto r5 = PluginPackage::inspectPackage(
-            makePluginZip(temp.path(), QStringLiteral("entry.itslpack"), entryObj), QStringLiteral("0.4.0"));
-        check(!r5.ok, "entry 目录穿越路径应拒绝");
+            makePluginZip(temp.path(), QStringLiteral("entry.itslpack"), badMain), QStringLiteral("0.4.0"));
+        check(!r5.ok, "main 目录穿越路径应拒绝");
     }
 
-    // 5. 安装、权限交集、HostApi 鉴权、启停与卸载
+    // 5. 安装、权限交集、ctx.instances/ctx.storage 鉴权、启停与卸载（统一 JS 路线）
     {
         const QString mgrRoot = temp.path() + QStringLiteral("/mgr");
         PluginHostServices services;
-        services.appVersion = QStringLiteral("0.4.0");
+        services.appVersion = QStringLiteral("1.2.0");
         int launchCalls = 0;
         QString lastLaunchId;
         services.listInstances = []() -> QVariantList {
@@ -163,87 +162,98 @@ int main(int argc, char* argv[]) {
         };
         services.currentAccountName = []() { return QStringLiteral("Steve"); };
 
-        PluginManager mgr(mgrRoot, services);
-        check(mgr.pagePlugins().isEmpty(), "初始无插件时页面列表为空");
+        const QString selfDir = temp.path() + QStringLiteral("/self-src");
+        writeFile(selfDir + QStringLiteral("/plugin.json"), R"({
+  "id": "test-plugin", "name": "测试插件", "version": "1.0.0",
+  "main": "main.js", "permissions": ["instances.read", "game.launch", "account.read", "shell.openUrl"]
+})");
+        writeFile(selfDir + QStringLiteral("/main.js"), QByteArrayLiteral(R"JS(
+function apply(ctx) {
+    ctx.services.provide("self.test", {
+        instCount: function() { return ctx.instances.list().length; },
+        tryLaunch: function(id) { return ctx.instances.launch(id); },
+        account: function() { return ctx.instances.currentAccountName(); },
+        storageRW: function() { return ctx.storage.set("counter", 42) && ctx.storage.get("counter", 0) === 42; }
+    });
+}
+)JS"));
+        const QString fullZip = temp.path() + QStringLiteral("/self.itslpack");
+        ZipArchive::compressDirectory(fullZip.toStdString(), selfDir.toStdString());
 
-        QVariantMap preview = mgr.inspectPluginPackage(rootZip);
+        PluginManager mgr(mgrRoot, services);
+        check(mgr.plugins().isEmpty(), "初始无插件时列表为空");
+
+        QVariantMap preview = mgr.inspectPluginPackage(fullZip);
         check(preview.value(QStringLiteral("ok")).toBool() && !preview.value(QStringLiteral("officialSigned")).toBool(),
               "本地插件预览标记为未签名");
-        check(preview.value(QStringLiteral("permissionDetails")).toList().size() == 3, "权限详情应包含 3 项");
+        check(preview.value(QStringLiteral("permissionDetails")).toList().size() == 4, "权限详情应包含 4 项");
 
-        const QVariantMap installed = mgr.installPluginPackage(rootZip, {QStringLiteral("instances.read")});
+        const QVariantMap installed = mgr.installPluginPackage(fullZip, {QStringLiteral("instances.read")});
         check(installed.value(QStringLiteral("ok")).toBool(), "安装插件成功");
-        check(mgr.pagePlugins().size() == 1 && mgr.plugins().size() == 1, "安装后生成侧边栏页面项");
+        PluginContext* pctx = mgr.pluginContextForPlugin(QStringLiteral("test-plugin"));
+        check(mgr.plugins().size() == 1 && pctx != nullptr, "安装后插件 JS 运行时已启动");
 
-        auto* host = qobject_cast<PluginHostApi*>(mgr.hostApiForPlugin(QStringLiteral("test-plugin")));
-        check(host != nullptr, "能获取插件的 hostApi");
-        if (host) {
-            check(host->hasPermission(QStringLiteral("instances.read"))
-                  && !host->hasPermission(QStringLiteral("game.launch")),
-                  "hostApi 权限只包含用户批准的子集");
-            check(host->getInstances().size() == 1, "有 instances.read 权限时返回实例列表");
-            bool noticeForwarded = false;
-            QObject::connect(&mgr, &PluginManager::noticeRequested, &mgr,
-                             [&](const QString& text, bool isErr) { noticeForwarded = (text == QStringLiteral("ping") && !isErr); });
-            host->notify(QStringLiteral("ping"));
-            check(noticeForwarded, "host.notify 应通过 PluginManager 转发 noticeRequested");
-            check(!host->launchInstance(QStringLiteral("1.20.1-fabric")) && launchCalls == 0,
+        auto svcCall = [&](const char* method, const QVariantList& args = QVariantList()) -> QVariant {
+            PluginContext* c = mgr.pluginContextForPlugin(QStringLiteral("test-plugin"));
+            return c ? c->serviceHub()->call(QStringLiteral("self.test"), QString::fromLatin1(method), args) : QVariant();
+        };
+        if (pctx) {
+            check(svcCall("instCount").toInt() == 1, "有 instances.read 权限时 ctx.instances.list 返回实例");
+            check(!svcCall("tryLaunch", {QStringLiteral("1.20.1-fabric")}).toBool() && launchCalls == 0,
                   "未授予 game.launch 权限时禁止启动游戏");
-            check(!host->openUrl(QStringLiteral("https://example.com")), "未授予 shell.openUrl 时禁止打开链接");
-            check(!host->openUrl(QStringLiteral("javascript:alert(1)")), "非 http(s) 链接一律拒绝");
-            check(host->currentAccountName().isEmpty(), "未授予 account.read 时返回空账号名");
-            check(host->setStorage(QStringLiteral("counter"), 42)
-                  && host->getStorage(QStringLiteral("counter"), 0).toInt() == 42,
-                  "插件本地存储读写一致");
+            check(svcCall("account").toString().isEmpty(), "未授予 account.read 时返回空账号名");
+            check(svcCall("storageRW").toBool() && QFileInfo::exists(mgrRoot + QStringLiteral("/storage/test-plugin.json")),
+                  "ctx.storage 读写持久化正常");
         }
 
-        // 禁用/启用持久化
         mgr.setPluginEnabled(QStringLiteral("test-plugin"), false);
-        check(mgr.pagePlugins().isEmpty() && mgr.plugins().first().toMap().value(QStringLiteral("enabled")).toBool() == false,
-              "禁用后从页面列表移除");
+        check(mgr.plugins().first().toMap().value(QStringLiteral("enabled")).toBool() == false
+              && mgr.pluginContextForPlugin(QStringLiteral("test-plugin")) == nullptr,
+              "禁用后 JS 运行时停止");
         {
             PluginManager reloaded(mgrRoot, services);
-            check(reloaded.plugins().size() == 1 && reloaded.pagePlugins().isEmpty(),
+            check(reloaded.plugins().size() == 1
+                  && reloaded.plugins().first().toMap().value(QStringLiteral("enabled")).toBool() == false,
                   "重新加载管理器后禁用状态保持");
         }
         mgr.setPluginEnabled(QStringLiteral("test-plugin"), true);
-        check(mgr.pagePlugins().size() == 1, "重新启用后恢复页面");
+        check(mgr.pluginContextForPlugin(QStringLiteral("test-plugin")) != nullptr, "重新启用后 JS 运行时恢复");
 
-        // 运行时错误只更新 runtimeErrors，不重置 pagePlugins 列表
         mgr.reportRuntimeError(QStringLiteral("test-plugin"), QStringLiteral("ReferenceError: x is not defined"));
         check(mgr.runtimeErrors().value(QStringLiteral("test-plugin")).toString().contains(QLatin1String("ReferenceError")),
               "运行时错误被记录到 runtimeErrors");
-        mgr.retryPluginPage(QStringLiteral("test-plugin"));
-        check(mgr.runtimeErrors().isEmpty(), "重试页面清除运行时错误");
+        mgr.reloadPlugin(QStringLiteral("test-plugin"));
+        check(mgr.runtimeErrors().isEmpty(), "重载插件清除运行时错误");
 
-        // 覆盖安装新版本并授予 game.launch 权限
+        // 覆盖安装新版本并改授 game.launch + account.read
         QByteArray v2 = manifestJson();
         v2.replace("\"1.0.0\"", "\"1.2.0\"");
         v2.replace("\"shell.openUrl\"", "\"shell.openUrl\", \"account.read\"");
-        const QString v2Zip = makePluginZip(temp.path(), QStringLiteral("v2.itslpack"), v2);
+        const QString v2Dir = temp.path() + QStringLiteral("/self-v2-src");
+        QDir(v2Dir).removeRecursively();
+        writeFile(v2Dir + QStringLiteral("/plugin.json"), v2);
+        QFile::copy(selfDir + QStringLiteral("/main.js"), v2Dir + QStringLiteral("/main.js"));
+        const QString v2Zip = temp.path() + QStringLiteral("/self-v2.itslpack");
+        ZipArchive::compressDirectory(v2Zip.toStdString(), v2Dir.toStdString());
+
         const QVariantMap updated = mgr.installPluginPackage(
             v2Zip, {QStringLiteral("game.launch"), QStringLiteral("account.read")});
         check(updated.value(QStringLiteral("ok")).toBool() && updated.value(QStringLiteral("version")).toString() == QLatin1String("1.2.0"),
               "覆盖安装更新版本成功");
-        host = qobject_cast<PluginHostApi*>(mgr.hostApiForPlugin(QStringLiteral("test-plugin")));
-        check(host && !host->hasPermission(QStringLiteral("instances.read"))
-              && host->hasPermission(QStringLiteral("game.launch")),
-              "更新后 hostApi 权限刷新为新批准集合");
-        if (host) {
-            check(host->launchInstance(QStringLiteral("1.20.1-fabric")) && launchCalls == 1
-                  && lastLaunchId == QLatin1String("1.20.1-fabric"),
-                  "授予 game.launch 后允许启动");
-            check(host->currentAccountName() == QLatin1String("Steve"), "授予 account.read 后返回当前账号名");
-        }
+        check(svcCall("tryLaunch", {QStringLiteral("1.20.1-fabric")}).toBool() && launchCalls == 1
+              && lastLaunchId == QLatin1String("1.20.1-fabric"),
+              "覆盖安装授予 game.launch 后允许启动");
+        check(svcCall("account").toString() == QLatin1String("Steve") && svcCall("instCount").toInt() == 0,
+              "覆盖安装后权限刷新为新批准集合（旧 instances.read 已收回）");
 
         check(mgr.uninstallPlugin(QStringLiteral("test-plugin")), "卸载插件成功");
-        check(mgr.plugins().isEmpty() && mgr.pagePlugins().isEmpty(), "卸载后列表清空");
+        check(mgr.plugins().isEmpty() && mgr.pluginContextForPlugin(QStringLiteral("test-plugin")) == nullptr,
+              "卸载后插件列表与运行时清空");
         check(!QDir(mgrRoot + QStringLiteral("/test-plugin")).exists(), "插件目录已删除");
         check(!QFileInfo::exists(mgrRoot + QStringLiteral("/storage/test-plugin.json")), "插件存储文件已删除");
     }
 
-
-    // Phase 3：权限目录扩容、新 host 权限拦截、启动钩子注册/注销/生命周期
+    // ctx.instances / ctx.storage / ctx.shell 权限与存储单元测试
     {
         const QStringList known = PluginPackage::knownPermissions();
         check(known.contains(QStringLiteral("launch.hook"))
@@ -258,58 +268,46 @@ int main(int argc, char* argv[]) {
               && PluginPackage::permissionRiskLevel("instances.read") == "normal",
               "高危与普通权限 riskLevel 分级正确");
 
-        LaunchHookRegistry registry;
         PluginHostServices svc;
-        svc.launchHooks = &registry;
         svc.listMods = [](const QString&) { return QVariantList{QVariantMap{{"name", "DemoMod"}}}; };
         int terminateCalls = 0;
         svc.terminateInstance = [&](const QString&) { ++terminateCalls; };
         int accountListCalls = 0;
         svc.listAccounts = [&]() { ++accountListCalls; return QVariantList{QVariantMap{{"name", "A"}, {"id", "1"}}}; };
 
+        QJSEngine scopeEng;
+        const QString storePath = temp.path() + QStringLiteral("/scope-storage.json");
         {
-            PluginHostApi noPerm("p3-a", "无权限插件", "1.0.0", {}, temp.path() + "/s1.json", svc);
+            PluginContext ctx(QStringLiteral("scope-test"), {}, {QStringLiteral("mods.read")}, svc, &scopeEng,
+                              nullptr, nullptr, nullptr, {}, {}, {}, nullptr, nullptr, QString(), nullptr, nullptr, storePath);
             int deniedNotices = 0;
-            QObject::connect(&noPerm, &PluginHostApi::noticeRequested, &noPerm,
-                             [&](const QString& m, bool) { if (m.contains("未获授权")) ++deniedNotices; });
-            check(!noPerm.registerLaunchHook(QJSValue::UndefinedValue), "无 launch.hook 权限时注册钩子被拒绝");
-            check(noPerm.getMods("x").isEmpty() && deniedNotices == 2, "无 mods.read 权限时 getMods 返回空并发通知");
-            noPerm.terminateInstance("x");
-            check(terminateCalls == 0 && deniedNotices == 3, "terminateInstance 权限拦截计数正确");
-            check(noPerm.getAccounts().isEmpty() && accountListCalls == 0, "无 accounts.manage 权限时 getAccounts 被拒绝");
+            QObject::connect(&ctx, &PluginContext::noticeRequested, &ctx,
+                             [&](const QString&, bool) { ++deniedNotices; });
+            auto* inst = qobject_cast<PluginInstanceScope*>(ctx.instances());
+            check(inst && inst->mods(QStringLiteral("x")).size() == 1, "授予 mods.read 后 ctx.instances.mods 可用");
+            check(inst && !inst->setModEnabled(QStringLiteral("x"), "a.jar", false), "未授予 mods.manage 时禁止改 Mod 状态");
+            if (inst) { inst->terminate(QStringLiteral("x")); inst->accounts(); }
+            check(terminateCalls == 0 && accountListCalls == 0, "无 game.control/accounts.manage 权限均被拦截");
+            check(deniedNotices == 3, "权限拒绝提示经 ctx.noticeRequested 发出");
+
+            auto* storage = qobject_cast<PluginStorageScope*>(ctx.storage());
+            check(storage && storage->set(QStringLiteral("k"), 123) && storage->get(QStringLiteral("k")).toInt() == 123,
+                  "ctx.storage set/get 正常");
+            check(storage && storage->remove(QStringLiteral("k")) && storage->get(QStringLiteral("k"), QStringLiteral("def")).toString() == QLatin1String("def"),
+                  "ctx.storage remove 与默认值回退正常");
+
+            PluginShellScope shell(&ctx);
+            check(!shell.openUrl(QStringLiteral("https://example.com")), "无 shell.openUrl 权限时 openUrl 拒绝");
         }
+        PluginStorageScope reopened(storePath);
+        check(reopened.get(QStringLiteral("k"), QStringLiteral("missing")).toString() == QLatin1String("missing"),
+              "新 scope 实例读取持久化文件一致");
 
-        {
-            PluginHostApi api("p3-b", "钩子插件", "1.0.0",
-                              {QStringLiteral("launch.hook"), QStringLiteral("mods.read")}, temp.path() + "/s2.json", svc);
-            QJSEngine engine;
-            api.setQmlEngine(&engine);
-            QJSValue fn = engine.evaluate("(function(ctx){ return { jvmArgs: ['-Dp3.test=1'], gameArgs: ['--p3flag'], environment: { 'P3_ENV': 'ok' } }; })");
-            check(api.registerLaunchHook(fn) && api.hasLaunchHook() && registry.count() == 1,
-                  "注册 JS 启动钩子成功");
-            LaunchHookContext ctx; ctx.versionId = "v1"; ctx.javaPath = "java";
-            QString err; QHash<QString, QString> env;
-            QStringList args = {"-Xmx1G", "Main"};
-            check(registry.applyToArguments(args, "Main", ctx, err, env)
-                  && args.indexOf("-Dp3.test=1") < args.indexOf("Main") && args.last() == "--p3flag"
-                  && env.value("P3_ENV") == "ok",
-                  "JS 钩子注入 JVM 参数到 mainClass 前、游戏参数到末尾并注入环境变量");
-
-            // 重新注册覆盖同插件旧钩子，不叠加
-            QJSValue fn2 = engine.evaluate("(function(ctx){ return { jvmArgs: ['-Dp3.second=1'] }; })");
-            check(api.registerLaunchHook(fn2) && registry.count() == 1, "同插件重复注册覆盖旧钩子");
-            args = {"Main"};
-            registry.applyToArguments(args, "Main", ctx, err, env);
-            check(!args.contains("-Dp3.test=1") && args.contains("-Dp3.second=1"), "覆盖后旧钩子参数不再出现");
-
-            // 非函数参数拒绝
-            check(!api.registerLaunchHook(QJSValue(42)), "非函数参数不能注册为启动钩子");
-        }
-        // host 析构自动清理钩子
-        check(registry.isEmpty() && !registry.hasHook(QStringLiteral("plugin-launch-hook:p3-b")),
-              "PluginHostApi 销毁后自动从注册表移除钩子");
+        PluginContext urlCtx(QStringLiteral("url-test"), {}, {QStringLiteral("shell.openUrl")}, svc, &scopeEng, nullptr, nullptr, nullptr, {}, {}, {});
+        PluginShellScope shell2(&urlCtx);
+        check(!shell2.openUrl(QStringLiteral("file:///tmp/x")) && !shell2.openUrl(QStringLiteral("javascript:1")),
+              "即使授予 shell.openUrl 权限也只放行 http/https 协议");
     }
-
 
     // Phase A（0.6.0）：纯后台 main.js 插件、PluginContext（ctx）生命周期与自动回收
     {
@@ -382,9 +380,9 @@ function apply(ctx) {
         const QString headZip = temp.path() + QStringLiteral("/headless.itslpack");
         itsl3::ZipArchive::compressDirectory(headZip.toStdString(), headDir.toStdString());
         const auto headIns = PluginPackage::inspectPackage(headZip, QStringLiteral("0.6.0"));
-        check(headIns.ok && headIns.manifest.entry.isEmpty() && headIns.manifest.main == QStringLiteral("main.js")
+        check(headIns.ok && headIns.manifest.main == QStringLiteral("main.js")
               && !headIns.manifest.configSchema.isEmpty(),
-              "无 entry、仅声明 main 的后台插件包检查通过且 entry 为空");
+              "纯 main.js 插件包检查通过且默认入口 main.js 正确");
 
         // 3) PluginRuntime 直接生命周期测试
         LaunchHookRegistry hookReg;
@@ -439,7 +437,7 @@ function apply(ctx) {
             {
                 auto* secondEng = new QJSEngine();
                 {
-                    auto* secondCtx = new PluginContext("consumer", {}, {}, nullptr, secondEng,
+                    auto* secondCtx = new PluginContext("consumer", {}, {}, PluginHostServices{}, secondEng,
                                                         nullptr, &eventHub, &serviceHub, {}, {}, {}, nullptr);
                     QJSValue consumerFn = secondEng->evaluate(QStringLiteral("(function(ctx){ return ctx.services.use('test.calc').call('add', [5, 7]); })"));
                     QJSValue res = consumerFn.call(QJSValueList{secondEng->newQObject(secondCtx)});
@@ -466,13 +464,13 @@ function apply(ctx) {
             PluginManager mgr(mgrRoot, hsvc);
             const QVariantMap installed = mgr.installPluginPackage(headZip, {QStringLiteral("launch.hook")});
             check(installed.value("ok").toBool(), "PluginManager 安装纯后台 main.js 插件成功");
-            check(mgr.pagePlugins().isEmpty(), "纯后台插件不进入侧边栏 pagePlugins");
+            check(mgr.plugins().size() == 1, "纯后台插件正常进入已安装插件列表");
             bool hasHeadless = false;
             for (const QVariant& v : mgr.plugins()) {
                 const QVariantMap m = v.toMap();
-                if (m.value("id").toString() == "headless-tester") hasHeadless = m.value("hasPage") == false && m.value("hasConfig") == true;
+                if (m.value("id").toString() == "headless-tester") hasHeadless = m.value("main").toString() == QLatin1String("main.js") && m.value("hasConfig") == true;
             }
-            check(hasHeadless, "插件列表包含 hasPage=false 与 hasConfig=true");
+            check(hasHeadless, "插件列表包含 main=main.js 与 hasConfig=true");
             check(mgr.pluginRuntimeStats("headless-tester").value("running").toBool()
                   && hookReg.count() == 1, "启用后台插件后运行时与钩子生效");
 

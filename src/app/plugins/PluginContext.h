@@ -2,7 +2,7 @@
 
 #include "PluginCoreScopes.h"
 #include "PluginHubs.h"
-#include "PluginHostApi.h"
+#include "PluginInstanceScopes.h"
 #include "PluginPackage.h"
 
 #include <QHash>
@@ -42,7 +42,9 @@ class PluginContext : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString pluginId READ pluginId CONSTANT)
     Q_PROPERTY(QVariantMap pluginInfo READ pluginInfo CONSTANT)
-    Q_PROPERTY(QObject* host READ host CONSTANT)
+    Q_PROPERTY(QObject* instances READ instances CONSTANT)
+    Q_PROPERTY(QObject* storage READ storage CONSTANT)
+    Q_PROPERTY(QObject* shell READ shell CONSTANT)
     Q_PROPERTY(QObject* launch READ launch CONSTANT)
     Q_PROPERTY(QObject* events READ events CONSTANT)
     Q_PROPERTY(QObject* config READ config CONSTANT)
@@ -66,7 +68,7 @@ public:
 
     PluginContext(const QString& pluginId, const QVariantMap& pluginInfo,
                   const QStringList& grantedPermissions,
-                  PluginHostApi* hostApi, QJSEngine* engine,
+                  const PluginHostServices& hostServices, QJSEngine* engine,
                   LaunchHookRegistry* hooks, PluginEventHub* eventHub, PluginServiceHub* serviceHub,
                   const std::function<QVariant(const QString&, const QVariant&)>& configGet,
                   const std::function<bool(const QString&, const QVariant&)>& configSet,
@@ -74,15 +76,18 @@ public:
                   QObject* parent = nullptr,
                   PluginUiHub* uiHub = nullptr,
                   const QString& dataDir = QString(),
-                  PluginAiHub* aiHub = nullptr, PluginCommandHub* commandHub = nullptr);
+                  PluginAiHub* aiHub = nullptr, PluginCommandHub* commandHub = nullptr,
+                  const QString& storageFilePath = QString());
     ~PluginContext() override;
 
     QString pluginId() const { return m_pluginId; }
     QVariantMap pluginInfo() const { return m_pluginInfo; }
     QStringList grantedPermissions() const { return m_grantedPermissions; }
-    bool hasPermission(const QString& p) const { return m_grantedPermissions.contains(p); }
+    Q_INVOKABLE bool hasPermission(const QString& p) const { return m_grantedPermissions.contains(p); }
 
-    QObject* host() const { return m_hostApi; }
+    QObject* instances() const;
+    QObject* storage() const;
+    QObject* shell() const;
     QObject* launch() const;
     QObject* events() const;
     QObject* config() const;
@@ -114,7 +119,7 @@ public:
     QString pluginSecretsFile() const;
     QString instanceRunDirFor(const QString& instanceId) const;
     QString javaPathForGameVersion(const QString& gameVersion) const;
-    PluginHostServices hostServices() const { return m_hostApi ? m_hostApi->services() : PluginHostServices(); }
+    PluginHostServices hostServices() const { return m_hostServices; }
     QString resolveReadablePath(const QString& rawPath, QString* error = nullptr) const;
     QString resolveWritablePath(const QString& rawPath, QString* error = nullptr) const;
     void reportPermissionDenied(const QString& permission);
@@ -157,7 +162,7 @@ private:
     QVariantMap m_pluginInfo;
     QStringList m_grantedPermissions;
     QString m_pluginDataDir;
-    QPointer<PluginHostApi> m_hostApi;
+    PluginHostServices m_hostServices;
     QJSEngine* m_engine = nullptr;
     bool m_disposed = false;
     bool m_disposing = false;
@@ -193,6 +198,9 @@ private:
     PluginServerScope* m_serverScope = nullptr;
     PluginCommandScope* m_commandScope = nullptr;
     PluginClipboardScope* m_clipboardScope = nullptr;
+    PluginInstanceScope* m_instanceScope = nullptr;
+    PluginStorageScope* m_storageScope = nullptr;
+    PluginShellScope* m_shellScope = nullptr;
     PluginEventHub* m_eventHub = nullptr;
     PluginServiceHub* m_serviceHub = nullptr;
 };

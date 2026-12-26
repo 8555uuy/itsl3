@@ -60,23 +60,16 @@ bool PluginRuntime::start(QString* error) {
     // 移除 QJSEngine 默认暴露的潜在宿主对象，确保插件只能经注入的白名单 ctx 访问能力
     m_engine->globalObject().deleteProperty(QStringLiteral("Qt"));
 
-    m_hostApi = new PluginHostApi(m_manifest.id, m_manifest.name, m_manifest.version,
-                                  m_grantedPermissions, m_storageFilePath, m_hostServices,
-                                  nullptr, QStringLiteral("js"));
-    m_hostApi->setQmlEngine(m_engine);
-    connect(m_hostApi, &PluginHostApi::noticeRequested, this, &PluginRuntime::noticeRequested);
-    connect(m_hostApi, &PluginHostApi::navigateRequested, this, &PluginRuntime::navigateRequested);
-
     const QVariantMap pluginInfo{
         {QStringLiteral("id"), m_manifest.id},
         {QStringLiteral("name"), m_manifest.name},
         {QStringLiteral("version"), m_manifest.version},
         {QStringLiteral("author"), m_manifest.author},
     };
-    m_context = new PluginContext(m_manifest.id, pluginInfo, m_grantedPermissions, m_hostApi, m_engine,
+    m_context = new PluginContext(m_manifest.id, pluginInfo, m_grantedPermissions, m_hostServices, m_engine,
                                   m_hooks, m_eventHub, m_serviceHub,
                                   m_configBridge.get, m_configBridge.set, m_configBridge.all,
-                                  nullptr, m_uiHub, m_dataDir, m_aiHub, m_commandHub);
+                                  nullptr, m_uiHub, m_dataDir, m_aiHub, m_commandHub, m_storageFilePath);
     connect(m_context, &PluginContext::noticeRequested, this, &PluginRuntime::noticeRequested);
     connect(m_context, &PluginContext::navigateRequested, this, &PluginRuntime::navigateRequested);
     connect(m_context, &PluginContext::scriptError, this, [this](const QString& detail) {
@@ -130,10 +123,6 @@ void PluginRuntime::stop() {
         m_context->dispose();   // 在此注销全部钩子、事件、服务、UI 视图并释放其持有的 QJSValue
         delete m_context;
         m_context = nullptr;
-    }
-    if (m_hostApi) {
-        delete m_hostApi;       // 析构清理经旧 host.registerLaunchHook 注册的钩子
-        m_hostApi = nullptr;
     }
     if (m_engine) {
         delete m_engine;        // 所有指向本引擎的 QJSValue 均已释放后才销毁引擎

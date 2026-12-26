@@ -1,17 +1,15 @@
 {
   "id": "hello-itsl3",
   "name": "示例面板",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "itsl3 官方",
-  "description": "演示插件宿主接口：读取实例、权限检查、本地存储与消息通知",
-  "subtitle": "itsl3 QML 插件示例",
+  "description": "标准插件示例：apply(ctx) + ctx.ui 声明式页面、实例查询、私有 KV 存储与命令面板联动",
+  "subtitle": "itsl3 标准插件开发模板",
   "icon": "sparkle",
-  "entry": "Main.qml",
-  "minAppVersion": "0.4.0",
+  "main": "main.js",
+  "minAppVersion": "1.2.0",
   "permissions": [
-    "instances.read",
-    "game.launch",
-    "account.read",
-    "shell.openUrl"
+    "ui.declare",
+    "instances.read"
   ]
 }

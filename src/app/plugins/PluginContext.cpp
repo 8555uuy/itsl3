@@ -81,14 +81,15 @@ QString checkSandboxPath(const QString& rawPath, const QString& baseDir,
 
 PluginContext::PluginContext(const QString& pluginId, const QVariantMap& pluginInfo,
                              const QStringList& grantedPermissions,
-                             PluginHostApi* hostApi, QJSEngine* engine,
+                             const PluginHostServices& hostServices, QJSEngine* engine,
                              LaunchHookRegistry* hooks, PluginEventHub* eventHub, PluginServiceHub* serviceHub,
                              const std::function<QVariant(const QString&, const QVariant&)>& configGet,
                              const std::function<bool(const QString&, const QVariant&)>& configSet,
                              const std::function<QVariantMap()>& configAll,
-                             QObject* parent, PluginUiHub* uiHub, const QString& dataDir, PluginAiHub* aiHub, PluginCommandHub* commandHub)
+                             QObject* parent, PluginUiHub* uiHub, const QString& dataDir, PluginAiHub* aiHub, PluginCommandHub* commandHub,
+                             const QString& storageFilePath)
     : QObject(parent), m_pluginId(pluginId), m_pluginInfo(pluginInfo),
-      m_grantedPermissions(grantedPermissions), m_hostApi(hostApi), m_engine(engine),
+      m_grantedPermissions(grantedPermissions), m_hostServices(hostServices), m_engine(engine),
       m_eventHub(eventHub), m_serviceHub(serviceHub) {
     m_groupStack.push_back(DisposerGroup{});
     m_pluginDataDir = QDir::cleanPath(dataDir.isEmpty()
@@ -111,9 +112,16 @@ PluginContext::PluginContext(const QString& pluginId, const QVariantMap& pluginI
     m_serverScope = new PluginServerScope(this, this);
     m_commandScope = new PluginCommandScope(this, commandHub, this);
     m_clipboardScope = new PluginClipboardScope(this);
+    m_instanceScope = new PluginInstanceScope(this, this);
+    m_storageScope = new PluginStorageScope(storageFilePath.isEmpty()
+        ? m_pluginDataDir + QStringLiteral("/storage.json") : storageFilePath, this);
+    m_shellScope = new PluginShellScope(this, this);
 }
 
 
+QObject* PluginContext::instances() const { return m_instanceScope; }
+QObject* PluginContext::storage() const { return m_storageScope; }
+QObject* PluginContext::shell() const { return m_shellScope; }
 QObject* PluginContext::launch() const { return m_launchScope; }
 QObject* PluginContext::events() const { return m_eventScope; }
 QObject* PluginContext::config() const { return m_configScope; }
@@ -139,14 +147,14 @@ QString PluginContext::pluginSecretsFile() const {
 }
 
 QString PluginContext::instanceRunDirFor(const QString& instanceId) const {
-    if (m_hostApi && m_hostApi->services().instanceRunDir)
-        return m_hostApi->services().instanceRunDir(instanceId);
+    if (m_hostServices.instanceRunDir)
+        return m_hostServices.instanceRunDir(instanceId);
     return {};
 }
 
 QString PluginContext::javaPathForGameVersion(const QString& gameVersion) const {
-    if (m_hostApi && m_hostApi->services().javaForGameVersion)
-        return m_hostApi->services().javaForGameVersion(gameVersion);
+    if (m_hostServices.javaForGameVersion)
+        return m_hostServices.javaForGameVersion(gameVersion);
     return {};
 }
 
@@ -165,8 +173,8 @@ QString PluginContext::resolveReadablePath(const QString& rawPath, QString* erro
     QStringList roots;
     roots.append(m_pluginDataDir);
     if (hasPermission(QStringLiteral("instances.read")) || hasPermission(QStringLiteral("mods.read"))) {
-        if (m_hostApi && m_hostApi->services().listInstances) {
-            const QVariantList instances = m_hostApi->services().listInstances();
+        if (m_hostServices.listInstances) {
+            const QVariantList instances = m_hostServices.listInstances();
             for (const QVariant& v : instances) {
                 const QString dir = instanceRunDirFor(v.toMap().value(QStringLiteral("id")).toString());
                 if (!dir.isEmpty()) roots.append(dir);
@@ -187,8 +195,8 @@ QString PluginContext::resolveWritablePath(const QString& rawPath, QString* erro
     QStringList roots;
     roots.append(m_pluginDataDir);
     if (hasPermission(QStringLiteral("files.instanceWrite"))) {
-        if (m_hostApi && m_hostApi->services().listInstances) {
-            const QVariantList instances = m_hostApi->services().listInstances();
+        if (m_hostServices.listInstances) {
+            const QVariantList instances = m_hostServices.listInstances();
             for (const QVariant& v : instances) {
                 const QString dir = instanceRunDirFor(v.toMap().value(QStringLiteral("id")).toString());
                 if (!dir.isEmpty()) roots.append(dir);

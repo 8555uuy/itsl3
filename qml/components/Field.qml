@@ -11,6 +11,7 @@ Item {
     readonly property bool focused: input.activeFocus
     signal accepted()
     signal editingFinished()
+    signal textEdited(string newText)
 
     implicitHeight: 36
     implicitWidth: 200
@@ -60,5 +61,6 @@ Item {
         background: Item { }
         onAccepted: root.accepted()
         onEditingFinished: root.editingFinished()
+        onTextEdited: root.textEdited(text)
     }
 }

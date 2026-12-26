@@ -1,6 +1,6 @@
-# itsl3 插件开发文档（v1.1.0）
+# itsl3 插件开发文档（v1.2.0）
 
-itsl3 1.0.0 的插件底座对标 **DSH（Cordis）模型**：每个纯 JS 插件运行在独立的 `QJSEngine` 中，通过 `apply(ctx)` 获得代理后的上下文 `ctx`。服务支持依赖注入与栈式回退，事件、定时器、子进程、HTTP/WS 服务、启动钩子与声明式界面全部绑定到当前作用域的**副作用分组**，随依赖消失或插件停用而自动回收。
+itsl3 的插件底座对标 **DSH（Cordis）模型**（自 v1.2.0 起统一为纯 JS 单一路线，旧 QML 插件路线已移除）：每个纯 JS 插件运行在独立的 `QJSEngine` 中，通过 `apply(ctx)` 获得代理后的上下文 `ctx`。服务支持依赖注入与栈式回退，事件、定时器、子进程、HTTP/WS 服务、启动钩子与声明式界面全部绑定到当前作用域的**副作用分组**，随依赖消失或插件停用而自动回收。
 
 ## 目录
 
@@ -12,6 +12,7 @@ itsl3 1.0.0 的插件底座对标 **DSH（Cordis）模型**：每个纯 JS 插�
 - [网络请求 ctx.net](#网络请求-ctxnet)
 - [文件系统 ctx.fs](#文件系统-ctxfs)
 - [启动钩子、事件与配置](#启动钩子事件与配置)
+- [实例、存储与链接 ctx.instances / ctx.storage / ctx.shell](#实例存储与链接-ctxinstances--ctxstorage--ctxshell)
 - [命令系统 ctx.commands 与剪贴板](#命令系统-ctxcommands-与剪贴板)
 - [自动热重载与命令面板](#自动热重载与命令面板)
 - [声明式 UI 与页面接管 ctx.ui](#声明式-ui-与页面接管-ctxui)
@@ -30,9 +31,8 @@ itsl3 1.0.0 的插件底座对标 **DSH（Cordis）模型**：每个纯 JS 插�
 ```
 my-plugin/
   plugin.json          # 必需：清单
-  main.js              # 纯后台 JS 入口（main 字段指定）
-  config.schema.json   # 可选：设置页表单 schema
-  Main.qml             # 可选：传统 QML 页面（entry 字段指定）
+  main.js              # 必需：JS 入口（main 字段指定，默认 main.js），导出 apply(ctx)
+  config.schema.json   # 可选：插件设置表单 schema
 ```
 
 `plugin.json` 示例：
@@ -54,7 +54,7 @@ my-plugin/
 ```
 
 - `id`：`^[a-z0-9][a-z0-9_-]{1,63}$`。
-- `entry`（QML 页面）与 `main`（JS 后台脚本）可单用也可并存；纯后台插件不占插件卡片位置以外的侧边栏，除非用 `ctx.ui.registerPage` 注册声明式页面。
+- `main`：入口 JS 的相对路径，默认 `"main.js"`，必须是包内安全的 `.js` 文件。不再支持旧的 `entry` / `Main.qml` 字段；侧边栏默认不出现插件项，需要页面时调用 `ctx.ui.registerPage` 注册声明式页面。
 - `inject`：插件级声明的前置服务依赖数组。依赖未全部就绪时 `apply` **不会执行**；依赖全部出现后自动执行；任一依赖消失后自动回收 `apply` 内注册的全部副作用；依赖恢复后再次执行。
 
 ### JS 入口导出方式（三选一）
@@ -284,7 +284,7 @@ ctx.launch.removeHook(h); // 插件停用时自动移除
 
 ### `ctx.events` 与宿主事件
 
-- 传统兼容接口：`ctx.events.on(name, cb)` -> `handleId`、`off(handleId)`、`emitEvent(name, payload)`。
+- 底层接口：`ctx.events.on(name, cb)` -> `handleId`、`off(handleId)`、`emitEvent(name, payload)`。
 - 推荐统一使用 `ctx.on("instance.launched", cb)` 等 DSH 事件接口。
 
 ### `ctx.config`
@@ -293,9 +293,28 @@ ctx.launch.removeHook(h); // 插件停用时自动移除
 - `ctx.config.onChange(fn)`：监听配置变更 `fn(key, value)`。
 - `ctx.config.values`：当前配置快照对象。
 
+### 实例、存储与链接 ctx.instances / ctx.storage / ctx.shell
+
+替代旧版 `ctx.host` 的三个职责清晰的 scope（权限逐个校验，未授权时弹出节流提示并返回空值/`false`）：
+
+| 方法 | 所需权限 | 说明 |
+|---|---|---|
+| `ctx.instances.list()` | `instances.read` | 已安装实例列表（`id`/`name`/`gameVersion`/`loader`/`favorite`） |
+| `ctx.instances.launch(id)` | `game.launch` | 启动指定实例 |
+| `ctx.instances.isRunning(id)` / `terminate(id)` | `game.control` | 查询运行状态 / 终止游戏 |
+| `ctx.instances.openFolder(id, subDir = "")` | `instances.open` | 打开实例目录或子目录 |
+| `ctx.instances.mods(id)` | `mods.read` | 读取 Mod 列表 |
+| `ctx.instances.setModEnabled(id, file, enabled)` / `openModsFolder(id)` | `mods.manage` | 启停 Mod / 打开 Mod 目录 |
+| `ctx.instances.accounts()` / `selectAccount(id)` | `accounts.manage` | 账号列表 / 切换当前账号 |
+| `ctx.instances.currentAccountName()` | `account.read` | 当前账号昵称 |
+| `ctx.storage.get(key, def)` / `set(key, val)` / `remove(key)` | 无 | 插件私有 KV 持久化（单文件上限 1 MiB，键名 ≤64 字符） |
+| `ctx.shell.openUrl(url)` | `shell.openUrl` | 浏览器打开 http/https 链接（其他协议拒绝） |
+
+同时提供 `ctx.hasPermission(name)` 供插件在调用前自检权限（避免无意义触发拒绝提示）。
+
 ### 其他上下文属性
 
-- `ctx.pluginId`、`ctx.pluginInfo`、`ctx.host`（传统受控宿主接口，权限校验一致）、`ctx.disposed`。
+- `ctx.pluginId`、`ctx.pluginInfo`、`ctx.disposed`。
 
 ---
 
@@ -383,7 +402,7 @@ const handle = ctx.ui.registerPage({
 
 长驻日志/进度界面不要每次全量 `update`，使用定向方法避免重建整棵组件树：
 
-- `patchNode(handle, key, props)`：更新带 `key` 节点的属性。
+- `patchNode(handle, key, props)`：局部更新带 `key` 节点的属性；容器节点（`column`/`row`/`card`）也支持传 `children` 数组仅替换该子树，不影响同级输入框焦点。
 - `appendLog(handle, key, line, maxLines = 2000)`：向 `logView` 追加单行并自动裁剪上限。
 - `setProps(handle, props)`：更新根视图属性。
 
@@ -408,7 +427,7 @@ const handle = ctx.ui.registerPage({
 | `badge` | `text`、`tone`（`neutral/accent/green/amber/violet/teal/danger`） | — |
 | `callout` | `text`、`icon`、`tone` | — |
 | `button` | `text`、`icon`、`variant`（`secondary/primary/danger/ghost`）、`compact`、`enabled` | `onClick()` |
-| `input` | `value`、`placeholder`、`secret`、`enabled` | `onChange(text)`（失焦/完成编辑时）、`onSubmit(text)`（回车） |
+| `input` | `value`、`placeholder`、`secret`、`enabled`、`live` | `onChange(text)`（默认失焦/完成编辑时，`live: true` 时每次输入即触发）、`onSubmit(text)`（回车） |
 | `textarea` | `value`、`placeholder`、`height`、`enabled` | `onChange(text)` |
 | `number` | `value`、`min`、`max`、`step`、`enabled` | `onChange(value)` |
 | `select` | `options`（字符串或 `{label,value}` 数组）、`value` | `onChange(value)` |

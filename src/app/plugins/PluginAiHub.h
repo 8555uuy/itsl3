@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginHostApi.h"
+#include "PluginInstanceScopes.h"
 
 #include <QHash>
 #include <QJSValue>

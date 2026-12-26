@@ -55,7 +55,7 @@ function apply(ctx) {
 
     // 事件总线示范：监听启动事件并记录最近一次启动实例（设置可在插件详情查看/修改）
     ctx.events.on("instance.launched", function (ev) {
-        ctx.host.setStorage("lastLaunchedInstance", ev.instanceId || "");
+        ctx.storage.set("lastLaunchedInstance", ev.instanceId || "");
     });
 
     // 配置变更回调示范：关闭启用开关时给出轻提示

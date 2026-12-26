@@ -333,7 +333,7 @@ Item {
                             Text { text: "插件管理"; color: root.theme.text; font.pixelSize: 16; font.weight: Font.Bold }
                             Text {
                                 Layout.fillWidth: true
-                                text: "DSH 风格纯后台插件与 QML 插件 · ctx 生命周期自动回收 · 权限分级与熔断保护"
+                                text: "纯 JS 插件（apply(ctx)）· ctx 生命周期自动回收 · 权限分级与熔断保护"
                                 color: root.theme.mutedText
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -531,7 +531,7 @@ Item {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        text: "点击上方「安装本地插件包」选择 .itslpack 文件。包内包含 plugin.json，以及入口 Main.qml（界面插件）或 main.js（纯后台插件）。"
+                        text: "点击上方「安装本地插件包」选择 .itslpack 文件。包内包含 plugin.json 与 main.js 入口脚本（导出 apply(ctx)，界面经 ctx.ui 声明式注册）。"
                         color: root.theme.mutedText
                         font.pixelSize: 12
                     }
@@ -585,7 +585,6 @@ Item {
                                     }
                                     Badge {
                                         palette: root.theme
-                                        visible: modelData.hasPage !== true
                                         text: "后台插件"
                                         tone: "teal"
                                     }
@@ -656,16 +655,6 @@ Item {
                                 text: "恢复运行"
                                 visible: pluginCard.isTripped
                                 onClicked: backend.pluginManager.reloadPlugin(modelData.id)
-                            }
-                            AppButton {
-                                palette: root.theme
-                                compact: true
-                                variant: pluginCard.isTripped ? "secondary" : "primary"
-                                iconName: "external"
-                                text: "打开插件页"
-                                visible: modelData.hasPage === true
-                                enabled: modelData.enabled
-                                onClicked: root.navigateRequested("plugin:" + modelData.id)
                             }
                             AppButton {
                                 palette: root.theme

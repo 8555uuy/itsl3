@@ -311,7 +311,8 @@ Item {
             enabled: root.nodeData.enabled === undefined || Boolean(root.nodeData.enabled)
             text: externalValue
             onExternalValueChanged: { if (text !== externalValue) text = externalValue }
-            onEditingFinished: root.fireCallback("onChange", [text])
+            onTextEdited: function(t) { if (root.nodeData.live === true) root.fireCallback("onChange", [t]) }
+            onEditingFinished: { if (root.nodeData.live !== true || fieldInput.text !== externalValue) root.fireCallback("onChange", [fieldInput.text]) }
             onAccepted: root.fireCallback("onSubmit", [text])
         }
     }

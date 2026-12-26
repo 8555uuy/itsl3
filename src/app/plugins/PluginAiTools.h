@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginHostApi.h"
+#include "PluginInstanceScopes.h"
 
 #include <QVariantList>
 #include <QVariantMap>

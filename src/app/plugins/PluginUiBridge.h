@@ -95,6 +95,7 @@ private:
     QHash<QString, QString> m_pageOverrides; // builtinPageId -> handle
     int m_slotRevision = 0;
     QString m_activeDialogHandle;
+    int m_nextPatchCbSeq = 1000000;
 
     friend class PluginUiScope;
 };

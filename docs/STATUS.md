@@ -1,8 +1,15 @@
 # 实现状态
 
-## 当前版本：v1.1.0（2026-12-26）
+## 当前版本：v1.2.0（2026-12-26）
 
-当前仓库与 GitHub 最新 Release 均为 **v1.1.0**（程序内版本号 `1.1.0`，`update.json` 版本 `1.1.0`，标签 `v1.1.0`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
+当前仓库最新版本为 **v1.2.0**（程序内版本号 `1.2.0`，标签 `v1.2.0`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
+
+- **v1.2.0（2026-12-26）**：插件路线大一统与代码/仓库精简（外观与内置功能不变）。
+  - **移除旧 QML 插件路线**：删除 `PluginView`、`PluginPageHost.qml`、独立 `QQmlContext` 动态加载分支、`plugin:` 页面路由、`m_pagePlugins`/`m_suspendingPages`/`m_hosts` 及 `manifest.entry` 字段；插件包统一为 `main.js`（默认 `"main.js"`）导出 `apply(ctx)`。`quick-launch` 用新路线重写为 2.0.0（声明式页面 + `ctx.ui.openDialog` Mod 速管 + `patchNode` 局部刷新），`jvm-tuner` 升至 2.1.0。
+  - **精简 `ctx.host` 冗余桥**：删除 `PluginHostApi`（含重复的旧 `CallbackLaunchHook` 与 `ctx.host`），`PluginHostServices` 改为纯回调结构体独立存放；新增 `ctx.instances`（实例/账号/Mod 按权限访问）、`ctx.storage`（私有 KV）、`ctx.shell.openUrl`（仅 http/https）三个轻量 scope，`ctx.hasPermission` 开放给 JS 自检。
+  - **声明式 UI 增强**：`ctx.ui.patchNode` 支持 `children` 子树局部更新（新回调独立编号段不冲突）；`input` 节点新增可选 `live: true` 实时输入回调（默认失焦触发不变）。
+  - **死代码清理与网络优化**：删除 `Backend` 无人调用的 `scanJava`/`searchMods`/`searchContent`/`modUpdatesFor` 与冗余 `modResults` 状态副本；删除 `PluginManager` 死属性 `officialPlugins`/`registryBusy`/`registryStatus`、死方法 `installOfficialPlugin` 与多余的 `installFlowFinished` 信号转发（同时修正失败时给市场传 `true` 的小瑕疵）；安装/卸载直接 `stopJsRuntime` 简化生命周期；文件监听空列表不再调用 `removePaths`。更新检查与市场请求设置 `AlwaysNetwork` 防止 Qt 本地缓存返回旧清单。
+  - **仓库整理**：官方插件源码从 `examples/plugins/` 迁至 `plugins/src/`；`examples/plugins/hello-itsl3` 重写为新 API 模板；`plugins/packages/` 只保留当前 3 个在售签名包；清理未使用的 `app-icon-256.png` 与 CMake 多余头文件搜索路径。
 
 - **v1.1.0（2026-12-26）**：插件系统持续推进与应用图标修复。
   - **应用图标**：新增 `BrandMark` 蓝底六棱柱多尺寸图标资源（`resources/icon.ico` 16~256px 内嵌进 Windows `.rc`、qrc 内嵌 16~128px PNG 并在 `main.cpp`/`objectCreated` 给 `QWindow` 设置多尺寸 `QIcon`），修复任务栏/窗口无图标（单张 256×256 在 X11 会生成 65538 个 CARDINAL 超出请求上限导致 `_NET_WM_ICON` 为空，改用 16~128 多尺寸后解决）。

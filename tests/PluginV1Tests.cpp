@@ -513,7 +513,7 @@ function apply(ctx) {
         const QVariantMap ins = mgr.installPluginPackage(zipPath, QVariantList()); // 不授予任何权限
         vcheck(ins.value(QStringLiteral("ok")).toBool(), "安装 process.manage 插件但零授权成功", failures);
         auto ctxOf = [&]() -> PluginContext* {
-            return qobject_cast<PluginContext*>(mgr.contextApiForPlugin(QStringLiteral("pkg-perm-src")));
+            return qobject_cast<PluginContext*>(mgr.pluginContextForPlugin(QStringLiteral("pkg-perm-src")));
         };
         vcheck(ctxOf() && !ctxOf()->grantedPermissions().contains(QStringLiteral("process.manage")),
                "普通模式下插件运行时仅持有获批权限", failures);
@@ -676,10 +676,10 @@ function apply(ctx) {
         vcheck(previewGoodSeen && isPluginInstalled(mgr, QStringLiteral("market-demo")) && installedInMarket(),
                QString("市场一键安装流程端到端完成且市场列表同步显示已安装状态 (preview=%1, installed=%2, inMarket=%3)").arg(previewGoodSeen).arg(isPluginInstalled(mgr, QStringLiteral("market-demo"))).arg(installedInMarket()), failures);
 
-        QPointer<QObject> ctxBeforeOverwrite(mgr.contextApiForPlugin(QStringLiteral("market-demo")));
+        QPointer<QObject> ctxBeforeOverwrite(mgr.pluginContextForPlugin(QStringLiteral("market-demo")));
         const bool hadCtxBeforeOverwrite = !ctxBeforeOverwrite.isNull();
         QVariantMap overwriteRes = mgr.installPluginPackage(demoZip, QVariantList{QStringLiteral("network.listen")});
-        QObject* ctxAfterOverwrite = mgr.contextApiForPlugin(QStringLiteral("market-demo"));
+        QObject* ctxAfterOverwrite = mgr.pluginContextForPlugin(QStringLiteral("market-demo"));
         // 旧对象必须已销毁（QPointer 置空）且存在新实例；不能比裸地址（堆分配器可能复用刚释放的地址）
         vcheck(overwriteRes.value(QStringLiteral("ok")).toBool() && hadCtxBeforeOverwrite
                && ctxBeforeOverwrite.isNull() && ctxAfterOverwrite,
@@ -694,7 +694,7 @@ function apply(ctx) {
 
     // ==================== 7. 仓库自带官方插件源码直接加载冒烟 ====================
     {
-        const QString exRoot = QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../examples/plugins")).canonicalPath();
+        const QString exRoot = QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../plugins/src")).canonicalPath();
         PluginUiHub uiHub;
         LaunchHookRegistry localHooks;
         PluginHostServices esHost = hsvc;
@@ -732,7 +732,7 @@ function apply(ctx) {
             QString startErr;
             const bool started = rt.start(&startErr);
             vcheck(started && localHooks.count() == 1,
-                   QString("jvm-tuner 2.0.2 启动并注册 1 个启动钩子: ") + startErr, failures);
+                   QString("jvm-tuner 2.1.0 启动并注册 1 个启动钩子: ") + startErr, failures);
             if (started) {
                 LaunchHookContext hookCtx;
                 hookCtx.versionId = QStringLiteral("1.21");
@@ -745,6 +745,44 @@ function apply(ctx) {
             }
             rt.stop();
             vcheck(localHooks.isEmpty(), "jvm-tuner 停用后启动钩子自动清理", failures);
+        }
+
+        const QString qlDir = exRoot + QStringLiteral("/quick-launch");
+        itsl3::PluginManifest qlManifest;
+        vcheck(itsl3::PluginPackage::loadInstalledManifest(qlDir, &qlManifest, &loadErr)
+               && qlManifest.main == QStringLiteral("main.js"),
+               QString("quick-launch manifest 加载（统一 JS 路线）: ") + loadErr, failures);
+        {
+            esHost.listInstances = []() -> QVariantList {
+                return {QVariantMap{{"id", "demo"}, {"name", "演示实例"}, {"gameVersion", "1.20.1"}, {"loader", "Fabric"}}};
+            };
+            esHost.isInstanceRunning = [](const QString&) -> bool { return false; };
+            PluginRuntime rt(qlDir, qlManifest, qlManifest.permissions, workRoot + "/ql-st.json", esHost,
+                             &localHooks, &evHub, &svcHub, {}, nullptr, workRoot + "/ql-data", &uiHub);
+            QString startErr;
+            const bool started = rt.start(&startErr);
+            vcheck(started, QString("quick-launch 官方 JS 插件启动成功: ") + startErr, failures);
+            vcheck(uiHub.navPages().size() == 1, "quick-launch 声明式注册 1 个侧边栏页面", failures);
+            const QVariantList navs = uiHub.navPages();
+            if (started && !navs.isEmpty()) {
+                const QString handle = navs.first().toMap().value(QStringLiteral("viewHandle")).toString();
+                vcheck(!handle.isEmpty() && !uiHub.viewTree(handle).isEmpty(), "quick-launch 声明式页面 viewTree 非空", failures);
+                QVariantMap childNode;
+                childNode.insert(QStringLiteral("type"), QStringLiteral("text"));
+                childNode.insert(QStringLiteral("text"), QStringLiteral("patched-node"));
+                QVariantMap listPatch;
+                listPatch.insert(QStringLiteral("children"), QVariantList{childNode});
+                vcheck(uiHub.patchNode(rt.context(), handle, QStringLiteral("instance-list"), listPatch),
+                       "ctx.ui.patchNode 支持 children 局部更新", failures);
+                std::function<bool(const QVariantMap&)> hasPatched = [&](const QVariantMap& n) -> bool {
+                    if (n.value(QStringLiteral("text")).toString() == QLatin1String("patched-node")) return true;
+                    for (const QVariant& c : n.value(QStringLiteral("children")).toList())
+                        if (hasPatched(c.toMap())) return true;
+                    return false;
+                };
+                vcheck(hasPatched(uiHub.viewTree(handle)), "patchNode 后视图树包含更新后的子节点", failures);
+            }
+            rt.stop();
         }
     }
 
@@ -834,14 +872,14 @@ function apply(ctx) {
             vcheck(r1.toString() == QStringLiteral("v1"),
                    QString("自动热重载初始命令返回 v1（实际：%1）").arg(r1.toString()), failures);
 
-            const QObject* ctxBefore = mgr.contextApiForPlugin(id);
-            vcheck(ctxBefore != nullptr, "热重载前 JS 运行时上下文已创建", failures);
+            QPointer<QObject> ctxBefore(mgr.pluginContextForPlugin(id));
+            vcheck(!ctxBefore.isNull(), "热重载前 JS 运行时上下文已创建", failures);
             writeTextFile(pdir + QStringLiteral("/main.js"), scriptFor("v2"));
             const bool hotOk = waitUntil([&]() {
                 return mgr.autoReloadCount() >= 1 && cmdResult().toString() == QStringLiteral("v2");
             }, 8000);
-            const QObject* ctxAfter = mgr.contextApiForPlugin(id);
-            vcheck(hotOk && ctxAfter != nullptr && ctxAfter != ctxBefore,
+            QObject* ctxAfter = mgr.pluginContextForPlugin(id);
+            vcheck(hotOk && ctxAfter != nullptr && ctxBefore.isNull(),
                    QString("文件保存后自动热重载并重建 JS 上下文（count=%1, cmd=%2）")
                        .arg(mgr.autoReloadCount()).arg(cmdResult().toString()), failures);
 

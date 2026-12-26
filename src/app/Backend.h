@@ -34,7 +34,6 @@ class Backend : public QObject {
     Q_PROPERTY(QString currentAccountId READ currentAccountId NOTIFY accountsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString dataRoot READ dataRoot CONSTANT)
-    Q_PROPERTY(QVariantList modResults READ modResults NOTIFY modResultsChanged)
     Q_PROPERTY(QVariantMap contentResults READ contentResults NOTIFY contentResultsChanged)
     Q_PROPERTY(bool contentBusy READ contentBusy NOTIFY contentBusyChanged)
     Q_PROPERTY(QString contentStatus READ contentStatus NOTIFY contentStatusChanged)
@@ -86,7 +85,6 @@ public:
     QString currentAccountId() const { return m_accounts.currentId(); }
     QString status() const { return m_status; }
     QString dataRoot() const { return AppPaths::dataRoot(); }
-    QVariantList modResults() const { return m_modResults; }
     QVariantMap contentResults() const { return m_contentResults; }
     bool contentBusy() const { return m_contentBusy; }
     QString contentStatus() const { return m_contentStatus; }
@@ -160,13 +158,11 @@ public:
     Q_INVOKABLE bool setInstanceIcon(const QString& id, const QString& key, const QString& filePath);
     Q_INVOKABLE void launch(const QString& versionId);
     Q_INVOKABLE int recommendedJava(const QString& version) const;
-    Q_INVOKABLE QString scanJava() const;
     // Java 运行时管理
     Q_INVOKABLE void rescanJava();
     Q_INVOKABLE void downloadJava(int feature);
     Q_INVOKABLE void selectJava(const QString& path);
     Q_INVOKABLE QVariantList diagnose(const QString& log) const;
-    Q_INVOKABLE void searchMods(const QString& query);
     Q_INVOKABLE void openFeedback(const QString& title, const QString& type,
                                   const QString& description, const QString& steps, bool includeEnvironment);
     Q_INVOKABLE void openUrl(const QString& url);
@@ -210,7 +206,6 @@ public:
     Q_INVOKABLE QVariantList cachedInstanceMods(const QString& id) const;
     Q_INVOKABLE void checkModUpdates(const QString& id);
     Q_INVOKABLE void updateInstanceMods(const QString& id, const QStringList& files = QStringList());
-    Q_INVOKABLE QVariantMap modUpdatesFor(const QString& id) const;
     Q_INVOKABLE bool setModsEnabledBatch(const QString& id, const QStringList& files, bool enabled);
     Q_INVOKABLE int deleteInstanceModsBatch(const QString& id, const QStringList& files);
     Q_INVOKABLE int installLocalModFiles(const QString& id, const QStringList& paths);
@@ -224,7 +219,6 @@ public:
     Q_INVOKABLE QString defaultDataRoot() const;
 
     // 下载中心（Mod / 光影 / 整合包）
-    Q_INVOKABLE void searchContent(const QString& kind, const QString& query);
     // source 指定优先搜索源（"modrinth" / "curseforge"）；若 query 是 CF 链接/cf:/数字ID 则仍自动走 CF 直链解析
     Q_INVOKABLE void searchContentFrom(const QString& kind, const QString& query, const QString& source);
     // 供后续插件管理器注册的启动钩子入口（生命周期与 Backend 一致）
@@ -260,7 +254,6 @@ signals:
     void accountsChanged();
     void statusChanged();
     void settingsChanged();
-    void modResultsChanged();
     void contentResultsChanged();
     void contentSourceChanged();
     void contentBusyChanged();
@@ -374,7 +367,6 @@ private:
                               const QString& id = QString(), const QString& label = QString());
     QStringList dependentInstances(const QString& id) const;
     InstanceInfo instanceInfo(const QString& instanceId) const;
-    void searchContentInternal(const QString& kind, const QString& query);
     // CurseForge 免 Key 通道（cfwidget 解析项目链接 / slug / 数字 ID；供安装侧与查询 provider 共用）
     void cfWidgetRequest(const QString& kind, const QString& projectRef,
                          std::function<void(const QJsonDocument&, const QString&)> done, int attempt = 0);
@@ -462,7 +454,6 @@ private:
     QNetworkAccessManager m_network;
     std::unique_ptr<ContentProviderRegistry> m_contentProviders;
     QString m_status = "itsl3 已就绪";
-    QVariantList m_modResults;
     QVariantMap m_contentResults;
     QString m_contentSource = "modrinth";
     bool m_contentBusy = false;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginHostApi.h"
+#include "PluginInstanceScopes.h"
 #include "PluginPackage.h"
 
 #include <QHash>
@@ -11,6 +11,7 @@
 #include <functional>
 
 class LaunchHookRegistry;
+class QJSEngine;
 class PluginCommandHub;
 class PluginContext;
 class PluginEventHub;
@@ -18,7 +19,7 @@ class PluginServiceHub;
 class PluginUiHub;
 class PluginAiHub;
 
-/// 单个 main.js 插件的运行实例：拥有专属 QJSEngine、PluginHostApi（JS 命名空间）与 PluginContext。
+/// 单个 main.js 插件的运行实例：拥有专属 QJSEngine 与 PluginContext。
 /// 严格按「先 dispose ctx（注销钩子/视图/子进程并释放 QJSValue）→ 再删引擎」的顺序停止。
 class PluginRuntime : public QObject {
     Q_OBJECT
@@ -66,6 +67,5 @@ private:
     ConfigBridge m_configBridge;
 
     QJSEngine* m_engine = nullptr;
-    PluginHostApi* m_hostApi = nullptr;
     PluginContext* m_context = nullptr;
 };

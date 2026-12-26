@@ -1,11 +1,11 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.1.0**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.2.0**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.1.0>
-- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.1.0/itsl3-1.1.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
-- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.1.0/itsl3-1.1.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.2.0>
+- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
@@ -128,12 +128,12 @@ bash scripts/build-core.sh
 
 ```json
 {
-  "version": "1.1.0",
-  "tag": "v1.1.0",
+  "version": "1.2.0",
+  "tag": "v1.2.0",
   "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.1.0",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.1.0/itsl3-1.1.0-win64.zip",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip",
   "sha256": "28f2f2f8405d9a835f58ebf7a0c4fe6f00ca37c01232b1fe9a2b4b80c3f55c14",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
   "size": 45727979,
@@ -194,18 +194,18 @@ module.exports = {
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | `easy-server` | 1.0.0 | 一键下载并启动官方原版 Vanilla 服务端（Mojang 清单 + SHA-1 校验 + eula/server.properties + Java 进程托管与实时日志控制台） |
-| `jvm-tuner` | 2.0.1 | 纯后台 DSH 示例插件：`ctx.launch.addHook` 注入 G1GC / Log4j2 参数，设置弹窗实时改配置 |
-| `quick-launch` | 1.0.1 | 传统 QML 页面插件：大号卡片一键启动实例、切换账号与 Mod 启停 |
+| `jvm-tuner` | 2.1.0 | 纯后台插件：`ctx.launch.addHook` 注入 G1GC / Log4j2 参数，`ctx.storage` 本地存储，设置弹窗实时改配置 |
+| `quick-launch` | 2.0.0 | 纯 JS + 声明式 UI 插件：`ctx.ui` 页面与弹窗实现一键启动/终止、切换账号、目录打开与 Mod 速管 |
 
-### 兼容传统 QML 插件
+### 统一插件架构与仓库结构
 
-带 `entry: "Main.qml"` 的插件仍通过独立 `QQmlContext` 加载（不暴露 `backend`），提供受控 `host`（10 项传统宿主权限方法 + 本地 KV 存储等）与 `appTheme` 色板，支持 `host.registerLaunchHook(fn)`。示例见 `examples/plugins/hello-itsl3/`。
+自 v1.2.0 起插件只保留**一条路线**：`main.js` 导出 `apply(ctx)`（`main` 默认 `"main.js"`），界面统一经 `ctx.ui` 声明式组件树注册与局部刷新，不再加载插件自带 QML。旧的 `PluginView` / 独立 `QQmlContext` / `PluginHostApi` 兼容层已整体移除。官方插件源码位于 `plugins/src/`，签名分发包位于 `plugins/packages/`，开发模板示例见 `examples/plugins/hello-itsl3/`。
 
 ## 文档
 
-- `docs/PLUGIN_API.md`：1.0.0 完整插件开发手册（DSH `ctx`、HTTP/WS 服务、声明式组件树、20 项权限与市场协议）
-- `docs/STATUS.md`：当前版本状态（v1.0.0）、历史迭代记录、下一迭代优先级与已知限制
-- `docs/VERIFICATION.md`：各版本验证记录（含 v1.0.0 测试与插件市场端到端验证）
+- `docs/PLUGIN_API.md`：最新插件开发手册（DSH `ctx`、声明式 UI、命令面板、HTTP/WS 服务、20 项权限与市场协议）
+- `docs/STATUS.md`：当前版本状态（v1.2.0）、历史迭代记录、下一迭代优先级与已知限制
+- `docs/VERIFICATION.md`：各版本测试与实机验证记录
 - `docs/DOWNLOAD_DESIGN.md`：下载引擎设计（借鉴 PCL2）
 - 项目根目录外的《我的世界启动器开发文档.docx》V1.1：完整需求、实现状态与下载设计
 

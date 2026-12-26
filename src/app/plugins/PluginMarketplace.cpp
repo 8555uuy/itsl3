@@ -197,7 +197,8 @@ void PluginMarketplace::fetchSource(int index, const QVector<QVariantMap>& sourc
     QNetworkRequest req{QUrl(url)};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(12000);
-    req.setRawHeader("User-Agent", "itsl3-plugin-market/1.0");
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    req.setRawHeader("User-Agent", "itsl3-plugin-market/1.2.0");
     QNetworkReply* reply = m_network.get(req);
 
     // 捕获所需的源配置快照（值拷贝），回调只依赖 reply 与快照
@@ -562,7 +563,7 @@ void PluginMarketplace::fetchReadme(const QString& id) {
         QNetworkRequest req{url};
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setTransferTimeout(10000);
-        req.setRawHeader("User-Agent", "itsl3-plugin-market/1.0");
+        req.setRawHeader("User-Agent", "itsl3-plugin-market/1.2.0");
         QNetworkReply* reply = m_network.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply, id]() {
             reply->deleteLater();
