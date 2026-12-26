@@ -4,7 +4,8 @@ itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另�
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
 - 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.2.0>
-- Windows x64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Windows x64 便携单文件（推荐）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.exe>（双击即运行，无需解压安装；首次运行自动释放运行文件，之后秒开）
+- Windows x64 压缩包（备用）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
 - Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
