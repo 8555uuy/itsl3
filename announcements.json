@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-26-v1.2.1",
+      "title": "v1.2.1：更新改为手动选择，便携单 EXE 支持软件内更新",
+      "content": "不再后台自动下载更新：发现新版本只弹出提示，点「更新」才下载安装，点「不更新」跳过当前版本。便携单 EXE 版（itsl3-x.y.z-win64.exe）现在也能在软件内一键更新：点更新后自动下载新版 EXE、校验签名并替换重启。Windows 用户推荐直接下载单文件 EXE，双击即用。",
+      "date": "2026-12-26",
+      "level": "important",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.1",
+      "linkText": "下载 1.2.1",
+      "pinned": true
+    },
+    {
       "id": "2026-12-26-v1.2.0",
       "title": "v1.2.0：统一纯 JS 插件路线，精简代码与仓库",
       "content": "插件系统只保留 main.js 导出 apply(ctx) 的统一路线，移除旧 QML 插件路线与兼容层（旧 QML 插件包不再加载，请到插件市场安装新版官方插件覆盖）。新增 ctx.instances / ctx.storage / ctx.shell 与声明式局部刷新（实时搜索不丢焦点）；官方插件升级 quick-launch 2.0.0 与 jvm-tuner 2.1.0。同时清理死代码与旧文件，内置界面外观与功能不变。点下方链接或到设置页检查更新下载。",
