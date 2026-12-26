@@ -1,12 +1,12 @@
 {
-  "version": "1.1.0",
-  "tag": "v1.1.0",
+  "version": "1.2.0",
+  "tag": "v1.2.0",
   "publishedAt": "2026-12-26",
-  "notes": "1.1.0 补齐应用图标并继续增强插件系统：\n- 窗口标题栏、任务栏、Alt+Tab 与 exe 文件均显示 itsl3 品牌图标\n- 插件源码改动自动热重载（默认开启，可在插件页关闭，安装/卸载不会被误触发）\n- 新增 ctx.commands 命令系统与 Ctrl+K 命令面板，插件注册的命令可直接搜索执行\n- 新增 ctx.clipboard 剪贴板读写 API\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.1.0",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.1.0/itsl3-1.1.0-win64.zip",
-  "sha256": "38157e03448d480a20568d6f7bc616c79058555269d51e832d8f2305903c0d20",
-  "signature": "gZqyeoR/J8p0xOLHkY4+3mUUXKgKC+ZRdJEpV6loyciNogmEMPVB0YL8nYbevGoJkyc5eq411jfI8+YAuGFSBA==",
-  "size": 45583522,
+  "notes": "1.2.0 统一纯 JS 插件路线并精简代码与仓库：\n- 只保留 main.js 导出 apply(ctx) 的统一插件路线，彻底移除旧 QML 插件路线与旧兼容层（旧 QML 插件包不再加载，可在插件市场直接安装新版覆盖）\n- 新增 ctx.instances / ctx.storage / ctx.shell 与 ctx.hasPermission；声明式界面支持局部子树刷新与实时搜索输入不丢焦点\n- 官方插件升级：快捷启动面板 quick-launch 2.0.0（新声明式界面重写）、JVM 参数调优助手 jvm-tuner 2.1.0\n- 清理死代码、冗余状态与旧包，精简代码与仓库目录；内置界面外观与功能保持不变\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.2.0/itsl3-1.2.0-win64.zip",
+  "sha256": "dddafbf3386461414397339f3d6a3ecc64c1c5d1a111625660b5e16b8e423a39",
+  "signature": "wR4aHQGnY5UFPV6kELpq8LlkFqq6JEIE/wCqbTmbQacKqnWXuhKqVA0RjHFyJO01X9tzs6jqxTldeHZTaoCwCA==",
+  "size": 45804728,
   "mandatory": false
 }

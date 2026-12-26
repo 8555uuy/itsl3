@@ -1,6 +1,16 @@
 {
   "announcements": [
     {
+      "id": "2026-12-26-v1.2.0",
+      "title": "v1.2.0：统一纯 JS 插件路线，精简代码与仓库",
+      "content": "插件系统只保留 main.js 导出 apply(ctx) 的统一路线，移除旧 QML 插件路线与兼容层（旧 QML 插件包不再加载，请到插件市场安装新版官方插件覆盖）。新增 ctx.instances / ctx.storage / ctx.shell 与声明式局部刷新（实时搜索不丢焦点）；官方插件升级 quick-launch 2.0.0 与 jvm-tuner 2.1.0。同时清理死代码与旧文件，内置界面外观与功能不变。点下方链接或到设置页检查更新下载。",
+      "date": "2026-12-26",
+      "level": "important",
+      "link": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.0",
+      "linkText": "下载 1.2.0",
+      "pinned": true
+    },
+    {
       "id": "2026-12-26-v1.1.0",
       "title": "v1.1.0：补齐任务栏图标，插件支持自动热重载、命令面板与剪贴板 API",
       "content": "本次更新修复窗口/任务栏无应用图标的问题，并继续推进插件系统：插件源码修改后自动热重载（默认开启）；插件可用 ctx.commands 注册命令并在 Ctrl+K 命令面板中搜索执行；新增 ctx.clipboard 剪贴板 API。在设置页检查更新或点下方链接即可下载。",
