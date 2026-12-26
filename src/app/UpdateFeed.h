@@ -17,6 +17,10 @@ bool parseUpdateManifest(const QByteArray& data, bool allowInsecure,
 /// minVersion / maxVersion 范围。无效条目直接跳过。
 /// 根据当前运行形态选择更新包：便携单 EXE 优先选 exeDownloadUrl/exeSha256，
 /// 缺失时回退 zip（downloadUrl/sha256）。返回 {kind, url, sha256, size, signature, ok}。
+/// 从多个镜像源返回的合法清单中挑选版本号最高的一份（忽略预发布后缀比较），
+/// 防止某个 CDN 缓存旧版本导致客户端误判「已是最新」。空列表返回空 QVariantMap。
+QVariantMap pickBestManifest(const QVariantList& manifests);
+
 QVariantMap selectPackage(const QVariantMap& info, bool preferExe, bool allowInsecure = false);
 
 QVariantList parseAnnouncements(const QByteArray& data, const QString& currentVersion,

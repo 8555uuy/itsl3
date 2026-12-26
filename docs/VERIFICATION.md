@@ -303,3 +303,10 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 更新策略：移除后台自动下载逻辑与 `update/autoDownload` 设置项，检测到新版本仅弹更新对话框，按钮为「不更新」（跳过该版本，下版本再提醒）与「更新」（点击后才下载）。保留启动时/每 6 小时自动检查开关。
 - 单 EXE 自更新：NSIS 外壳在缓存目录写入 `portable-launcher.path`（每次启动刷新为当前 `$EXEPATH`）；`Backend` 据此识别便携单 EXE 模式，`UpdateFeed::selectPackage` 优先选择 `exeDownloadUrl`/`exeSha256`/`exeSignature`，下载新 EXE 校验哈希与签名后通过 PowerShell 脚本等待旧进程退出、覆盖外部 EXE 并重新启动。zip 模式保持原 zip 解压覆盖流程，`update.json` 的 zip 字段保持兼容旧客户端。
 - 验证：全量 `ctest` 8/8 通过（新增 `selectPackage` 选择/回退/非 https 拒绝用例）；Xvfb 隔离环境使用本地 `ITSL3_FEED_BASE` 模拟 v9.9.9 新版本：更新弹窗正确显示「不更新 / 打开发布页 / 更新」且未触发后台下载；点击「不更新」后 `settings.ini` 写入 `skipVersion=9.9.9`，重启应用不再弹出更新对话框；日志无 QML/JS 报错。NSIS 单 EXE 经 7z 解包逐文件比对 693 个文件 SHA-256 一致。
+
+## v1.2.2 多源择优更新与自动化发布脚本（2026-12-26）
+
+- 问题定位：实测 `raw.githubusercontent.com` 与 README 均已是 1.2.1，但 `cdn.jsdelivr.net/gh/8555uuy/itsl3@main/update.json` 边缘节点缓存停在 `1.1.0`（调用 `purge.jsdelivr.net` 官方清缓存后恢复 1.2.1）。客户端原先 `fetchFeedUrl` 只按网络成功回退、不按版本新旧择优，一旦 raw 超时回退到缓存旧版的 jsDelivr，1.1.0 用户会收到「已是最新」误判，插件（`minAppVersion: 1.2.0`）与启动器双双无法升级。
+- 修复：`feedUrls` 默认三源改为 `releases/latest/download/<file>`（Release 固定资产，无分支缓存）、raw、jsDelivr；`checkForUpdates` 改用 `fetchAllFeeds` 并发收集全部响应，经 `UpdateFeed::pickBestManifest` 选出主版本号最高的合法清单（下载包仍须通过 SHA-256 + Ed25519 验签才会安装）。`ITSL3_FEED_BASE` 支持逗号分隔多源便于测试。
+- 自动化发布：新增 `scripts/release.py`（纯标准库，内置 RFC 8032 Ed25519 签名并通过官方测试向量与 PyNaCl 交叉自验）及 `scripts/release.ps1` 封装。脚本内置版本预检、双包哈希与签名、`update.json` 作为 Release 资产上传、公共 URL 回下载验签、git 推送、jsDelivr 自动 purge 与三源轮询一致性验收（任一源版本或哈希不一致则退出码非零）。
+- 验证：`ctest` 8/8 通过（含 `pickBestManifest` 单测）；Xvfb 双本地源模拟实测：`ITSL3_FEED_BASE` 指向源 1（`version=1.1.0`）与源 2（`version=1.2.3`），客户端正确弹出「发现新版本 v1.2.3（当前版本 v1.2.2）」而非误判已是最新，运行日志无 QML/JS 报错。

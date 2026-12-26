@@ -382,6 +382,18 @@ void testUpdateFeed() {
     expect(UpdateFeed::selectPackage(badExe, true, false).value("kind").toString() == "zip",
            "insecure exe url falls back to zip package");
 
+    // 多源择优：任一镜像缓存停在旧版时仍选中最高版本
+    QVariantMap oldFeed = info;
+    oldFeed.insert("version", "1.1.0");
+    QVariantMap midFeed = info;
+    midFeed.insert("version", "1.2.0");
+    QVariantMap highFeed = info;
+    highFeed.insert("version", "1.2.1");
+    const QVariantMap best = UpdateFeed::pickBestManifest({midFeed, oldFeed, highFeed});
+    expect(best.value("version").toString() == "1.2.1", "pickBestManifest selects highest version");
+    expect(UpdateFeed::pickBestManifest({oldFeed}).value("version").toString() == "1.1.0", "pickBestManifest single stale source");
+    expect(UpdateFeed::pickBestManifest({}).isEmpty(), "pickBestManifest empty list");
+
     QJsonObject httpManifest = manifest;
     httpManifest["downloadUrl"] = "http://example.com/itsl3.zip";
     expect(UpdateFeed::parseUpdateManifest(QJsonDocument(httpManifest).toJson(), false, &info, &error),

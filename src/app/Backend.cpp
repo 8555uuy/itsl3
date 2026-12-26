@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/1.2.1 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/1.2.2 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -1430,7 +1430,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
         return false;
     }
     const QString instanceRoot = instanceRunDir(id);
-    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.2.1") : packVersion.trimmed();
+    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.2.2") : packVersion.trimmed();
     const bool wantOptions = options.value("options", false).toBool();
     const bool wantMods = options.value("mods", true).toBool();
     const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
@@ -3327,7 +3327,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 1.2.1\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 1.2.2\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();
@@ -5105,12 +5105,18 @@ bool Backend::installSupported() const {
 }
 
 QStringList Backend::feedUrls(const QString& file) const {
-    QString base = qEnvironmentVariable("ITSL3_FEED_BASE").trimmed();
-    if (!base.isEmpty()) {
-        while (base.endsWith('/')) base.chop(1);
-        return {base + "/" + file};
+    const QString rawBases = qEnvironmentVariable("ITSL3_FEED_BASE").trimmed();
+    if (!rawBases.isEmpty()) {
+        QStringList out;
+        for (QString base : rawBases.split(',', Qt::SkipEmptyParts)) {
+            base = base.trimmed();
+            while (base.endsWith('/')) base.chop(1);
+            if (!base.isEmpty()) out.append(base + "/" + file);
+        }
+        if (!out.isEmpty()) return out;
     }
-    return {QStringLiteral("https://raw.githubusercontent.com/8555uuy/itsl3/main/") + file,
+    return {QStringLiteral("https://github.com/8555uuy/itsl3/releases/latest/download/") + file,
+            QStringLiteral("https://raw.githubusercontent.com/8555uuy/itsl3/main/") + file,
             QStringLiteral("https://cdn.jsdelivr.net/gh/8555uuy/itsl3@main/") + file};
 }
 
@@ -5144,6 +5150,36 @@ void Backend::fetchFeedUrl(const QStringList& urls, int index, const QString& fi
     });
 }
 
+void Backend::fetchAllFeeds(const QStringList& urls,
+                            std::function<void(const QList<QByteArray>&, const QString&)> done) {
+    if (urls.isEmpty()) {
+        done({}, QStringLiteral("无可用更新源"));
+        return;
+    }
+    auto results = std::make_shared<QList<QByteArray>>();
+    auto remaining = std::make_shared<int>(urls.size());
+    auto lastError = std::make_shared<QString>();
+    for (const QString& url : urls) {
+        QNetworkRequest request{QUrl(url)};
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+        request.setTransferTimeout(12000);
+        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        auto* reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [reply, results, remaining, lastError, done]() {
+            const QByteArray data = reply->readAll();
+            if (reply->error() == QNetworkReply::NoError && !data.isEmpty()) {
+                results->append(data);
+            } else {
+                *lastError = reply->error() == QNetworkReply::NoError ? QStringLiteral("返回内容为空") : reply->errorString();
+            }
+            reply->deleteLater();
+            --(*remaining);
+            if (*remaining == 0) done(*results, *lastError);
+        });
+    }
+}
+
 void Backend::checkForUpdates(bool manual) {
     if (m_updateDownloading) {
         if (manual) emit updateDialogRequested();
@@ -5167,8 +5203,8 @@ void Backend::checkForUpdates(bool manual) {
     m_updateBusy = true;
     m_updateStatus = "正在检查更新…";
     emit updateChanged();
-    fetchFeedUrl(feedUrls("update.json"), 0, {},
-                 [this, generation, manual](bool ok, const QByteArray& data, const QString& error) {
+    fetchAllFeeds(feedUrls("update.json"),
+                  [this, generation, manual](const QList<QByteArray>& payloads, const QString& fetchError) {
         if (generation != m_updateGeneration) return;
         m_updateBusy = false;
 
@@ -5177,16 +5213,23 @@ void Backend::checkForUpdates(bool manual) {
             emit updateChanged();
             if (manual) emit notice(m_updateStatus, true);
         };
-        if (!ok) {
-            fail(error);
+        QVariantList candidates;
+        QString lastParseError = fetchError;
+        for (const QByteArray& data : payloads) {
+            QVariantMap parsed;
+            QString parseError;
+            if (UpdateFeed::parseUpdateManifest(data, feedAllowsInsecure(), &parsed, &parseError)) {
+                candidates.append(parsed);
+            } else {
+                lastParseError = parseError;
+            }
+        }
+        if (candidates.isEmpty()) {
+            fail(lastParseError.isEmpty() ? QStringLiteral("网络不可用") : lastParseError);
             return;
         }
-        QVariantMap manifest;
-        QString parseError;
-        if (!UpdateFeed::parseUpdateManifest(data, feedAllowsInsecure(), &manifest, &parseError)) {
-            fail(parseError);
-            return;
-        }
+        // 多源择优：取所有可用源里版本最高的一份，任一镜像缓存旧版不会掩盖真实新版本
+        QVariantMap manifest = UpdateFeed::pickBestManifest(candidates);
 
         const QString current = appVersion();
         const QString latest = manifest.value("version").toString();

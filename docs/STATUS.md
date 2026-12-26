@@ -1,6 +1,6 @@
 # 实现状态
 
-## 当前版本：v1.2.1（2026-12-26）
+## 当前版本：v1.2.2（2026-12-26）
 
 当前仓库最新版本为 **v1.2.0**（程序内版本号 `1.2.0`，标签 `v1.2.0`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
 
@@ -28,6 +28,11 @@
 - **v0.5.1（2026-12-25）**：插件系统 Phase 3——`launch.hook` 权限开放 QML 启动钩子（`host.registerLaunchHook(fn)`，可注入 `jvmArgs`/`gameArgs`/`environment` 或返回 `cancelled` 拦截启动，接入 `GameLauncher::buildCommand` 对真实启动/命令预览/脚本导出同时生效，JS 抛错跳过不阻断游戏，禁用/卸载/覆盖安装立即注销钩子且插件常驻）；宿主权限从 4 项扩到 10 项（新增 `game.control`、`instances.open`、`mods.read`、`mods.manage`、`accounts.manage`、`launch.hook`）；官方签名插件源上架「快捷启动面板（quick-launch 1.0.1）」与「JVM 参数调优助手（jvm-tuner 1.0.1）」。
 
 ## 历史迭代详细记录（v0.2.0-beta 起）
+
+### v1.2.2 多源择优更新与自动化发布脚本
+- 修复 jsDelivr `@main` 分支缓存偶发停留在旧版 `update.json`（实测卡在 1.1.0）导致更新检查误判的问题：`checkForUpdates` 并发请求 GitHub Release 固定资产源（`releases/latest/download/update.json`）、raw 与 jsDelivr 三源，用 `UpdateFeed::pickBestManifest` 选出版本号最高的合法清单。
+- 新增 `scripts/release.py`（纯 Python 标准库，内置 RFC 8032 Ed25519 签名，零第三方依赖）与 `scripts/release.ps1` 封装：自动算 SHA-256 与签名、生成 `update.json`（含 zip 与便携 EXE 双字段）和公告、上传 Release 资产（含 `update.json`）、回下载验签、自动 purge jsDelivr 缓存并轮询回读三个源确认版本一致后才算发布完成。
+
 
 ### v1.2.1 便携单 EXE 与应用内手动选择更新
 - Windows 发布同时提供便携单 EXE（`itsl3-x.y.z-win64.exe`）与 zip。单 EXE 双击即运行，无安装/注册表/快捷方式；首次释放到 `%LOCALAPPDATA%\itsl3-portable\runtime\<tag>` 并写入外部 EXE 路径标记，后续启动直接拉起缓存中的程序。

@@ -427,6 +427,8 @@ private:
     void installPortableExeUpdate();
     void fetchFeedUrl(const QStringList& urls, int index, const QString& firstError,
                       std::function<void(bool, const QByteArray&, const QString&)> done);
+    void fetchAllFeeds(const QStringList& urls,
+                       std::function<void(const QList<QByteArray>&, const QString&)> done);
     QStringList settingIdList(const QString& key) const;
     void saveSettingIdList(const QString& key, const QStringList& ids);
     QString loaderVersionFor(const QString& instanceId, const QString& loader) const;

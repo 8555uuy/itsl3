@@ -94,6 +94,20 @@ bool parseUpdateManifest(const QByteArray& data, bool allowInsecure, QVariantMap
     return true;
 }
 
+QVariantMap pickBestManifest(const QVariantList& manifests) {
+    QVariantMap best;
+    for (const QVariant& item : manifests) {
+        const QVariantMap m = item.toMap();
+        const QString ver = m.value(QStringLiteral("version")).toString();
+        if (!itsl3::AppVersion::isValid(ver.toStdString())) continue;
+        if (best.isEmpty()
+            || itsl3::AppVersion::compareCore(ver.toStdString(), best.value(QStringLiteral("version")).toString().toStdString()) > 0) {
+            best = m;
+        }
+    }
+    return best;
+}
+
 QVariantMap selectPackage(const QVariantMap& info, bool preferExe, bool allowInsecure) {
     static const QRegularExpression hex64(QStringLiteral("^[0-9a-f]{64}$"));
     const QString exeUrl = info.value(QStringLiteral("exeDownloadUrl")).toString().trimmed();
