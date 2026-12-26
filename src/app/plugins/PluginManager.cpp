@@ -1,6 +1,7 @@
 #include "PluginManager.h"
 #include "PluginSecrets.h"
 #include "PluginMarketplace.h"
+#include "PluginCommands.h"
 #include "launch/LaunchHookRegistry.h"
 
 #include "itsl3/UpdateSignature.h"
@@ -8,9 +9,13 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QTimer>
+#include <QThread>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -35,6 +40,17 @@ void writeIniSetting(const QString& filePath, const QString& key, const QVariant
     s.setValue(key, value);
     s.sync();
 }
+
+struct InternalFsGuard {
+    int& counter;
+    qint64& suppressUntilMs;
+    InternalFsGuard(int& c, qint64& s) : counter(c), suppressUntilMs(s) { ++counter; }
+    ~InternalFsGuard() {
+        // inotify 事件异步投递：守卫析构后仍可能收到本次内部文件操作的迟到通知，冷却 1.2s 防止误触发热重载
+        suppressUntilMs = QDateTime::currentMSecsSinceEpoch() + 1200;
+        --counter;
+    }
+};
 
 const char* kOfficialPublicKeyHex = "b0b845445b126efdb6e13e6f1736dec7422096bc8f4dab764c3de89a076e9fdf";
 const qint64 kMaxDownloadBytes = 128LL * 1024 * 1024;
@@ -84,6 +100,7 @@ PluginManager::PluginManager(const QString& rootDir, const PluginHostServices& s
       m_aiHub(new PluginAiHub(m_services, m_services.settingsFilePath, this)),
       m_marketplace(new PluginMarketplace(m_rootDir, m_services.appVersion,
                                           [this]() { return m_plugins; }, this)) {
+    m_commandHub = new PluginCommandHub(this);
     QDir().mkpath(m_rootDir);
     QDir().mkpath(m_rootDir + QStringLiteral("/storage"));
     QDir().mkpath(m_rootDir + QStringLiteral("/packages"));
@@ -103,11 +120,23 @@ PluginManager::PluginManager(const QString& rootDir, const PluginHostServices& s
         if (m_marketplace) m_marketplace->notifyInstallFlowFinished(true);
     });
     m_developerMode = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/developerMode"), false).toBool();
+    m_autoReload = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/autoReload"), true).toBool();
+
+    m_fsWatcher = new QFileSystemWatcher(this);
+    m_reloadTimer = new QTimer(this);
+    m_reloadTimer->setSingleShot(true);
+    m_reloadTimer->setInterval(450);
+    connect(m_fsWatcher, &QFileSystemWatcher::directoryChanged, this, &PluginManager::handleWatchedDirChanged);
+    connect(m_fsWatcher, &QFileSystemWatcher::fileChanged, this, &PluginManager::handleWatchedFileChanged);
+    connect(m_reloadTimer, &QTimer::timeout, this, &PluginManager::flushAutoReloads);
+
     loadState();
     rescan();
 }
 
 QObject* PluginManager::marketplace() const { return m_marketplace; }
+QObject* PluginManager::commandHub() const { return m_commandHub; }
+
 
 void PluginManager::setDeveloperMode(bool enabled) {
     if (m_developerMode == enabled) return;
@@ -123,7 +152,163 @@ void PluginManager::setDeveloperMode(bool enabled) {
         : QStringLiteral("已关闭「开发者完全信任模式」，恢复按勾选权限运行"), !enabled);
 }
 
+void PluginManager::setAutoReload(bool enabled) {
+    if (m_autoReload == enabled) return;
+    m_autoReload = enabled;
+    writeIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/autoReload"), enabled);
+    if (!enabled) {
+        if (m_reloadTimer) m_reloadTimer->stop();
+        m_pendingReloadIds.clear();
+        m_rootRescanPending = false;
+        if (m_fsWatcher) {
+        m_fsWatcher->removePaths(m_fsWatcher->directories());
+        m_fsWatcher->removePaths(m_fsWatcher->files());
+    }
+    } else {
+        refreshWatches();
+    }
+    emit autoReloadChanged();
+}
+
+void PluginManager::refreshWatches() {
+    if (!m_fsWatcher || !m_autoReload) return;
+    const QDir root(m_rootDir);
+    QSet<QString> desiredDirs;
+    QSet<QString> desiredFiles;
+    desiredDirs.insert(root.absolutePath());
+
+    const QStringList pluginDirs = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& name : pluginDirs) {
+        if (name.startsWith(QLatin1Char('.')) || name == QLatin1String("storage")
+            || name == QLatin1String("packages") || name == QLatin1String("data")) continue;
+        if (!itsl3::PluginPackage::isValidPluginId(name)) continue;
+        const QString base = root.absoluteFilePath(name);
+        desiredDirs.insert(base);
+        QStringList frontier{base};
+        int dirBudget = 200;
+        int fileBudget = 2000;
+        for (int depth = 0; depth < 3 && !frontier.isEmpty(); ++depth) {
+            QStringList next;
+            for (const QString& dir : frontier) {
+                const QDir d(dir);
+                const QStringList files = d.entryList(QDir::Files | QDir::NoSymLinks, QDir::Name);
+                for (const QString& fname : files) {
+                    if (fname.startsWith(QLatin1Char('.')) || fname.endsWith(QLatin1String(".tmp"))
+                        || fname.endsWith(QLatin1String(".swp")) || fname.endsWith(QLatin1Char('~'))) continue;
+                    desiredFiles.insert(d.absoluteFilePath(fname));
+                    if (--fileBudget <= 0) break;
+                }
+                const QStringList subs = d.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+                for (const QString& sub : subs) {
+                    if (sub.startsWith(QLatin1Char('.')) || sub == QLatin1String("node_modules")
+                        || sub == QLatin1String("__pycache__")) continue;
+                    const QString full = QDir(dir).absoluteFilePath(sub);
+                    if (desiredDirs.contains(full)) continue;
+                    desiredDirs.insert(full);
+                    next.append(full);
+                    if (--dirBudget <= 0) break;
+                }
+                if (dirBudget <= 0 || fileBudget <= 0) break;
+            }
+            frontier = next;
+            if (dirBudget <= 0 || fileBudget <= 0) break;
+        }
+    }
+
+    const QStringList curDirs = m_fsWatcher->directories();
+    QStringList rmDirs;
+    for (const QString& p : curDirs) if (!desiredDirs.contains(p)) rmDirs.append(p);
+    if (!rmDirs.isEmpty()) m_fsWatcher->removePaths(rmDirs);
+    QStringList addDirs;
+    for (const QString& p : desiredDirs) if (!curDirs.contains(p)) addDirs.append(p);
+    if (!addDirs.isEmpty()) m_fsWatcher->addPaths(addDirs);
+
+    const QStringList curFiles = m_fsWatcher->files();
+    QStringList rmFiles;
+    for (const QString& p : curFiles) if (!desiredFiles.contains(p)) rmFiles.append(p);
+    if (!rmFiles.isEmpty()) m_fsWatcher->removePaths(rmFiles);
+    QStringList addFiles;
+    for (const QString& p : desiredFiles) if (!curFiles.contains(p) && QFileInfo::exists(p)) addFiles.append(p);
+    if (!addFiles.isEmpty()) m_fsWatcher->addPaths(addFiles);
+}
+
+void PluginManager::handleWatchedDirChanged(const QString& path) {
+    schedulePluginReloadForPath(path, true);
+}
+
+void PluginManager::handleWatchedFileChanged(const QString& path) {
+    schedulePluginReloadForPath(path, false);
+}
+
+void PluginManager::schedulePluginReloadForPath(const QString& path, bool fromRootDir) {
+    if (!m_autoReload || m_internalFsChanges > 0) return;
+    if (QDateTime::currentMSecsSinceEpoch() < m_suppressAutoReloadUntilMs) return;
+    const QString clean = QDir::cleanPath(path);
+    const QDir root(m_rootDir);
+    if (fromRootDir && clean == root.absolutePath()) {
+        m_rootRescanPending = true;
+        m_reloadTimer->start();
+        return;
+    }
+    for (const QVariant& v : m_plugins) {
+        const QVariantMap m = v.toMap();
+        if (!m.value(QStringLiteral("enabled")).toBool()) continue;
+        const QString id = m.value(QStringLiteral("id")).toString();
+        const QString dirPath = QDir::cleanPath(m_rootDir + QLatin1Char('/') + id);
+        if (clean == dirPath || clean.startsWith(dirPath + QLatin1Char('/'))) {
+            m_pendingReloadIds.insert(id);
+            m_reloadTimer->start();
+            return;
+        }
+    }
+}
+
+void PluginManager::flushAutoReloads() {
+    if (!m_autoReload || m_internalFsChanges > 0) return;
+    if (QDateTime::currentMSecsSinceEpoch() < m_suppressAutoReloadUntilMs) return;
+    const bool needRescan = m_rootRescanPending;
+    m_rootRescanPending = false;
+    const QStringList ids = m_pendingReloadIds.values();
+    m_pendingReloadIds.clear();
+
+    {
+        InternalFsGuard fsGuard(m_internalFsChanges, m_suppressAutoReloadUntilMs);
+        if (needRescan) rescan();
+        QStringList reloadedNames;
+        int count = 0;
+        for (const QString& id : ids) {
+            bool enabled = false;
+            QString name = id;
+            for (const QVariant& v : m_plugins) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("id")).toString() == id) {
+                    enabled = m.value(QStringLiteral("enabled")).toBool();
+                    name = m.value(QStringLiteral("name")).toString();
+                    break;
+                }
+            }
+            if (!enabled) continue;
+            reloadPlugin(id);
+            ++count;
+            reloadedNames.append(name);
+        }
+        if (count > 0) {
+            m_autoReloadCount += count;
+            emit autoReloadCountChanged();
+            emit noticeRequested(count == 1
+                ? QStringLiteral("插件「%1」源码已变更，已自动热重载").arg(reloadedNames.first())
+                : QStringLiteral("已自动热重载 %1 个发生变更的插件").arg(count), false);
+        }
+    }
+    refreshWatches();
+}
+
 PluginManager::~PluginManager() {
+    if (m_reloadTimer) m_reloadTimer->stop();
+    if (m_fsWatcher) {
+        m_fsWatcher->removePaths(m_fsWatcher->directories());
+        m_fsWatcher->removePaths(m_fsWatcher->files());
+    }
     for (auto* rt : m_jsRuntimes) rt->stop();
     qDeleteAll(m_jsRuntimes);
     m_jsRuntimes.clear();
@@ -211,7 +396,7 @@ void PluginManager::syncJsRuntimes() {
         auto* rt = new PluginRuntime(dirPath, manifest, grantedPermissionsFor(id),
                                      storageFilePath(id), m_services, m_services.launchHooks,
                                      m_eventHub, m_serviceHub, bridge, nullptr,
-                                     dataDirPath(id), m_uiHub, m_aiHub);
+                                     dataDirPath(id), m_uiHub, m_aiHub, m_commandHub);
         connect(rt, &PluginRuntime::noticeRequested, this, &PluginManager::noticeRequested);
         connect(rt, &PluginRuntime::navigateRequested, this, &PluginManager::navigateRequested);
         connect(rt, &PluginRuntime::circuitBreakerTripped, this,
@@ -239,6 +424,8 @@ QObject* PluginManager::contextApiForPlugin(const QString& id) {
 
 void PluginManager::reloadPlugin(const QString& id) {
     if (!itsl3::PluginPackage::isValidPluginId(id)) return;
+    InternalFsGuard fsGuard(m_internalFsChanges, m_suppressAutoReloadUntilMs);
+    m_pendingReloadIds.remove(id);
     m_trippedPlugins.remove(id);
     emit runtimeErrorsChanged();
     clearRuntimeError(id);
@@ -469,6 +656,7 @@ void PluginManager::rescan() {
     emit pagePluginsChanged();
     rebuildOfficialList();
     if (m_marketplace) m_marketplace->refreshInstalledState();
+    if (m_autoReload) refreshWatches();
 }
 
 QVariantMap PluginManager::enrichPreview(const itsl3::PluginPackage::InspectResult& inspected) {
@@ -580,6 +768,7 @@ void PluginManager::installLocalPluginPackage(const QString& packagePath) {
 }
 
 QVariantMap PluginManager::installPluginPackage(const QString& packagePath, const QVariantList& grantedPermissions) {
+    InternalFsGuard fsGuard(m_internalFsChanges, m_suppressAutoReloadUntilMs);
     const QString localPath = localPathFromInput(packagePath);
     const QString appVersion = m_services.appVersion;
     const auto inspected = itsl3::PluginPackage::inspectPackage(localPath, appVersion);
@@ -704,6 +893,7 @@ void PluginManager::setPluginEnabled(const QString& id, bool enabled) {
 }
 
 bool PluginManager::uninstallPlugin(const QString& id) {
+    InternalFsGuard fsGuard(m_internalFsChanges, m_suppressAutoReloadUntilMs);
     if (!itsl3::PluginPackage::isValidPluginId(id)) return false;
     const QString dirPath = m_rootDir + QLatin1Char('/') + id;
     if (QFileInfo(dirPath).isSymLink()) return false;

@@ -20,6 +20,9 @@
 
 
 class PluginMarketplace;
+class PluginCommandHub;
+class QFileSystemWatcher;
+class QTimer;
 
 /// QML 插件运行时管理器：扫描/安装/启停/卸载 .itslpack 插件、
 /// 持久化用户批准的权限与启用状态、拉取官方 plugins.json 并校验 Ed25519 签名。
@@ -39,6 +42,9 @@ class PluginManager : public QObject {
     Q_PROPERTY(bool installBusy READ installBusy NOTIFY installBusyChanged)
     Q_PROPERTY(QString appVersionString READ appVersionString CONSTANT)
     Q_PROPERTY(bool developerMode READ developerMode NOTIFY developerModeChanged)
+    Q_PROPERTY(bool autoReload READ autoReload NOTIFY autoReloadChanged)
+    Q_PROPERTY(int autoReloadCount READ autoReloadCount NOTIFY autoReloadCountChanged)
+    Q_PROPERTY(QObject* commandHub READ commandHub CONSTANT)
 
 public:
     explicit PluginManager(const QString& rootDir, const PluginHostServices& services = {}, QObject* parent = nullptr);
@@ -58,6 +64,9 @@ public:
     bool installBusy() const { return m_installBusy; }
     QString appVersionString() const { return m_services.appVersion; }
     bool developerMode() const { return m_developerMode; }
+    bool autoReload() const { return m_autoReload; }
+    int autoReloadCount() const { return m_autoReloadCount; }
+    QObject* commandHub() const;
 
     QString rootDir() const { return m_rootDir; }
 
@@ -85,6 +94,7 @@ public:
     Q_INVOKABLE void installOfficialPlugin(const QString& id);
     Q_INVOKABLE void openPluginsFolder();
     Q_INVOKABLE void setDeveloperMode(bool enabled);
+    Q_INVOKABLE void setAutoReload(bool enabled);
     Q_INVOKABLE void navigateToManager() { emit navigateRequested(QStringLiteral("plugins")); }
 
     Q_INVOKABLE QVariantList permissionCatalog() const { return itsl3::PluginPackage::permissionCatalog(); }
@@ -97,6 +107,8 @@ signals:
     void registryChanged();
     void installBusyChanged();
     void developerModeChanged();
+    void autoReloadChanged();
+    void autoReloadCountChanged();
 
     void noticeRequested(const QString& message, bool error);
     void navigateRequested(const QString& pageId);
@@ -126,6 +138,11 @@ private:
     void stopJsRuntime(const QString& id);
     QVariant getPluginConfigValue(const QString& id, const QString& key, const QVariant& fallback) const;
     QJsonObject configSchemaForPlugin(const QString& id) const;
+    void refreshWatches();
+    void handleWatchedDirChanged(const QString& path);
+    void handleWatchedFileChanged(const QString& path);
+    void schedulePluginReloadForPath(const QString& path, bool fromRootDir);
+    void flushAutoReloads();
 
     QString m_rootDir;
     PluginHostServices m_services;
@@ -142,6 +159,15 @@ private:
     PluginUiHub* m_uiHub = nullptr;
     PluginMarketplace* m_marketplace = nullptr;
     PluginAiHub* m_aiHub = nullptr;
+    PluginCommandHub* m_commandHub = nullptr;
+    QFileSystemWatcher* m_fsWatcher = nullptr;
+    QTimer* m_reloadTimer = nullptr;
+    QSet<QString> m_pendingReloadIds;
+    bool m_rootRescanPending = false;
+    int m_internalFsChanges = 0;
+    qint64 m_suppressAutoReloadUntilMs = 0;
+    bool m_autoReload = true;
+    int m_autoReloadCount = 0;
     QVariantMap m_trippedPlugins; // 插件 id -> 熔断原因（保留 enabled=true，但停止后台运行时直至用户恢复）
     QSet<QString> m_suspendingPages;
 

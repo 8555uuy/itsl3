@@ -1,5 +1,18 @@
 # 验证记录
 
+## v1.1.0 验证（2026-12-26）
+
+- 应用图标：
+  - 根因：仓库此前无任何 `.ico`/`.rc` 或 `windowIcon` 设置，Windows 任务栏与窗口左上角显示系统默认空白图标。
+  - 排坑：按 `BrandMark` 路径渲染图标后，在 Xvfb/xcb 下发现 `_NET_WM_ICON` 属性存在但像素数组为空——Qt `QXcbWindow::setWindowIcon` 生成的 `2+256*256=65538` 个 CARDINAL 超过 X11 默认单请求上限 65536。改为 `QIcon::addFile` 组装 16/24/32/48/64/128 六档多尺寸图标后，实测 `_NET_WM_ICON` 成功写入（长度约 17016 字符）。
+  - Windows 端：`resources/itsl3.rc` 嵌入多尺寸 `icon.ico`，交叉编译后 `objdump -h` 确认 `.rsrc` 段约 34KB 非空；`main.cpp` 启动与 `objectCreated` 均设置多尺寸 `QIcon`。
+- 插件 API 与自动热重载测试（`PluginV1Tests` 第 7 节新增断言）：
+  - `ctx.commands.register` 返回 disposer、命令执行返回正确结果（20+22=42）、disposer 注销后列表清空；同名命令在旧实例热重载后自动注销不冲突。
+  - `ctx.clipboard` 写入/读取正常（测试宿主切为 `QGuiApplication` + `QT_QPA_PLATFORM=offscreen`，并为 Scope 加非 GUI 环境空指针保护）。测试插件脚本须以 `apply(ctx)` 导出。
+  - `QFileSystemWatcher` 排坑：仅监听目录不会收到目录内**文件内容修改**事件（Qt 目录 watch 只报子项增删/重命名），补充逐文件 watch 后修改 `main.js` 450ms 防抖自动触发重载，JS 上下文指针变更且命令输出由 `v1` 变为 `v2`；关闭自动热重载后改文件不触发（仍为 `v2`），手动 `reloadPlugin` 后变 `v3`；卸载插件后命令从全局中枢移除；开关状态跨实例持久化。
+- 本机 Release `ctest` 8/8 全部通过；`qmllint` 无真实 Error（Qt 6.4 `ApplicationWindow` 无 QML `icon` 属性，已移除，统一走 C++ `window->setIcon`）。
+- Xvfb + xdotool 实机验证：`Ctrl+K` 打开命令面板（右上角 `×` 正常）、输入 `nav:plugins` 回车跳转「插件管理」、自动热重载开关卡片正常显示为开启、点击面板 `×` 后窗口像素级恢复至无弹窗状态。
+
 ## v1.0.3 验证（2026-12-26）
 
 - 用户请求实进房间 `U/YY31-06DH-RWG5-ABBV`（房主 hg，核心 v0.4.2）：
@@ -271,3 +284,8 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 发布物核验（Release `v0.5.1`，commit `12155ae`）：
   - `itsl3-0.5.1-win64.zip`：45,101,892 字节，SHA-256 `589f8cda3518f261ca8d466241c1cf81edac73d924198f7547075d21324dc802`；回下线上包校验 SHA-256 与 Ed25519 detached 签名通过，`update.json` 版本 `0.5.1` 一致。
   - `itsl3-0.5.1-linux64.tar.gz`：32,586,995 字节，SHA-256 `52aa8eaf3aad39c9a77a3889a04e853d2bea2a3e0d9a2345cd856e09398f897c`；顶层目录 `itsl3/`，启动脚本 `./itsl3/itsl3.sh`。
+
+### 发布前稳定性加固
+- 修复覆盖安装测试偶发失败：`ctxBeforeOverwrite` 改用 `QPointer` 验证旧实例确已销毁（裸地址比较会受 tcache 堆地址复用误判）。
+- `InternalFsGuard` 释放时设置 1.2s 自动热重载冷却窗口，拦截安装/卸载/重载完成后异步投递的 inotify 迟到通知，避免内部安装后被多自动重载一次。
+- 修复后连续运行 `itsl3_plugin_tests` 20 轮零失败，完整 `ctest` 8/8 通过。

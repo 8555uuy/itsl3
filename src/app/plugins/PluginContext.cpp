@@ -3,6 +3,7 @@
 #include "PluginAiScope.h"
 #include "PluginCordisBridge.h"
 #include "PluginServerScope.h"
+#include "PluginCommands.h"
 #include "PluginCrashScope.h"
 #include "PluginFileScope.h"
 #include "PluginNetScope.h"
@@ -85,7 +86,7 @@ PluginContext::PluginContext(const QString& pluginId, const QVariantMap& pluginI
                              const std::function<QVariant(const QString&, const QVariant&)>& configGet,
                              const std::function<bool(const QString&, const QVariant&)>& configSet,
                              const std::function<QVariantMap()>& configAll,
-                             QObject* parent, PluginUiHub* uiHub, const QString& dataDir, PluginAiHub* aiHub)
+                             QObject* parent, PluginUiHub* uiHub, const QString& dataDir, PluginAiHub* aiHub, PluginCommandHub* commandHub)
     : QObject(parent), m_pluginId(pluginId), m_pluginInfo(pluginInfo),
       m_grantedPermissions(grantedPermissions), m_hostApi(hostApi), m_engine(engine),
       m_eventHub(eventHub), m_serviceHub(serviceHub) {
@@ -108,6 +109,8 @@ PluginContext::PluginContext(const QString& pluginId, const QVariantMap& pluginI
     m_crashScope = new PluginCrashScope(this, this);
     m_cordisBridge = new PluginCordisBridge(this, this);
     m_serverScope = new PluginServerScope(this, this);
+    m_commandScope = new PluginCommandScope(this, commandHub, this);
+    m_clipboardScope = new PluginClipboardScope(this);
 }
 
 
@@ -124,6 +127,8 @@ QObject* PluginContext::secrets() const { return m_secretsScope; }
 QObject* PluginContext::crash() const { return m_crashScope; }
 QObject* PluginContext::cordis() const { return m_cordisBridge; }
 QObject* PluginContext::server() const { return m_serverScope; }
+QObject* PluginContext::commands() const { return m_commandScope; }
+QObject* PluginContext::clipboard() const { return m_clipboardScope; }
 
 PluginContext::~PluginContext() {
     if (!m_disposed) dispose();

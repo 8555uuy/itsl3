@@ -8,6 +8,9 @@
 #include <QJSEngine>
 #include <QPointer>
 #include <QThread>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QCoreApplication>
 #include <QUuid>
 
 namespace {
@@ -272,4 +275,18 @@ QVariant PluginServiceProxy::call(const QString& method, const QVariantList& arg
     const QVariant ret = m_hub->call(m_serviceName, method, args, &err);
     if (!err.isEmpty()) m_context->reportScriptError(QStringLiteral("services[%1].call").arg(m_serviceName), err);
     return ret;
+}
+
+bool PluginClipboardScope::writeText(const QString& text) const {
+    if (!qobject_cast<QGuiApplication*>(QCoreApplication::instance())) return false;
+    auto* cb = QGuiApplication::clipboard();
+    if (!cb) return false;
+    cb->setText(text);
+    return true;
+}
+
+QString PluginClipboardScope::readText() const {
+    if (!qobject_cast<QGuiApplication*>(QCoreApplication::instance())) return {};
+    auto* cb = QGuiApplication::clipboard();
+    return cb ? cb->text() : QString();
 }

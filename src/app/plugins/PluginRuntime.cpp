@@ -24,11 +24,11 @@ PluginRuntime::PluginRuntime(const QString& pluginDir, const itsl3::PluginManife
                              const PluginHostServices& hostServices,
                              LaunchHookRegistry* hooks, PluginEventHub* eventHub, PluginServiceHub* serviceHub,
                              const ConfigBridge& configBridge, QObject* parent,
-                             const QString& dataDir, PluginUiHub* uiHub, PluginAiHub* aiHub)
+                             const QString& dataDir, PluginUiHub* uiHub, PluginAiHub* aiHub, PluginCommandHub* commandHub)
     : QObject(parent), m_pluginDir(pluginDir), m_manifest(manifest),
       m_grantedPermissions(grantedPermissions), m_storageFilePath(storageFilePath),
       m_dataDir(dataDir), m_hostServices(hostServices), m_hooks(hooks),
-      m_eventHub(eventHub), m_serviceHub(serviceHub), m_uiHub(uiHub), m_aiHub(aiHub), m_configBridge(configBridge) {}
+      m_eventHub(eventHub), m_serviceHub(serviceHub), m_uiHub(uiHub), m_aiHub(aiHub), m_commandHub(commandHub), m_configBridge(configBridge) {}
 
 PluginRuntime::~PluginRuntime() {
     stop();
@@ -76,7 +76,7 @@ bool PluginRuntime::start(QString* error) {
     m_context = new PluginContext(m_manifest.id, pluginInfo, m_grantedPermissions, m_hostApi, m_engine,
                                   m_hooks, m_eventHub, m_serviceHub,
                                   m_configBridge.get, m_configBridge.set, m_configBridge.all,
-                                  nullptr, m_uiHub, m_dataDir, m_aiHub);
+                                  nullptr, m_uiHub, m_dataDir, m_aiHub, m_commandHub);
     connect(m_context, &PluginContext::noticeRequested, this, &PluginRuntime::noticeRequested);
     connect(m_context, &PluginContext::navigateRequested, this, &PluginRuntime::navigateRequested);
     connect(m_context, &PluginContext::scriptError, this, [this](const QString& detail) {

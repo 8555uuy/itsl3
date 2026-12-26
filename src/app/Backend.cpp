@@ -61,7 +61,7 @@ QString cachedProjectIconUrl(const QVariantMap& resultsByKind, const QString& pr
 } // namespace
 
 namespace {
-const char* kUserAgent = "itsl3/1.0.3 (https://github.com/8555uuy/itsl3)";
+const char* kUserAgent = "itsl3/1.1.0 (https://github.com/8555uuy/itsl3)";
 const char* kRepoReleasesUrl = "https://github.com/8555uuy/itsl3/releases";
 
 QString sanitizeFileName(const QString& raw) {
@@ -1434,7 +1434,7 @@ bool Backend::exportModpack(const QString& id, const QString& outputDir, const Q
         return false;
     }
     const QString instanceRoot = instanceRunDir(id);
-    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.0.3") : packVersion.trimmed();
+    const QString version = packVersion.trimmed().isEmpty() ? QStringLiteral("1.1.0") : packVersion.trimmed();
     const bool wantOptions = options.value("options", false).toBool();
     const bool wantMods = options.value("mods", true).toBool();
     const bool wantModsDisabled = options.value("modsDisabled", false).toBool();
@@ -3338,7 +3338,7 @@ void Backend::openFeedback(const QString& title, const QString& type,
     }
     QString body = "## 问题类型\n" + type + "\n\n## 问题描述\n" + description + "\n\n## 复现步骤\n" + steps;
     if (includeEnvironment) {
-        body += "\n\n## 环境信息\n- itsl3: 1.0.3\n- OS: " + QSysInfo::prettyProductName()
+        body += "\n\n## 环境信息\n- itsl3: 1.1.0\n- OS: " + QSysInfo::prettyProductName()
                 + "\n- 数据目录: " + AppPaths::dataRoot() + "\n\n日志请脱敏后另行附加。";
     }
     QString repo = setting("feedback/repository", "https://github.com/8555uuy/itsl3").toString();

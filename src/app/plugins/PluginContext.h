@@ -32,6 +32,8 @@ class PluginSecretsScope;
 class PluginCrashScope;
 class PluginCordisBridge;
 class PluginServerScope;
+class PluginCommandHub;
+class PluginCommandScope;
 
 /// 暴露给插件 main.js 的 ctx 上下文（Cordis 风格）。
 /// 所有经 ctx 注册的副作用（钩子、事件订阅、服务提供、界面、子进程、网络任务与自定义清理）
@@ -54,6 +56,8 @@ class PluginContext : public QObject {
     Q_PROPERTY(QObject* crash READ crash CONSTANT)
     Q_PROPERTY(QObject* cordis READ cordis CONSTANT)
     Q_PROPERTY(QObject* server READ server CONSTANT)
+    Q_PROPERTY(QObject* commands READ commands CONSTANT)
+    Q_PROPERTY(QObject* clipboard READ clipboard CONSTANT)
     Q_PROPERTY(bool disposed READ isDisposed NOTIFY disposedChanged)
 
 public:
@@ -70,7 +74,7 @@ public:
                   QObject* parent = nullptr,
                   PluginUiHub* uiHub = nullptr,
                   const QString& dataDir = QString(),
-                  PluginAiHub* aiHub = nullptr);
+                  PluginAiHub* aiHub = nullptr, PluginCommandHub* commandHub = nullptr);
     ~PluginContext() override;
 
     QString pluginId() const { return m_pluginId; }
@@ -92,6 +96,8 @@ public:
     QObject* crash() const;
     QObject* cordis() const;
     QObject* server() const;
+    QObject* commands() const;
+    QObject* clipboard() const;
 
     QJSEngine* engine() const { return m_engine; }
     PluginEventHub* eventHub() const { return m_eventHub; }
@@ -185,6 +191,8 @@ private:
     PluginCrashScope* m_crashScope = nullptr;
     PluginCordisBridge* m_cordisBridge = nullptr;
     PluginServerScope* m_serverScope = nullptr;
+    PluginCommandScope* m_commandScope = nullptr;
+    PluginClipboardScope* m_clipboardScope = nullptr;
     PluginEventHub* m_eventHub = nullptr;
     PluginServiceHub* m_serviceHub = nullptr;
 };

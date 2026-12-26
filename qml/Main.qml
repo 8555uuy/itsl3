@@ -234,6 +234,12 @@ ApplicationWindow {
         return account && account.avatarFile ? account.avatarFile : ""
     }
 
+    Shortcut {
+        sequences: ["Ctrl+K", "Ctrl+Shift+P"]
+        context: Qt.WindowShortcut
+        onActivated: commandPalette.openPalette()
+    }
+
     function showNotice(message, error) {
         showActionNotice(message, error, [])
     }
@@ -519,6 +525,32 @@ ApplicationWindow {
                         }
                     }
 
+
+                    Rectangle {
+                        implicitHeight: 34
+                        implicitWidth: cmdPillRow.implicitWidth + 20
+                        radius: 9
+                        color: cmdPillArea.containsMouse ? Qt.alpha(theme.accent, theme.dark ? 0.2 : 0.1) : theme.field
+                        border.width: 1
+                        border.color: theme.border
+                        RowLayout {
+                            id: cmdPillRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Icon { size: 15; name: "terminal"; color: theme.mutedText }
+                            Text { text: "命令"; color: theme.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            Text { text: "Ctrl+K"; color: theme.mutedText; font.pixelSize: 10 }
+                        }
+                        MouseArea {
+                            id: cmdPillArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: commandPalette.openPalette()
+                        }
+                        ToolTip.visible: cmdPillArea.containsMouse
+                        ToolTip.text: "打开命令面板（Ctrl+K），执行内置操作与插件命令"
+                    }
 
                     Rectangle {
                         id: updatePill
@@ -939,6 +971,32 @@ ApplicationWindow {
     Connections {
         target: backend.pluginManager
         function onPluginInstallPreviewReady(preview) { globalPluginInstallDialog.openPreview(preview) }
+    }
+
+    CommandPaletteDialog {
+        id: commandPalette
+        theme: window.themePalette
+        onActionRequested: function (actionId) {
+            if (actionId.indexOf("nav:") === 0) {
+                window.navigateTo(actionId.slice(4))
+            } else if (actionId === "plugins:openFolder") {
+                backend.pluginManager.openPluginsFolder()
+            } else if (actionId === "plugins:refreshMarket") {
+                backend.pluginManager.refreshOfficialRegistry()
+                window.showNotice("正在刷新官方插件市场清单…", false)
+            } else if (actionId === "plugins:reloadAll") {
+                const list = backend.pluginManager.plugins || []
+                let count = 0
+                for (let i = 0; i < list.length; ++i) {
+                    if (list[i].enabled) {
+                        backend.pluginManager.reloadPlugin(list[i].id)
+                        count++
+                    }
+                }
+                window.showNotice(count > 0 ? ("已重新加载 " + count + " 个已启用插件") : "当前没有已启用的插件", false)
+            }
+        }
+        onCommandExecuted: function (message, error) { window.showNotice(message, error) }
     }
 
     AiConfirmDialog {

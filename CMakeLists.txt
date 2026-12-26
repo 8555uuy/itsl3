@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(itsl3 VERSION 1.0.3 LANGUAGES C CXX)
+project(itsl3 VERSION 1.1.0 LANGUAGES C CXX)
 
 option(ITSL3_BUILD_APP "Build the Qt/QML desktop application" ON)
 set(ITSL3_PLUGIN_RUNTIME_SOURCES
@@ -8,6 +8,7 @@ set(ITSL3_PLUGIN_RUNTIME_SOURCES
     src/app/plugins/PluginSecrets.h src/app/plugins/PluginSecrets.cpp
     src/app/plugins/PluginHubs.h src/app/plugins/PluginHubs.cpp
     src/app/plugins/PluginCoreScopes.h src/app/plugins/PluginCoreScopes.cpp
+    src/app/plugins/PluginCommands.h src/app/plugins/PluginCommands.cpp
     src/app/plugins/PluginContext.h src/app/plugins/PluginContext.cpp
     src/app/plugins/PluginRuntime.h src/app/plugins/PluginRuntime.cpp
     src/app/plugins/PluginNetScope.h src/app/plugins/PluginNetScope.cpp
@@ -160,7 +161,23 @@ if(ITSL3_BUILD_APP)
         src/app/Backend.h src/app/Backend.cpp
         src/app/UpdateFeed.h src/app/UpdateFeed.cpp
     )
-    target_include_directories(itsl3 PRIVATE src/app third_party/miniz)
+    target_include_directories(itsl3 PRIVATE src/app third_party/miniz ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+    if(WIN32)
+        target_sources(itsl3 PRIVATE resources/itsl3.rc)
+        set_source_files_properties(resources/itsl3.rc PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.ico")
+    endif()
+    qt_add_resources(itsl3 "app_icon"
+        PREFIX "/appicon"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        FILES
+            resources/app-icon-16.png
+            resources/app-icon-24.png
+            resources/app-icon-32.png
+            resources/app-icon-48.png
+            resources/app-icon-64.png
+            resources/app-icon-128.png
+    )
     # 版本号从 project() 注入，避免 main.cpp 硬编码后忘记随版本更新
     target_compile_definitions(itsl3 PRIVATE ITSL3_VERSION="${PROJECT_VERSION}")
     target_link_libraries(itsl3 PRIVATE
@@ -207,6 +224,7 @@ if(ITSL3_BUILD_APP)
             qml/components/AppSwitch.qml
             qml/components/Badge.qml
             qml/components/BrandMark.qml
+            qml/components/CommandPaletteDialog.qml
             qml/components/GameIcon.qml
             qml/components/GlassShatter.qml
             qml/components/WindowButton.qml

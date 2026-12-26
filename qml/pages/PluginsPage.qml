@@ -417,6 +417,47 @@ Item {
                         }
                     }
 
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: arRow.implicitHeight + 20
+                        radius: 10
+                        color: root.theme.field
+                        RowLayout {
+                            id: arRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 10
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                RowLayout {
+                                    spacing: 8
+                                    Text { text: "源码改动自动热重载"; color: root.theme.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                    Badge {
+                                        palette: root.theme
+                                        visible: backend.pluginManager.autoReloadCount > 0
+                                        text: "已自动重载 " + backend.pluginManager.autoReloadCount + " 次"
+                                        tone: "accent"
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "开启后监听插件代码目录，保存 main.js / plugin.json / 页面文件约半秒后自动重载对应插件（会自动重启其后台运行时与子进程）"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            AppSwitch {
+                                palette: root.theme
+                                checked: backend.pluginManager.autoReload
+                                onToggled: backend.pluginManager.setAutoReload(checked)
+                            }
+                        }
+                    }
+
                     Callout {
                         Layout.fillWidth: true
                         palette: root.theme

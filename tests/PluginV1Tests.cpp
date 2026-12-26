@@ -1,6 +1,10 @@
 #include "PluginV1Tests.h"
+#include <QPointer>
 
 #include "plugins/PluginContext.h"
+#include "plugins/PluginCommands.h"
+#include <QJSEngine>
+#include <QJSValue>
 #include "plugins/PluginHttpServer.h"
 #include "plugins/PluginManager.h"
 #include "plugins/PluginMarketplace.h"
@@ -672,11 +676,13 @@ function apply(ctx) {
         vcheck(previewGoodSeen && isPluginInstalled(mgr, QStringLiteral("market-demo")) && installedInMarket(),
                QString("市场一键安装流程端到端完成且市场列表同步显示已安装状态 (preview=%1, installed=%2, inMarket=%3)").arg(previewGoodSeen).arg(isPluginInstalled(mgr, QStringLiteral("market-demo"))).arg(installedInMarket()), failures);
 
-        QObject* ctxBeforeOverwrite = mgr.contextApiForPlugin(QStringLiteral("market-demo"));
+        QPointer<QObject> ctxBeforeOverwrite(mgr.contextApiForPlugin(QStringLiteral("market-demo")));
+        const bool hadCtxBeforeOverwrite = !ctxBeforeOverwrite.isNull();
         QVariantMap overwriteRes = mgr.installPluginPackage(demoZip, QVariantList{QStringLiteral("network.listen")});
         QObject* ctxAfterOverwrite = mgr.contextApiForPlugin(QStringLiteral("market-demo"));
-        vcheck(overwriteRes.value(QStringLiteral("ok")).toBool() && ctxBeforeOverwrite
-               && ctxAfterOverwrite && ctxAfterOverwrite != ctxBeforeOverwrite,
+        // 旧对象必须已销毁（QPointer 置空）且存在新实例；不能比裸地址（堆分配器可能复用刚释放的地址）
+        vcheck(overwriteRes.value(QStringLiteral("ok")).toBool() && hadCtxBeforeOverwrite
+               && ctxBeforeOverwrite.isNull() && ctxAfterOverwrite,
                "覆盖安装插件包后旧 JS 运行时被销毁并以新实例重建", failures);
 
         market->installPlugin(QStringLiteral("bad-sign"));
@@ -741,4 +747,131 @@ function apply(ctx) {
             vcheck(localHooks.isEmpty(), "jvm-tuner 停用后启动钩子自动清理", failures);
         }
     }
+
+    // ==================== 7. v1.1.0：ctx.commands 命令系统、ctx.clipboard 与文件监听自动热重载 ====================
+    {
+        PluginEventHub evHub;
+        PluginServiceHub svcHub;
+        LaunchHookRegistry hooks;
+        PluginUiHub uiHub;
+        const QByteArray js =
+            "module.exports = { apply: function (ctx) {\n"
+            "  var disposeAdd = ctx.commands.register('math.add', function(a, b) { return a + b; }, { title: '加法', description: '两数相加' });\n"
+            "  var listed = ctx.commands.list();\n"
+            "  var sum = ctx.commands.execute('math.add', [20, 22]);\n"
+            "  var isFn = (typeof disposeAdd === 'function');\n"
+            "  disposeAdd();\n"
+            "  var afterDisposeCount = ctx.commands.list().length;\n"
+            "  var clipOk = ctx.clipboard.writeText('itsl3-clip-1.1');\n"
+            "  var clip = ctx.clipboard.readText();\n"
+            "  module.exports.__cmdResult = { clipOk: clipOk, isFn: isFn, listedLen: listed.length, sum: sum, after: afterDisposeCount, clip: clip, title: (listed[0] ? listed[0].title : '') };\n"
+            " } };\n";
+        const JsPluginSpec spec = makeJsPlugin(workRoot + QStringLiteral("/cmd-src-parent"), QStringLiteral("cmd-scope"), {},
+                                               js, QStringLiteral("1.0.0"));
+        vcheck(spec.ok, "commands/clipboard 测试插件 manifest 生成成功", failures);
+        PluginHostServices hsvc;
+        hsvc.appVersion = QStringLiteral("1.1.0");
+        {
+            PluginRuntime rt(spec.dir, spec.manifest, {}, workRoot + QStringLiteral("/cmd-scope-st.json"), hsvc,
+                             &hooks, &evHub, &svcHub, {}, nullptr, workRoot + QStringLiteral("/cmd-scope-data"), &uiHub);
+            QString startErr;
+            const bool cmdStarted = rt.start(&startErr);
+            vcheck(cmdStarted, QString("ctx.commands/ctx.clipboard 插件启动成功: ") + startErr, failures);
+            QVariantMap r;
+            if (cmdStarted && rt.context() && rt.context()->engine()) {
+                const QJSValue modExports = rt.context()->engine()->globalObject().property("module").property("exports");
+                r = modExports.property("__cmdResult").toVariant().toMap();
+            }
+            vcheck(r.value(QStringLiteral("isFn")).toBool()
+                   && r.value(QStringLiteral("listedLen")).toInt() == 1
+                   && r.value(QStringLiteral("sum")).toInt() == 42
+                   && r.value(QStringLiteral("after")).toInt() == 0
+                   && r.value(QStringLiteral("title")).toString() == QStringLiteral("加法"),
+                   QString("ctx.commands register/execute/disposer 生命周期正确: ") + QString::fromUtf8(QJsonDocument::fromVariant(r).toJson(QJsonDocument::Compact)), failures);
+            vcheck(r.value(QStringLiteral("clipOk")).toBool() && r.value(QStringLiteral("clip")).toString() == QStringLiteral("itsl3-clip-1.1"),
+                   "ctx.clipboard 写入与读取剪贴板文本正常", failures);
+            rt.stop();
+        }
+    }
+
+    {
+        const QString mgrRoot = workRoot + QStringLiteral("/hot-reload-mgr-root");
+        const QString iniPath = workRoot + QStringLiteral("/hot-reload-settings.ini");
+        QDir(mgrRoot).removeRecursively();
+        QFile::remove(iniPath);
+
+        const QString id = QStringLiteral("auto-reload");
+        const QString pdir = mgrRoot + QLatin1Char('/') + id;
+        const QJsonObject manifest{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), QStringLiteral("自动热重载测试")},
+            {QStringLiteral("version"), QStringLiteral("1.0.0")},
+            {QStringLiteral("author"), QStringLiteral("test")},
+            {QStringLiteral("description"), QStringLiteral("hot reload")},
+            {QStringLiteral("main"), QStringLiteral("main.js")},
+            {QStringLiteral("minAppVersion"), QStringLiteral("1.0.0")},
+            {QStringLiteral("permissions"), QJsonArray()},
+        };
+        writeTextFile(pdir + QStringLiteral("/plugin.json"), QJsonDocument(manifest).toJson(QJsonDocument::Compact));
+        auto scriptFor = [](const QByteArray& tag) {
+            return QByteArray("module.exports = { apply: function(ctx) { ctx.commands.register('auto.ping', function() { return '")
+                + tag + QByteArray("'; }); } };\n");
+        };
+        writeTextFile(pdir + QStringLiteral("/main.js"), scriptFor("v1"));
+
+        PluginHostServices msvc;
+        msvc.appVersion = QStringLiteral("1.1.0");
+        msvc.settingsFilePath = iniPath;
+        {
+            PluginManager mgr(mgrRoot, msvc);
+            auto* hub = qobject_cast<PluginCommandHub*>(mgr.commandHub());
+            vcheck(hub != nullptr && mgr.autoReload(), "PluginManager 默认开启自动热重载并暴露 commandHub", failures);
+            auto cmdResult = [&]() -> QVariant {
+                if (!hub) return {};
+                return hub->executeCommandDetailed(QStringLiteral("auto.ping"), {}).value(QStringLiteral("result"));
+            };
+            const QVariant r1 = cmdResult();
+            vcheck(r1.toString() == QStringLiteral("v1"),
+                   QString("自动热重载初始命令返回 v1（实际：%1）").arg(r1.toString()), failures);
+
+            const QObject* ctxBefore = mgr.contextApiForPlugin(id);
+            vcheck(ctxBefore != nullptr, "热重载前 JS 运行时上下文已创建", failures);
+            writeTextFile(pdir + QStringLiteral("/main.js"), scriptFor("v2"));
+            const bool hotOk = waitUntil([&]() {
+                return mgr.autoReloadCount() >= 1 && cmdResult().toString() == QStringLiteral("v2");
+            }, 8000);
+            const QObject* ctxAfter = mgr.contextApiForPlugin(id);
+            vcheck(hotOk && ctxAfter != nullptr && ctxAfter != ctxBefore,
+                   QString("文件保存后自动热重载并重建 JS 上下文（count=%1, cmd=%2）")
+                       .arg(mgr.autoReloadCount()).arg(cmdResult().toString()), failures);
+
+            int autoPingCount = 0;
+            if (hub) {
+                const QVariantList cmds = hub->listCommands();
+                for (const QVariant& v : cmds) if (v.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("auto.ping")) ++autoPingCount;
+            }
+            vcheck(autoPingCount == 1, "热重载后旧命令已自动注销、同名命令不冲突（实例数=" + QString::number(autoPingCount) + "）", failures);
+
+            mgr.setAutoReload(false);
+            vcheck(!mgr.autoReload(), "关闭自动热重载开关立即生效并持久化", failures);
+            writeTextFile(pdir + QStringLiteral("/main.js"), scriptFor("v3"));
+            QElapsedTimer t; t.start();
+            while (t.elapsed() < 1300) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QThread::msleep(20); }
+            const QVariant rClosed = cmdResult();
+            vcheck(rClosed.toString() == QStringLiteral("v2"),
+                   QString("关闭自动热重载后修改源码不自动重载（当前返回 %1）").arg(rClosed.toString()), failures);
+            mgr.reloadPlugin(id);
+            vcheck(cmdResult().toString() == QStringLiteral("v3"), "手动重载后新代码（v3）生效", failures);
+
+            vcheck(mgr.uninstallPlugin(id), "热重载测试插件卸载成功", failures);
+            vcheck(!hub->executeCommandDetailed(QStringLiteral("auto.ping"), {}).value(QStringLiteral("ok")).toBool(),
+                   "卸载插件后其注册的命令不再可执行", failures);
+        }
+        {
+            PluginManager mgr2(mgrRoot, msvc);
+            vcheck(!mgr2.autoReload(), "自动热重载开关关闭状态跨实例持久化", failures);
+            mgr2.setAutoReload(true);
+        }
+    }
+
 }

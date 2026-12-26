@@ -113,6 +113,22 @@ inline const char* pluginBootstrapJs() {
             secrets: raw.secrets,
             crash: raw.crash,
             server: raw.server,
+            clipboard: raw.clipboard,
+            commands: {
+                register: function (id, handler, options) {
+                    var h = raw.commands.registerCommand(String(id), handler, options || {});
+                    var active = !!h;
+                    var disposer = function () {
+                        if (!active) return;
+                        active = false;
+                        raw.commands.removeCommand(h);
+                    };
+                    disposer.handle = h;
+                    return disposer;
+                },
+                execute: function (id, args) { return raw.commands.executeCommand(String(id), args || []); },
+                list: function () { return raw.commands.listCommands(); }
+            },
             config: wrapConfig(raw.config),
             logger: {
                 debug: function (m) { bridge.log("debug", String(m)); },

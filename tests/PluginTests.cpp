@@ -4,6 +4,7 @@
 #include "launch/LaunchHookRegistry.h"
 #include "plugins/PluginManager.h"
 #include "plugins/PluginPackage.h"
+#include <QGuiApplication>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -59,7 +60,8 @@ QString makePluginZip(const QString& dir, const QString& zipName, const QByteArr
 } // namespace
 
 int main(int argc, char* argv[]) {
-    QCoreApplication app(argc, argv);
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+    QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationVersion(QStringLiteral("0.4.0"));
 
     using namespace itsl3;

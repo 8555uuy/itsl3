@@ -1,4 +1,4 @@
-# itsl3 插件开发文档（v1.0.0）
+# itsl3 插件开发文档（v1.1.0）
 
 itsl3 1.0.0 的插件底座对标 **DSH（Cordis）模型**：每个纯 JS 插件运行在独立的 `QJSEngine` 中，通过 `apply(ctx)` 获得代理后的上下文 `ctx`。服务支持依赖注入与栈式回退，事件、定时器、子进程、HTTP/WS 服务、启动钩子与声明式界面全部绑定到当前作用域的**副作用分组**，随依赖消失或插件停用而自动回收。
 
@@ -12,6 +12,8 @@ itsl3 1.0.0 的插件底座对标 **DSH（Cordis）模型**：每个纯 JS 插�
 - [网络请求 ctx.net](#网络请求-ctxnet)
 - [文件系统 ctx.fs](#文件系统-ctxfs)
 - [启动钩子、事件与配置](#启动钩子事件与配置)
+- [命令系统 ctx.commands 与剪贴板](#命令系统-ctxcommands-与剪贴板)
+- [自动热重载与命令面板](#自动热重载与命令面板)
 - [声明式 UI 与页面接管 ctx.ui](#声明式-ui-与页面接管-ctxui)
 - [AI、密钥与崩溃诊断](#ai密钥与崩溃诊断)
 - [20 项权限与风险等级](#20-项权限与风险等级)
@@ -294,6 +296,59 @@ ctx.launch.removeHook(h); // 插件停用时自动移除
 ### 其他上下文属性
 
 - `ctx.pluginId`、`ctx.pluginInfo`、`ctx.host`（传统受控宿主接口，权限校验一致）、`ctx.disposed`。
+
+---
+
+## 命令系统 ctx.commands 与剪贴板
+
+### `ctx.commands`（无需额外权限）
+
+插件之间除了 `ctx.services` 服务调用外，还可以注册用户可直接触发或通过 ID 调用的**命令**，并自动出现在启动器的「命令面板」（`Ctrl+K` / `Ctrl+Shift+P`）中供用户搜索执行。
+
+```js
+module.exports = {
+    apply(ctx) {
+        // 注册命令：返回 disposer 函数（也支持 ctx.onDispose / effect 分组自动回收）
+        const dispose = ctx.commands.register("my-plugin.greet", (name) => {
+            const who = name || "玩家";
+            ctx.ui.notify("你好，" + who + "！");
+            return "已问候 " + who; // 非空字符串结果会在命令面板执行后以 toast 展示
+        }, { title: "向我打招呼", description: "示例插件命令（可传 name 参数）" });
+
+        // 其他插件可通过 ctx.commands.execute(id, args) 同步调用你的命令
+        const ret = ctx.commands.execute("my-plugin.greet", ["Steve"]);
+
+        // 查看当前全局可用命令列表：[{ id, title, description, pluginId, source }]
+        const list = ctx.commands.list();
+    }
+};
+```
+
+- `register(id, handler, options?)`：注册命令，返回 disposer 函数。`options.title` 默认取 `id`，`options.description` 显示在命令面板副标题。命令 ID 需为 1-96 位不含空白的字符串；同一 ID 全局唯一，重名会被拒绝并报脚本错误。
+- `execute(id, args = [])`：同步执行指定命令（跨插件经命令中枢线程封送、5 秒回调耗时预算与熔断保护），返回处理器结果。
+- `list()`：返回当前正在运行的命令列表。
+- **生命周期自动回收**：插件禁用、重载或卸载时，其注册的全部命令会自动从全局中枢注销，无需手动调用 disposer。
+
+### `ctx.clipboard`（无需额外权限）
+
+- `ctx.clipboard.writeText(text)`：将文本写入系统剪贴板，成功返回 `true`（非 GUI 宿主环境下安全返回 `false`）。
+- `ctx.clipboard.readText()`：读取系统剪贴板纯文本。
+- 典型场景：一键复制开服连接地址、房间码、崩溃报告片段。
+
+## 自动热重载与命令面板
+
+### 源码改动自动热重载（v1.1.0 新增）
+
+- 插件管理页提供「**源码改动自动热重载**」开关（默认开启，持久化保存在设置 `plugins/autoReload`）。
+- 开启后，启动器用 `QFileSystemWatcher` 同时监听各已启用插件目录（含最多 3 层子目录，自动忽略 `.git`、`node_modules`、隐藏目录、临时文件以及 `storage`/`data`/`packages` 运行时数据目录）的**目录项变化**与**文件内容修改**。
+- 保存 `main.js`、`plugin.json` 或页面文件后约 **450ms 防抖合并**，自动调用与手动「重新加载」一致的 `reloadPlugin`：销毁旧 `QJSEngine` 及全部副作用（含命令、服务、事件、端口与托管子进程），重新读取清单并启动新代码，同时刷新声明式插件页面。
+- 顶部/底部「已自动重载 N 次」徽标记录本次会话累计自动热重载次数；也可通过 `pluginManager.autoReload` 与 `setAutoReload(bool)` 访问。
+- 注意：如果你手动往插件目录写代码且希望重载，保持默认开启即可；若插件自身逻辑会改写安装目录内文件，建议把运行期数据写到 `ctx` 数据目录（`data/`）而非代码目录，避免触发循环热重载（或关闭该开关）。
+
+### 命令面板（Ctrl+K）
+
+- 快捷键 `Ctrl+K` 或 `Ctrl+Shift+P`（或点击顶栏「命令 Ctrl+K」胶囊）打开命令面板。
+- 面板聚合启动器内置操作（页面跳转、打开插件目录、刷新官方市场、重载全部已启用插件）与全部插件注册的命令，支持输入过滤、上下方向键选择、`Enter` 执行、`Esc` / 右上角 `×` / 点击外部关闭。
 
 ---
 

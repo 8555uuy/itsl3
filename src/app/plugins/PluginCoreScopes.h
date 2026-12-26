@@ -110,6 +110,15 @@ private:
     PluginServiceHub* m_hub;
 };
 
+/// ctx.clipboard：读写系统剪贴板纯文本。
+class PluginClipboardScope : public QObject {
+    Q_OBJECT
+public:
+    explicit PluginClipboardScope(QObject* parent = nullptr) : QObject(parent) {}
+    Q_INVOKABLE bool writeText(const QString& text) const;
+    Q_INVOKABLE QString readText() const;
+};
+
 class PluginServiceProxy : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString serviceName READ serviceName CONSTANT)

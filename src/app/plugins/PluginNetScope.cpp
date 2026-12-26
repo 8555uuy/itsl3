@@ -138,7 +138,7 @@ QVariantMap PluginNetScope::startJob(const QString& method, const QUrl& url, con
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(timeoutMs);
-    req.setRawHeader("User-Agent", "itsl3-plugin-net/1.0.3");
+    req.setRawHeader("User-Agent", "itsl3-plugin-net/1.1.0");
     for (auto it = headers.constBegin(); it != headers.constEnd(); ++it)
         req.setRawHeader(it.key().toUtf8(), it.value().toString().toUtf8());
 

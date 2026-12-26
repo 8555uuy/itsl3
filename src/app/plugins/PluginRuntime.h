@@ -11,6 +11,7 @@
 #include <functional>
 
 class LaunchHookRegistry;
+class PluginCommandHub;
 class PluginContext;
 class PluginEventHub;
 class PluginServiceHub;
@@ -33,7 +34,7 @@ public:
                   const PluginHostServices& hostServices,
                   LaunchHookRegistry* hooks, PluginEventHub* eventHub, PluginServiceHub* serviceHub,
                   const ConfigBridge& configBridge, QObject* parent = nullptr,
-                  const QString& dataDir = QString(), PluginUiHub* uiHub = nullptr, PluginAiHub* aiHub = nullptr);
+                  const QString& dataDir = QString(), PluginUiHub* uiHub = nullptr, PluginAiHub* aiHub = nullptr, PluginCommandHub* commandHub = nullptr);
     ~PluginRuntime() override;
 
     bool start(QString* error = nullptr);
@@ -61,6 +62,7 @@ private:
     PluginServiceHub* m_serviceHub = nullptr;
     PluginUiHub* m_uiHub = nullptr;
     PluginAiHub* m_aiHub = nullptr;
+    PluginCommandHub* m_commandHub = nullptr;
     ConfigBridge m_configBridge;
 
     QJSEngine* m_engine = nullptr;
