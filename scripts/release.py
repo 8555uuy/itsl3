@@ -172,6 +172,17 @@ def self_test() -> None:
     print("Ed25519 self-test passed (RFC 8032 vector 1 + tamper rejection)")
 
 
+def run(cmd, cwd=None):
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run([str(c) for c in cmd], check=True, cwd=str(cwd) if cwd else None)
+
+
+def http_get(url: str, timeout: int = 20) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "itsl3-release-script/1.0", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
 def load_seed_hex(key_file: str | None) -> str:
     raw = os.environ.get("ITSL3_SIGNING_KEY", "").strip()
     if not raw and key_file:
@@ -333,7 +344,13 @@ def main() -> int:
     dirty = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=REPO_ROOT).returncode != 0
     if dirty:
         run(["git", "commit", "-m", f"chore: 发布 {tag} update.json 与更新配置"], cwd=REPO_ROOT)
-    run(["git", "push", "origin", "main"], cwd=REPO_ROOT)
+    for attempt in range(4):
+        push_r = subprocess.run(["git", "push", "origin", "main"], cwd=REPO_ROOT)
+        if push_r.returncode == 0:
+            break
+        time.sleep(4 * (attempt + 1))
+    else:
+        raise SystemExit("git push origin main 多次失败，请检查网络后重试")
     print("[4/7] update.json 已提交并推送到 main")
 
     # 5. 回下载公共 URL 核对 SHA-256 与签名
@@ -366,26 +383,44 @@ def main() -> int:
         "raw": f"https://raw.githubusercontent.com/{args.repo}/main/update.json",
         "jsdelivr": f"https://cdn.jsdelivr.net/gh/{args.repo}@main/update.json",
     }
-    pending = dict(sources)
+    # 权威源（Release 固定资产源与 raw）必须全部一致；jsDelivr 分支缓存不可控，尽力刷新后告警不阻断
+    authoritative = ("github-release-asset", "raw")
+    deadline = time.time() + (120 if not pending else 60)
     deadline = time.time() + 120
-    while pending and time.time() < deadline:
-        for name, url in list(pending.items()):
+    jsdelivr_ok = False
+    while time.time() < deadline:
+        for name in authoritative:
+            if name not in pending:
+                continue
+            url = sources[name]
             try:
                 d = json.loads(http_get(f"{url}?t={int(time.time())}").decode("utf-8"))
                 if d.get("version") == ver and d.get("sha256") == zip_meta["sha256"]:
-                    print(f"[7/7] 源校验通过：{name} -> {d.get('version')}")
+                    print(f"[7/7] 权威源校验通过：{name} -> {d.get('version')}")
                     del pending[name]
                 else:
-                    print(f"[7/7] 源 {name} 仍为 {d.get('version')}，等待刷新…")
+                    print(f"[7/7] 权威源 {name} 当前为 {d.get('version')}，等待刷新…")
             except Exception as e:
-                print(f"[7/7] 源 {name} 读取异常：{e}")
-        if pending:
-            time.sleep(5)
+                print(f"[7/7] 权威源 {name} 读取异常：{e}")
+        if "jsdelivr" in pending and not jsdelivr_ok:
+            try:
+                d = json.loads(http_get(sources["jsdelivr"]).decode("utf-8"))
+                jsdelivr_ok = d.get("version") == ver and d.get("sha256") == zip_meta["sha256"]
+                if jsdelivr_ok:
+                    print(f"[7/7] jsDelivr 镜像也已刷新至 {ver}")
+            except Exception:
+                pass
+        if not pending:
+            break
+        time.sleep(5)
 
-    if pending:
-        print(f"发布未完全闭环：以下源仍未返回 {ver}：{list(pending)}", file=sys.stderr)
+    bad_auth = [n for n in authoritative if n in pending]
+    if bad_auth:
+        print(f"发布未闭环：权威更新源未返回 {ver}：{bad_auth}", file=sys.stderr)
         return 2
-    print(f"发布 {tag} 全流程成功：三个更新源版本与 SHA-256 完全一致。")
+    if not jsdelivr_ok:
+        print(f"[7/7] 警告：jsDelivr @main 缓存尚未刷新到 {ver}（已 purge，客户端自 v1.2.2 起三源择优已免疫旧镜像缓存）")
+    print(f"发布 {tag} 权威源校验成功（Release 资产源与 raw 均为 {ver} 且哈希一致）。")
     return 0
 
 
