@@ -116,6 +116,7 @@ PluginContext::PluginContext(const QString& pluginId, const QVariantMap& pluginI
     m_storageScope = new PluginStorageScope(storageFilePath.isEmpty()
         ? m_pluginDataDir + QStringLiteral("/storage.json") : storageFilePath, this);
     m_shellScope = new PluginShellScope(this, this);
+    m_devScope = new PluginDevScope(this, this);
 }
 
 
@@ -137,6 +138,7 @@ QObject* PluginContext::cordis() const { return m_cordisBridge; }
 QObject* PluginContext::server() const { return m_serverScope; }
 QObject* PluginContext::commands() const { return m_commandScope; }
 QObject* PluginContext::clipboard() const { return m_clipboardScope; }
+QObject* PluginContext::dev() const { return m_devScope; }
 
 PluginContext::~PluginContext() {
     if (!m_disposed) dispose();

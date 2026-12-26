@@ -7,12 +7,14 @@
 #include <QJSValue>
 #include "plugins/PluginHttpServer.h"
 #include "plugins/PluginManager.h"
+#include "plugins/PluginInstanceScopes.h"
 #include "plugins/PluginMarketplace.h"
 #include "plugins/PluginPackage.h"
 #include "plugins/PluginRuntime.h"
 #include "plugins/PluginUiBridge.h"
 #include "launch/LaunchHookRegistry.h"
 #include "itsl3/ZipArchive.h"
+#include "itsl3/UpdateSignature.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -909,6 +911,241 @@ function apply(ctx) {
             PluginManager mgr2(mgrRoot, msvc);
             vcheck(!mgr2.autoReload(), "自动热重载开关关闭状态跨实例持久化", failures);
             mgr2.setAutoReload(true);
+        }
+    }
+
+    // ==================== 8. v1.3.0：ctx.dev 开发桥权限守卫 + 插件开发工作台全链路 ====================
+    {
+        // A. PluginManager 真实 ctx.dev 桥：未授予 files.fullAccess 一律拒绝；授权后可同步目标权限
+        const QString bridgeRoot = workRoot + QStringLiteral("/dev-bridge-mgr");
+        QDir(bridgeRoot).removeRecursively();
+        const JsPluginSpec targetSpec = makeJsPlugin(bridgeRoot, QStringLiteral("dev-target"),
+            {QStringLiteral("instances.read"), QStringLiteral("shell.openUrl")}, "function apply(ctx){}\n",
+            QStringLiteral("1.0.0"));
+        vcheck(targetSpec.ok, "ctx.dev 目标插件 manifest 加载成功", failures);
+
+        auto packDirToZip = [](const QString& srcDir, const QString& zipPath) -> QString {
+            itsl3::ZipArchive::compressDirectory(zipPath.toStdString(), srcDir.toStdString());
+            return zipPath;
+        };
+        const JsPluginSpec callerSpec = makeJsPlugin(workRoot + QStringLiteral("/bridge-pkgs"), QStringLiteral("dev-caller"),
+            {QStringLiteral("files.fullAccess"), QStringLiteral("ui.declare")},
+            QByteArray("function apply(ctx){ var r = ctx.dev.syncPermissions('dev-target', ['shell.openUrl', 'network.http']);"
+                       "ctx.fs.writeText('caller-result.json', JSON.stringify(r)); }\n"));
+        const QString callerZip = packDirToZip(callerSpec.dir, workRoot + QStringLiteral("/dev-caller.itslpack"));
+        const JsPluginSpec deniedSpec = makeJsPlugin(workRoot + QStringLiteral("/bridge-pkgs"), QStringLiteral("dev-denied"),
+            {QStringLiteral("ui.declare")},
+            QByteArray("function apply(ctx){ var r = ctx.dev.syncPermissions('dev-target', ['instances.read']);"
+                       "ctx.fs.writeText('denied-result.json', JSON.stringify(r)); }\n"));
+        const QString deniedZip = packDirToZip(deniedSpec.dir, workRoot + QStringLiteral("/dev-denied.itslpack"));
+
+        PluginHostServices bridgeHost = hsvc;
+        bridgeHost.appVersion = QStringLiteral("1.3.0");
+        bridgeHost.settingsFilePath = workRoot + QStringLiteral("/dev-bridge-settings.ini");
+        {
+            PluginManager mgr(bridgeRoot, bridgeHost);
+            const QVariantMap ic = mgr.installPluginPackage(callerZip,
+                QVariantList{QStringLiteral("files.fullAccess"), QStringLiteral("ui.declare")});
+            vcheck(ic.value(QStringLiteral("ok")).toBool(), "ctx.dev 调用方（files.fullAccess）安装成功", failures);
+            const QVariantMap idn = mgr.installPluginPackage(deniedZip, QVariantList{QStringLiteral("ui.declare")});
+            vcheck(idn.value(QStringLiteral("ok")).toBool(), "ctx.dev 未授权调用方（仅 ui.declare）安装成功", failures);
+
+            const QString callerData = bridgeRoot + QStringLiteral("/data/dev-caller/caller-result.json");
+            const QString deniedData = bridgeRoot + QStringLiteral("/data/dev-denied/denied-result.json");
+            const bool wrote = waitUntil([&]() {
+                return QFileInfo::exists(callerData) && QFileInfo::exists(deniedData);
+            }, 5000);
+            vcheck(wrote, "两个 ctx.dev 调用插件均已执行并落盘返回结果", failures);
+            if (wrote) {
+                QFile fc(callerData); fc.open(QIODevice::ReadOnly);
+                const QVariantMap rc = QJsonDocument::fromJson(fc.readAll()).object().toVariantMap();
+                vcheck(rc.value(QStringLiteral("ok")).toBool(),
+                       "files.fullAccess 下 ctx.dev.syncPermissions 返回 ok:true", failures);
+                const bool grantedApplied = waitUntil([&]() {
+                    PluginContext* tc = qobject_cast<PluginContext*>(mgr.pluginContextForPlugin(QStringLiteral("dev-target")));
+                    return tc && tc->grantedPermissions().contains(QStringLiteral("shell.openUrl"))
+                           && !tc->grantedPermissions().contains(QStringLiteral("network.http"));
+                }, 3000);
+                vcheck(grantedApplied,
+                       "ctx.dev.syncPermissions 只授予目标 manifest 声明内的权限（交集保护生效，延后重启已生效）", failures);
+
+                QFile fd(deniedData); fd.open(QIODevice::ReadOnly);
+                const QVariantMap rd = QJsonDocument::fromJson(fd.readAll()).object().toVariantMap();
+                vcheck(!rd.value(QStringLiteral("ok")).toBool(),
+                       "缺少 files.fullAccess 时 ctx.dev.syncPermissions 被拒绝", failures);
+                PluginContext* dctx = qobject_cast<PluginContext*>(mgr.pluginContextForPlugin(QStringLiteral("dev-denied")));
+                vcheck(dctx && qobject_cast<PluginDevScope*>(dctx->dev())
+                       && qobject_cast<PluginDevScope*>(dctx->dev())->pluginsDir().isEmpty(),
+                       "缺少 files.fullAccess 时 ctx.dev.pluginsDir 返回空字符串", failures);
+            }
+        }
+
+        // B. plugin-workbench 官方插件在真实 QJSEngine + PluginRuntime 中运行全链路
+        const QString exRoot = QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../plugins/src")).canonicalPath();
+        const QString wbDir = exRoot + QStringLiteral("/plugin-workbench");
+        itsl3::PluginManifest wbManifest;
+        QString wbLoadErr;
+        vcheck(itsl3::PluginPackage::loadInstalledManifest(wbDir, &wbManifest, &wbLoadErr)
+               && wbManifest.minAppVersion == QStringLiteral("1.3.0")
+               && wbManifest.permissions.contains(QStringLiteral("ui.declare"))
+               && wbManifest.permissions.contains(QStringLiteral("files.fullAccess"))
+               && wbManifest.permissions.contains(QStringLiteral("network.listen")),
+               QString("plugin-workbench manifest 加载: ") + wbLoadErr, failures);
+
+        const QString simPluginsRoot = workRoot + QStringLiteral("/wb-sim-plugins");
+        QDir(simPluginsRoot).removeRecursively();
+        const QString wbDataDir = simPluginsRoot + QStringLiteral("/data/plugin-workbench");
+
+        QString lastSyncId;
+        QVariantList lastSyncPerms;
+        QString lastSourceUrl, lastSourcePub;
+        int marketInstallCalls = 0;
+        PluginHostServices wbHost = bridgeHost;
+        wbHost.syncDevPermissions = [&](const QString& id, const QVariantList& perms) -> QVariantMap {
+            lastSyncId = id; lastSyncPerms = perms;
+            return {{QStringLiteral("ok"), true}};
+        };
+        wbHost.registerMarketSource = [&](const QString&, const QString& url, const QString& pub) -> QVariantMap {
+            lastSourceUrl = url; lastSourcePub = pub;
+            return {{QStringLiteral("ok"), true}};
+        };
+        wbHost.installDevPackage = [](const QString&, const QVariantList&) -> QVariantMap {
+            return {{QStringLiteral("ok"), true}};
+        };
+        wbHost.installMarketPlugin = [&](const QString&) -> QVariantMap {
+            ++marketInstallCalls; return {{QStringLiteral("ok"), true}};
+        };
+
+        PluginUiHub wbUiHub;
+        LaunchHookRegistry wbHooks;
+        {
+            PluginRuntime rt(wbDir, wbManifest, wbManifest.permissions,
+                             workRoot + QStringLiteral("/wb-st.json"), wbHost,
+                             &wbHooks, &evHub, &svcHub, {}, nullptr, wbDataDir, &wbUiHub);
+            QString startErr;
+            const bool started = rt.start(&startErr);
+            vcheck(started, QString("plugin-workbench 在 QJSEngine 中启动成功: ") + startErr, failures);
+            vcheck(started && wbUiHub.navPages().size() == 1,
+                   "plugin-workbench 注册唯一侧边栏工作台页面", failures);
+
+            std::function<QVariantMap(const QVariantMap&, const QString&)> findKey =
+                [&](const QVariantMap& n, const QString& key) -> QVariantMap {
+                    if (n.value(QStringLiteral("key")).toString() == key) return n;
+                    const QVariantList ch = n.value(QStringLiteral("children")).toList();
+                    for (const QVariant& c : ch) {
+                        QVariantMap r = findKey(c.toMap(), key);
+                        if (!r.isEmpty()) return r;
+                    }
+                    return {};
+                };
+            std::function<QVariantMap(const QVariantMap&, const QString&)> findBtn =
+                [&](const QVariantMap& n, const QString& prefix) -> QVariantMap {
+                    if (n.value(QStringLiteral("type")).toString() == QLatin1String("button")
+                        && n.value(QStringLiteral("text")).toString().startsWith(prefix)) return n;
+                    const QVariantList ch = n.value(QStringLiteral("children")).toList();
+                    for (const QVariant& c : ch) {
+                        QVariantMap r = findBtn(c.toMap(), prefix);
+                        if (!r.isEmpty()) return r;
+                    }
+                    return {};
+                };
+
+            const QString handle = wbUiHub.navPages().isEmpty()
+                ? QString() : wbUiHub.navPages().first().toMap().value(QStringLiteral("viewHandle")).toString();
+            QVariantMap tree = handle.isEmpty() ? QVariantMap() : wbUiHub.viewTree(handle);
+            vcheck(!tree.isEmpty(), "plugin-workbench 初始视图树非空", failures);
+            const QVariantMap editorNode = findKey(tree, QStringLiteral("code-editor"));
+            vcheck(!editorNode.isEmpty() && editorNode.value(QStringLiteral("live")).toBool()
+                   && !editorNode.value(QStringLiteral("onChange")).toString().isEmpty(),
+                   "textarea live 属性经 normalizeNode 保留且 onChange 已注册回调", failures);
+
+            // 代理预览内的按钮交互：点击模板「点我测试」后预览树 counter-text 更新为 1 次
+            const QVariantMap pvContainerBefore = findKey(tree, QStringLiteral("preview-container"));
+            const QVariantMap pvBtnBefore = findBtn(pvContainerBefore, QStringLiteral("点我测试"));
+            const QString pvCbId = pvBtnBefore.value(QStringLiteral("onClick")).toString();
+            const bool pvClicked = !pvCbId.isEmpty() && wbUiHub.triggerEvent(handle, pvCbId, {});
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            const QVariantMap counterAfter = findKey(wbUiHub.viewTree(handle), QStringLiteral("counter-text"));
+            QStringList recentLogs;
+            const QVariantList lvLines = findKey(wbUiHub.viewTree(handle), QStringLiteral("workbench-log")).value(QStringLiteral("lines")).toList();
+            for (int li = qMax(0, lvLines.size() - 6); li < lvLines.size(); ++li) recentLogs.append(lvLines.at(li).toString());
+            vcheck(pvClicked && counterAfter.value(QStringLiteral("text")).toString().contains(QStringLiteral("1 次")),
+                   QString("预览内按钮回调触发代理 patchNode 更新计数（clicked=%1, cb=%2, text=%3）\n  logs: %4")
+                       .arg(pvClicked).arg(pvCbId, counterAfter.value(QStringLiteral("text")).toString(), recentLogs.join(QStringLiteral("\n  "))), failures);
+
+            // 通过 textarea live onChange 回调更新编辑缓冲 -> 保存热重载落盘
+            const QString customCode = QStringLiteral("// live-typed-marker\nfunction apply(ctx) {\n  ctx.ui.registerPage({ id: 't', title: 'T', render: function(){ return { type: 'text', text: 'live-preview-ok' }; } });\n}\n");
+            if (!editorNode.isEmpty()) {
+                wbUiHub.triggerEvent(handle, editorNode.value(QStringLiteral("onChange")).toString(), {customCode});
+            }
+            tree = wbUiHub.viewTree(handle);
+            const QVariantMap saveBtn = findBtn(tree, QStringLiteral("保存并热重载"));
+            if (!saveBtn.isEmpty()) wbUiHub.triggerEvent(handle, saveBtn.value(QStringLiteral("onClick")).toString(), {});
+            QFile savedCodeFile(simPluginsRoot + QStringLiteral("/my-plugin/main.js"));
+            savedCodeFile.open(QIODevice::ReadOnly);
+            vcheck(savedCodeFile.isOpen() && QString::fromUtf8(savedCodeFile.readAll()).contains(QStringLiteral("live-typed-marker")),
+                   "编辑器 textarea live 缓冲经保存按钮写入目标插件 main.js（触发宿主热重载路径）", failures);
+            vcheck(lastSyncId == QStringLiteral("my-plugin") && lastSyncPerms.contains(QStringLiteral("ui.declare")),
+                   "保存热重载同步调用 ctx.dev.syncPermissions 授予权限", failures);
+
+            // 模板生成按钮
+            tree = wbUiHub.viewTree(handle);
+            const QVariantMap genBtn = findBtn(tree, QStringLiteral("生成模板并写入插件目录"));
+            if (!genBtn.isEmpty()) wbUiHub.triggerEvent(handle, genBtn.value(QStringLiteral("onClick")).toString(), {});
+            vcheck(QFileInfo::exists(simPluginsRoot + QStringLiteral("/my-plugin/plugin.json")),
+                   "一键生成模板按钮写出 plugin.json 至目标插件目录", failures);
+
+            // 打包自签 + 本地源 + 市场注册闭环（校验宿主 C++ verifyEd25519 与本地 HTTP 下载）
+            tree = wbUiHub.viewTree(handle);
+            const QVariantMap packBtn = findBtn(tree, QStringLiteral("一键打包 + 自签 + 启动本地源"));
+            if (!packBtn.isEmpty()) wbUiHub.triggerEvent(handle, packBtn.value(QStringLiteral("onClick")).toString(), {});
+            const QString distDir = wbDataDir + QStringLiteral("/dist");
+            QFile pjFile(distDir + QStringLiteral("/plugins.json"));
+            vcheck(pjFile.open(QIODevice::ReadOnly), "工作台打包自签后生成 plugins.json", failures);
+            if (pjFile.isOpen()) {
+                const QVariantMap pj = QJsonDocument::fromJson(pjFile.readAll()).object().toVariantMap();
+                const QString pubHex = pj.value(QStringLiteral("publicKey")).toString();
+                const QVariantList pl = pj.value(QStringLiteral("plugins")).toList();
+                vcheck(pubHex.size() == 64 && pl.size() == 1, "plugins.json 含 64 位公钥与 1 个自签插件条目", failures);
+                vcheck(lastSourceUrl.startsWith(QStringLiteral("http://127.0.0.1:")) && lastSourceUrl.endsWith(QStringLiteral("/plugins.json"))
+                       && lastSourcePub == pubHex, "本地源已自动注册进市场（URL + 公钥一致）", failures);
+                if (pl.size() == 1) {
+                    const QVariantMap entry = pl.first().toMap();
+                    QFile zf(distDir + QStringLiteral("/") + entry.value(QStringLiteral("id")).toString()
+                             + QStringLiteral("-") + entry.value(QStringLiteral("version")).toString() + QStringLiteral(".itslpack"));
+                    vcheck(zf.open(QIODevice::ReadOnly), "本地 .itslpack 产物存在且可读", failures);
+                    const QByteArray localZip = zf.readAll();
+                    const QByteArray sig = QByteArray::fromBase64(entry.value(QStringLiteral("signature")).toString().toLatin1());
+                    const QByteArray pub = QByteArray::fromHex(pubHex.toLatin1());
+                    const QString shaHex = QString::fromLatin1(QCryptographicHash::hash(localZip, QCryptographicHash::Sha256).toHex());
+                    vcheck(shaHex == entry.value(QStringLiteral("sha256")).toString()
+                           && sig.size() == 64
+                           && itsl3::verifyEd25519(reinterpret_cast<const std::uint8_t*>(localZip.constData()),
+                                                   static_cast<std::size_t>(localZip.size()),
+                                                   reinterpret_cast<const std::uint8_t*>(sig.constData()),
+                                                   reinterpret_cast<const std::uint8_t*>(pub.constData())),
+                           "工作台纯 JS Ed25519 签名与 sha256 通过宿主 C++ verifyEd25519 官方验签算法校验", failures);
+
+                    QNetworkAccessManager nam;
+                    QNetworkReply* reply = nam.get(QNetworkRequest(QUrl(entry.value(QStringLiteral("downloadUrl")).toString())));
+                    const bool got = waitUntil([&]() { return reply->isFinished(); }, 5000);
+                    vcheck(got && reply->error() == QNetworkReply::NoError, "本地 HTTP 源可成功提供 .itslpack 下载", failures);
+                    const QByteArray httpZip = reply->readAll();
+                    vcheck(httpZip == localZip && itsl3::verifyEd25519(
+                               reinterpret_cast<const std::uint8_t*>(httpZip.constData()),
+                               static_cast<std::size_t>(httpZip.size()),
+                               reinterpret_cast<const std::uint8_t*>(sig.constData()),
+                               reinterpret_cast<const std::uint8_t*>(pub.constData())),
+                           "HTTP 下载字节与签名匹配（市场下载验签链路闭环）", failures);
+                    reply->deleteLater();
+                }
+            }
+
+            tree = wbUiHub.viewTree(handle);
+            const QVariantMap miBtn = findBtn(tree, QStringLiteral("从市场一键安装"));
+            if (!miBtn.isEmpty()) wbUiHub.triggerEvent(handle, miBtn.value(QStringLiteral("onClick")).toString(), {});
+            vcheck(marketInstallCalls >= 1, "从市场一键安装调用 ctx.dev.installFromMarket", failures);
+            rt.stop();
         }
     }
 

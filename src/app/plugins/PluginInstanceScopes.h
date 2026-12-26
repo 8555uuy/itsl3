@@ -31,6 +31,11 @@ struct PluginHostServices {
     std::function<bool(const QString&)> selectAccount;
     std::function<QString(const QString&)> instanceRunDir;
     std::function<QString(const QString&)> javaForGameVersion;
+    // 开发与本地源工具回调（供 ctx.dev 使用，由 PluginManager 注入；权限由 PluginDevScope 校验）
+    std::function<QVariantMap(const QString&, const QVariantList&)> syncDevPermissions;
+    std::function<QVariantMap(const QString&, const QVariantList&)> installDevPackage;
+    std::function<QVariantMap(const QString&, const QString&, const QString&)> registerMarketSource;
+    std::function<QVariantMap(const QString&)> installMarketPlugin;
 };
 
 /// ctx.instances：按权限查询/启动实例、读取与启停 Mod、查询与切换账号。
@@ -81,5 +86,24 @@ public:
     Q_INVOKABLE bool openUrl(const QString& url);
 
 private:
+    PluginContext* m_context;
+};
+
+/// ctx.dev：插件开发/调试桥（pluginsDir 查询、开发权限同步、本地包安装、本地源注册）。
+/// 全部方法要求 files.fullAccess 权限，面向「插件开发工作台」等开发工具类插件。
+class PluginDevScope : public QObject {
+    Q_OBJECT
+public:
+    explicit PluginDevScope(PluginContext* ctx, QObject* parent = nullptr) : QObject(parent), m_context(ctx) {}
+
+    Q_INVOKABLE QString pluginsDir();
+    Q_INVOKABLE QVariantMap syncPermissions(const QString& id, const QVariantList& permissions);
+    Q_INVOKABLE QVariantMap installPackage(const QString& packagePath, const QVariantList& permissions);
+    Q_INVOKABLE QVariantMap registerMarketSource(const QString& name, const QString& url, const QString& publicKey);
+    Q_INVOKABLE QVariantMap installFromMarket(const QString& id);
+    Q_INVOKABLE bool openPluginsFolder();
+
+private:
+    bool allow();
     PluginContext* m_context;
 };

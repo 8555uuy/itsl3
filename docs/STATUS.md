@@ -1,31 +1,12 @@
 # 实现状态
 
-## 当前版本：v1.2.2（2026-12-26）
+## 当前版本：v1.3.0（2026-12-26）
 
-当前仓库最新版本为 **v1.2.0**（程序内版本号 `1.2.0`，标签 `v1.2.0`）。下方保留自 v0.2.0-beta 起的逐条历史实现记录，最近版本的要点如下：
+当前仓库最新版本为 **v1.3.0**（程序内版本号 `1.3.0`，标签 `v1.3.0`）。
 
-- **v1.2.0（2026-12-26）**：插件路线大一统与代码/仓库精简（外观与内置功能不变）。
-  - **移除旧 QML 插件路线**：删除 `PluginView`、`PluginPageHost.qml`、独立 `QQmlContext` 动态加载分支、`plugin:` 页面路由、`m_pagePlugins`/`m_suspendingPages`/`m_hosts` 及 `manifest.entry` 字段；插件包统一为 `main.js`（默认 `"main.js"`）导出 `apply(ctx)`。`quick-launch` 用新路线重写为 2.0.0（声明式页面 + `ctx.ui.openDialog` Mod 速管 + `patchNode` 局部刷新），`jvm-tuner` 升至 2.1.0。
-  - **精简 `ctx.host` 冗余桥**：删除 `PluginHostApi`（含重复的旧 `CallbackLaunchHook` 与 `ctx.host`），`PluginHostServices` 改为纯回调结构体独立存放；新增 `ctx.instances`（实例/账号/Mod 按权限访问）、`ctx.storage`（私有 KV）、`ctx.shell.openUrl`（仅 http/https）三个轻量 scope，`ctx.hasPermission` 开放给 JS 自检。
-  - **声明式 UI 增强**：`ctx.ui.patchNode` 支持 `children` 子树局部更新（新回调独立编号段不冲突）；`input` 节点新增可选 `live: true` 实时输入回调（默认失焦触发不变）。
-  - **死代码清理与网络优化**：删除 `Backend` 无人调用的 `scanJava`/`searchMods`/`searchContent`/`modUpdatesFor` 与冗余 `modResults` 状态副本；删除 `PluginManager` 死属性 `officialPlugins`/`registryBusy`/`registryStatus`、死方法 `installOfficialPlugin` 与多余的 `installFlowFinished` 信号转发（同时修正失败时给市场传 `true` 的小瑕疵）；安装/卸载直接 `stopJsRuntime` 简化生命周期；文件监听空列表不再调用 `removePaths`。更新检查与市场请求设置 `AlwaysNetwork` 防止 Qt 本地缓存返回旧清单。
-  - **仓库整理**：官方插件源码从 `examples/plugins/` 迁至 `plugins/src/`；`examples/plugins/hello-itsl3` 重写为新 API 模板；`plugins/packages/` 只保留当前 3 个在售签名包；清理未使用的 `app-icon-256.png` 与 CMake 多余头文件搜索路径。
-
-- **v1.1.0（2026-12-26）**：插件系统持续推进与应用图标修复。
-  - **应用图标**：新增 `BrandMark` 蓝底六棱柱多尺寸图标资源（`resources/icon.ico` 16~256px 内嵌进 Windows `.rc`、qrc 内嵌 16~128px PNG 并在 `main.cpp`/`objectCreated` 给 `QWindow` 设置多尺寸 `QIcon`），修复任务栏/窗口无图标（单张 256×256 在 X11 会生成 65538 个 CARDINAL 超出请求上限导致 `_NET_WM_ICON` 为空，改用 16~128 多尺寸后解决）。
-  - **插件自动热重载**：`PluginManager` 集成 `QFileSystemWatcher`（目录监听负责增删改结构 + 文件监听负责内容修改，跳过 `storage`/`data`/`packages`/依赖与隐藏目录），450ms 防抖调用 `reloadPlugin`，内部安装/卸载/重载用引用计数守卫屏蔽自身文件事件；插件管理页新增开关并持久化 `plugins/autoReload`，暴露 `autoReloadCount`。
-  - **命令系统与命令面板**：新增 `PluginCommandHub`/`PluginCommandScope`（`ctx.commands.register` 返回 disposer、`execute`、`list`，生命周期自动注销，跨引擎 JSON 封送与 5s 预算）；`Ctrl+K` / `Ctrl+Shift+P` 或顶栏「命令」胶囊打开命令面板（`CommandPaletteDialog.qml`），支持搜索、键盘导航、`×`/Esc/遮罩关闭，内置页面跳转与插件管理快捷操作。
-  - **剪贴板**：新增 `ctx.clipboard.writeText/readText`（非 GUI 环境安全降级）。
-- **v1.0.3（2026-12-26）**：修复陶瓦联机无法互通的问题。实测 Terracotta v0.4.2 内置 4 个默认公共引导节点全部失效（`public.easytier.top`/`public2.easytier.cn` DNS NXDOMAIN，`etnode.zkitefly.eu.org` 不再重定向返回普通网页），界面「房间已就绪」仅表示本地核心运行、EasyTier 实际未接入公共网络。现 `TerracottaManager::hostRoom/joinRoom` 支持传 `public_nodes` 参数给核心 `/state/scanning`、`/state/guesting`，联机页新增「公共节点」输入框（默认填实测可连通的 `udp://boi.de5.net:11010`，记忆用户设置，提示房主与好友须一致及备用节点）。
-- **v1.0.2（2026-12-26）**：修复 G1 启动参数导致 JVM 无法创建而崩溃的问题。`LaunchCommandBuilder` 与官方插件 `jvm-tuner` 均注入实验性参数 `G1NewSizePercent` 却未在其前加 `-XX:+UnlockExperimentalVMOptions`（自定义参数里补加解锁也因排在后面报 `The unlock option must precede 'G1NewSizePercent'`）。现两处均前置解锁参数（Java 24 `UseCompactObjectHeaders` 同步处理）；`jvm-tuner` 发布 2.0.2 并更新官方市场 `plugins.json` 签名清单，存量 v1.0.1 可直接在市场「更新」插件解决插件侧参数；补充参数顺序与插件钩子回归测试。
-- **v1.0.1（2026-12-26）**：弹窗易用性与界面反馈修正。移除顶栏「AI 已开 / AI 已关」胶囊（`aiHub` 仅保留在设置页作为第三方插件 `ctx.ai` 的全局闸门，启动器本身不内置 AI 助手）；21 个弹窗补齐右上角统一 `×` 关闭按钮，市场详情/插件源管理/实例备份等补齐底部关闭按钮，查看类弹窗允许点击外部遮罩关闭，Mod/整合包与版本详情子页右上角也加 `×`；修复 `installPluginPackage` 覆盖安装后未销毁旧 JS 运行时导致仍跑旧代码/旧权限的缺陷（补回归测试）。
-
-- **v1.0.0（2026-12-25）**：插件系统质变版。底座升级为 DSH/Cordis 风格：`ctx.provide/get/inject` 服务栈与依赖注入（依赖就绪才启动、栈顶服务注销自动回退、嵌套 `inject` 副作用分组精准回收、依赖恢复自动重注入）、8 种事件模式与托管定时器；高自由度能力（`ctx.server` 本机 HTTP/WebSocket 网站服务默认 `127.0.0.1`+随机令牌、`ctx.processes.exec` 异步 Shell、扩展 `ctx.fs` 与 `files.fullAccess`、20 项权限风险分级、开发者完全信任模式）；新增独立「插件市场」（多源聚合、分类/标签/精选/搜索/排序、内联或 URL Markdown README、权限风险预览、一键/批量更新队列、源启停与公钥验签、离线缓存）；声明式 UI 渲染器修复内置 `data` 属性冲突并完善行布局与定向刷新；官方插件聚焦上架 `easy-server` 1.0.0（Vanilla 一键开服）并升级 `jvm-tuner` 至 2.0.1；移除 `waitForStarted` 阻塞、增加 JS 回调超时/异常熔断。已知如实边界：JS 与宿主同进程运行，Qt 6.4 不支持对正在执行的纯同步 `while(true){}` 做抢占式硬中断（超时结果可拦截并熔断）。
-
-- **v0.3.0（2026-12-23）**：无边框窗口（自绘最小化/最大化/关闭、拖动、双击最大化、四边四角缩放）、关闭时玻璃碎裂动画；实例页左侧「文件夹」分组（按默认版本目录与外部目录归类）；参照 PCL2 的自动方块图标（整合包自定义 `PCL/Logo.png`、快照/远古/Forge/Fabric/NeoForge 等）与自定义图标（写 `PCL/Setup.ini` 的 `Logo` / `LogoCustom` 与 PCL2 互通），首页启动卡与实例列表同步图标。
-- **v0.4.0（2026-12-25）**：QML 插件系统 Phase 2（`.itslpack` 包导入与官方源下载、独立 `QQmlContext` 不暴露 `backend`、权限弹窗与 `PluginHostApi` 鉴权、官方包 Ed25519 签名与本地包风险提示、加载失败熔断卡片、`plugin:<id>` 挂载到侧边栏「扩展插件」分组）；模组搜索支持 Modrinth / CurseForge 源切换、CF 模组前置依赖递归安装与 CF 整合包安装；内置 PCL2 中文词条映射（约 1.18 万条）支持中文搜英文 Mod；接入 MCIM 镜像与 cfwidget 兜底；底层新增 `ILaunchHook` / `LaunchHookRegistry`。
-- **v0.5.0（2026-12-25）**：托管 `QProcess` 启动游戏、控制台与日志实时写入 `logs/<实例>-<时间>.log`、关闭启动器不杀游戏、首页/实例页「运行中」徽标与一键终止、非零退出/崩溃报告自动收集并弹崩溃诊断窗口（摘要/建议/一键校验修复/转诊断页）；Java 版本上下限区间匹配与 Java 8/11/16/17/21 下载、32 位 Java 与大内存拦截、物理内存提醒；全局与实例双层 JVM/游戏参数、GC 模式、`log4j2` 参数、自动进服、离线皮肤与披风、启动前后命令、启动最小化、独显优先、启动命令预览与 `.bat`/`.sh` 导出、版本隔离可开关（natives 始终隔离）；Mod 支持 Quilt/NeoForge/Forge（mods.toml/mcmod.info）元数据与图标、Modrinth SHA-1 检查更新与一键全部更新、多选批量启停/删除与拖拽安装；整合包默认导出标准 Modrinth `.mrpack`（含 sha1/sha512，反查不到的 Mod 放 `overrides/mods/` 保底），本地导入支持 `.mrpack` / CurseForge / HMCL / MultiMC / MCBBS 五种格式。
-- **v0.5.1（2026-12-25）**：插件系统 Phase 3——`launch.hook` 权限开放 QML 启动钩子（`host.registerLaunchHook(fn)`，可注入 `jvmArgs`/`gameArgs`/`environment` 或返回 `cancelled` 拦截启动，接入 `GameLauncher::buildCommand` 对真实启动/命令预览/脚本导出同时生效，JS 抛错跳过不阻断游戏，禁用/卸载/覆盖安装立即注销钩子且插件常驻）；宿主权限从 4 项扩到 10 项（新增 `game.control`、`instances.open`、`mods.read`、`mods.manage`、`accounts.manage`、`launch.hook`）；官方签名插件源上架「快捷启动面板（quick-launch 1.0.1）」与「JVM 参数调优助手（jvm-tuner 1.0.1）」。
+- **插件开发工作台（`plugin-workbench` 1.0.0，纯 JS 插件，源码位于 `plugins/src/plugin-workbench/`）**：以 `apply(ctx)` + `ctx.ui` 声明式组件树完整实现架构图 5 大模块：一键生成模板（写入 `plugins/<id>/` 并授权热启动）、内嵌代码编辑器（`textarea live` 实时缓冲 + 保存写盘 + `ctx.dev.syncPermissions` 重启目标运行时 + 宿主文件监听自动热重载）、与 `PluginPackage` 完全一致的 20 项权限中文与风险等级勾选面板、代理 `ctx` 沙箱实时预览与报错/权限拒绝日志（拦截网络/进程/外链/真实磁盘写入）、`.itslpack` 打包 + 纯 JS Ed25519（SHA-512/椭圆曲线无第三方库）自签生成 `plugins.json` + `ctx.server.listen` 本地免 token HTTP 源 + 自动注册市场并从市场一键安装（原生预览弹窗显示「源签名已验」并落盘 `sourceVerified: true`）。
+- **宿主新增通用 `ctx.dev` 开发桥**（`PluginDevScope`，统一要求 `files.fullAccess`）：`pluginsDir` / `syncPermissions` / `installPackage` / `registerMarketSource` / `installFromMarket` / `openPluginsFolder`；同步状态立即落盘，重启运行时与本地包安装延后到事件循环执行，避免重入销毁栈上引擎。工作台本身已签官方 Ed25519 包并上架官方 `plugins.json`（`minAppVersion: "1.3.0"`）。
+- **声明式 UI 修复与增强**：`textarea` 支持 `live` 逐字回调；修复 `tabs` 页签切换引用外层 `Component` 导致 `currentIndex` 为 `undefined` 的缺陷；修复 `Main.qml` `StackLayout.currentIndex` 绑定循环导致插件动态注册新页面时当前页空白；修复 `PluginUiView` `refs` 同名旧节点销毁误删新节点引用。
 
 ## 历史迭代详细记录（v0.2.0-beta 起）
 

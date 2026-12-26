@@ -117,6 +117,57 @@ PluginManager::PluginManager(const QString& rootDir, const PluginHostServices& s
     m_developerMode = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/developerMode"), false).toBool();
     m_autoReload = readIniSetting(m_services.settingsFilePath, QStringLiteral("plugins/autoReload"), true).toBool();
 
+    // ctx.dev 开发桥宿主回调（PluginDevScope 已统一校验 files.fullAccess 权限）
+    m_services.syncDevPermissions = [this](const QString& id, const QVariantList& perms) -> QVariantMap {
+        if (!itsl3::PluginPackage::isValidPluginId(id))
+            return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("插件 id 不合法")}};
+        itsl3::PluginManifest manifest;
+        QString loadErr;
+        if (!itsl3::PluginPackage::loadInstalledManifest(m_rootDir + QLatin1Char('/') + id, &manifest, &loadErr))
+            return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), loadErr}};
+        QVariantMap st = findState(id);
+        const bool enabled = st.value(QStringLiteral("enabled"), true).toBool();
+        st.insert(QStringLiteral("enabled"), enabled);
+        st.insert(QStringLiteral("grantedPermissions"), itsl3::PluginPackage::intersectPermissions(manifest.permissions, variantListToStrings(perms)));
+        m_state.insert(id, st);
+        saveState();
+        m_trippedPlugins.remove(id);
+        // 必须延后到事件循环执行：调用方可能在自身 apply 或 UI 回调栈中，同步 stop/rescan 会重入并销毁栈上引擎
+        QTimer::singleShot(0, this, [this, id]() {
+            stopJsRuntime(id);
+            clearRuntimeError(id);
+            rescan();
+        });
+        return {{QStringLiteral("ok"), true}, {QStringLiteral("deferred"), true}};
+    };
+    m_services.installDevPackage = [this](const QString& path, const QVariantList& perms) -> QVariantMap {
+        if (path.trimmed().isEmpty()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("安装包路径不能为空")}};
+        QTimer::singleShot(0, this, [this, path, perms]() { installPluginPackage(path, perms); });
+        return {{QStringLiteral("ok"), true}, {QStringLiteral("deferred"), true}};
+    };
+    m_services.registerMarketSource = [this](const QString& name, const QString& url, const QString& pubKey) -> QVariantMap {
+        if (!m_marketplace) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("插件市场未就绪")}};
+        const QVariantList sources = m_marketplace->sources();
+        for (const QVariant& v : sources) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("url")).toString() == url) {
+                if (m.value(QStringLiteral("publicKey")).toString() != pubKey) {
+                    m_marketplace->removeSource(url);
+                    return m_marketplace->addSource(name, url, pubKey);
+                }
+                m_marketplace->setSourceEnabled(url, true);
+                m_marketplace->refresh();
+                return {{QStringLiteral("ok"), true}, {QStringLiteral("existed"), true}};
+            }
+        }
+        return m_marketplace->addSource(name, url, pubKey);
+    };
+    m_services.installMarketPlugin = [this](const QString& id) -> QVariantMap {
+        if (!m_marketplace) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("插件市场未就绪")}};
+        m_marketplace->installPlugin(id);
+        return {{QStringLiteral("ok"), true}};
+    };
+
     m_fsWatcher = new QFileSystemWatcher(this);
     m_reloadTimer = new QTimer(this);
     m_reloadTimer->setSingleShot(true);

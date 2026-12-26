@@ -153,11 +153,20 @@ ApplicationWindow {
     }
 
     function pageStackIndex(id) {
-        for (let i = pageStack.count - 1; i >= 0; --i) {
+        const total = pageStack.count
+        for (let i = total - 1; i >= 0; --i) {
             const item = pageStack.itemAt(i)
             if (item && item.pageId === id) return i
         }
-        return 0
+        return -1
+    }
+
+    // 命令式同步页面栈索引：StackLayout 增删子项会自行改写 currentIndex，
+    // 直接绑定 currentIndex 会形成 binding loop 并在打破循环后永久失效。
+    function syncPageStackIndex() {
+        const idx = window.pageStackIndex(window.currentPageId)
+        if (idx >= 0 && pageStack.currentIndex !== idx)
+            pageStack.currentIndex = idx
     }
 
     QtObject {
@@ -277,12 +286,17 @@ ApplicationWindow {
         function onNavigateRequested(pageId) { window.navigateTo(pageId) }
     }
 
+    onCurrentPageIdChanged: Qt.callLater(window.syncPageStackIndex)
+
     Connections {
         target: backend.pluginManager.uiHub
         function onNavPagesChanged() {
             if (window.currentPageId.indexOf("pui:") === 0 && !window.pageInfo(window.currentPageId))
                 window.navigateTo("plugins")
+            else
+                Qt.callLater(window.syncPageStackIndex)
         }
+        function onOverridePagesChanged() { Qt.callLater(window.syncPageStackIndex) }
     }
 
     // 应用界面整体容器：窗口为透明无边框，背景在这里绘制；
@@ -667,7 +681,9 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.fillHeight: true
-                currentIndex: window.pageStackIndex(window.currentPageId)
+                currentIndex: 0
+                onChildrenChanged: Qt.callLater(window.syncPageStackIndex)
+                Component.onCompleted: Qt.callLater(window.syncPageStackIndex)
                 HomePage {
                     readonly property string pageId: "home"
                     theme: theme

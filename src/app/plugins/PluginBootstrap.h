@@ -105,6 +105,7 @@ inline const char* pluginBootstrapJs() {
             instances: raw.instances,
             storage: raw.storage,
             shell: raw.shell,
+            dev: raw.dev,
             hasPermission: function (p) { return raw.hasPermission(String(p)); },
             launch: raw.launch,
             services: raw.services,

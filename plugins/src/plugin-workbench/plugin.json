@@ -1,0 +1,17 @@
+{
+  "id": "plugin-workbench",
+  "name": "插件开发工作台",
+  "version": "1.0.0",
+  "author": "itsl3 官方",
+  "description": "一站式插件开发工作台：模板生成、内嵌代码编辑与保存热重载、20 项权限面板、沙箱实时预览与报错日志、打包自签本地源与市场安装闭环。",
+  "subtitle": "模板 · 热重载 · 权限 · 预览 · 打包本地源",
+  "icon": "wrench",
+  "minAppVersion": "1.3.0",
+  "category": "dev",
+  "permissions": [
+    "ui.declare",
+    "files.fullAccess",
+    "network.listen"
+  ],
+  "main": "main.js"
+}

@@ -310,3 +310,16 @@ Windows 验收命令见 `scripts/build-windows.ps1`。该脚本已提供，但�
 - 修复：`feedUrls` 默认三源改为 `releases/latest/download/<file>`（Release 固定资产，无分支缓存）、raw、jsDelivr；`checkForUpdates` 改用 `fetchAllFeeds` 并发收集全部响应，经 `UpdateFeed::pickBestManifest` 选出主版本号最高的合法清单（下载包仍须通过 SHA-256 + Ed25519 验签才会安装）。`ITSL3_FEED_BASE` 支持逗号分隔多源便于测试。
 - 自动化发布：新增 `scripts/release.py`（纯标准库，内置 RFC 8032 Ed25519 签名并通过官方测试向量与 PyNaCl 交叉自验）及 `scripts/release.ps1` 封装。脚本内置版本预检、双包哈希与签名、`update.json` 作为 Release 资产上传、公共 URL 回下载验签、git 推送、jsDelivr 自动 purge 与三源轮询一致性验收（任一源版本或哈希不一致则退出码非零）。
 - 验证：`ctest` 8/8 通过（含 `pickBestManifest` 单测）；Xvfb 双本地源模拟实测：`ITSL3_FEED_BASE` 指向源 1（`version=1.1.0`）与源 2（`version=1.2.3`），客户端正确弹出「发现新版本 v1.2.3（当前版本 v1.2.2）」而非误判已是最新，运行日志无 QML/JS 报错。
+
+
+## v1.3.0 插件开发工作台与 ctx.dev 桥验证（2026-12-26）
+
+- 全量 `ctest` 8/8 通过（含 `itsl3_plugin_tests` 新增 v1.3.0 用例）：
+  - `ctx.dev` 权限守卫：未授予 `files.fullAccess` 时 `syncPermissions` 返回 `ok:false`、`pluginsDir` 返回空；授予后调用 `syncPermissions` 只授予目标 `plugin.json` 声明内的权限交集（`network.http` 未声明不被越权授予），延后重启在事件循环后生效。
+  - 工作台在真实 `QJSEngine` + `PluginRuntime` 启动注册唯一页面，`textarea` `live` 属性经 `normalizeNode` 保留；触发编辑器 `onChange` 与「保存并热重载」按钮回调后目标 `main.js` 写入修改代码；触发「一键生成模板」后 `plugin.json` 落盘。
+  - 预览沙箱交互：触发预览内「点我测试」按钮回调后，代理 `ctx.ui.patchNode` 将预览树 `counter-text` 更新为「按钮已点击 1 次」；越权 `net`/`processes`/`shell.openUrl` 被拦截记录日志，JS 异常与权限拒绝写入 `logView`。
+  - 签名闭环：工作台纯 JS Ed25519（OpenSSL Node crypto 交叉验证 25 组公钥、125 个签名全部通过）产出的 `.itslpack` 经宿主 C++ `itsl3::verifyEd25519` 校验通过；`ctx.server.listen` 本地 HTTP 源可下载到字节完全一致且验签通过的包。
+- Xvfb 真实 GUI（隔离便携数据目录、预装官方签名 `plugin-workbench-1.0.0.itslpack`）：
+  - 工作台页面及 5 个页签切换渲染正常，日志无 QML/JS 报错；生成目标插件后工作台页面保持显示（验证 `StackLayout` 绑定循环修复）。
+  - 点击「一键打包 + 自签 + 启动本地源」后外部 `curl http://127.0.0.1:18765/plugins.json` 与 `.itslpack` 下载成功，SHA-256 与自签公钥 Ed25519 验签通过；`market-sources.json` 自动写入「工作台本地源」。
+  - 点击「从市场一键安装」弹出原生安装预览窗：绿色「源签名已验」徽章与「来源插件源签名校验通过（工作台本地源）」提示；点击「确认安装」提示安装成功，`state.json` 写入 `sourceVerified: true`。

@@ -90,6 +90,36 @@
       "size": 3021,
       "readme": "# JVM 参数调优助手\n\n纯后台 JS 插件示范（无侧边栏页面，基于 DSH 风格 `ctx` 接口）。\n\n## 功能\n- 通过 `ctx.launch.addHook` 注入 G1GC 预设（自动前置 `-XX:+UnlockExperimentalVMOptions`）、Log4j2 防护参数与自定义 JVM/游戏参数/环境变量。\n- 支持按实例版本 ID 过滤、自定义 GC 停顿目标。\n- 在「插件管理 → 设置」中直接修改配置，实时生效。\n\n## 权限说明\n- `launch.hook`：注册游戏启动参数注入钩子。\n- `instances.read`：读取当前实例信息用于匹配过滤条件。",
       "repository": "https://github.com/8555uuy/itsl3/tree/main/plugins/src/jvm-tuner"
+    },
+    {
+      "id": "plugin-workbench",
+      "name": "插件开发工作台",
+      "version": "1.0.0",
+      "author": "itsl3 官方",
+      "description": "一站式插件开发工作台：模板生成、内嵌代码编辑与保存热重载、20 项权限面板、沙箱实时预览与报错日志、打包自签本地源与市场安装闭环。",
+      "subtitle": "模板 · 热重载 · 权限 · 预览 · 打包本地源",
+      "icon": "wrench",
+      "minAppVersion": "1.3.0",
+      "permissions": [
+        "ui.declare",
+        "files.fullAccess",
+        "network.listen"
+      ],
+      "category": "dev",
+      "tags": [
+        "开发工具",
+        "热重载",
+        "预览",
+        "打包",
+        "自签"
+      ],
+      "featured": true,
+      "repository": "https://github.com/8555uuy/itsl3/tree/main/plugins/src/plugin-workbench",
+      "downloadUrl": "https://raw.githubusercontent.com/8555uuy/itsl3/main/plugins/packages/plugin-workbench-1.0.0.itslpack",
+      "sha256": "ccfb19fc53646a2ba679820c67e7257b83e3b944f0bf13a49a397baed8940bf5",
+      "signature": "oDnO1JDZ3gqSbOusyHL/7lDQEdhLZfXxeEwALHcaYWg5thtekZ2stfNC+LTVFVGov2VMNq3wj5LZhDxwkpo+BA==",
+      "size": 23711,
+      "readme": "# 插件开发工作台\n\n在启动器内一站式开发与调试插件的纯 JS 工具插件（要求 itsl3 ≥ 1.3.0）。\n\n## 五大核心功能\n1. **一键生成插件模板**：填写 id / 名称 / 描述 / 版本，结合勾选权限生成 `plugin.json` 与 `main.js` 骨架并写入 `plugins/<id>/`。\n2. **内嵌代码编辑器 + 保存热重载**：`textarea live` 实时编辑缓冲，点击「保存并热重载」写入磁盘并同步权限重启目标运行时（宿主文件监听亦支持自动重载）。\n3. **20 项权限勾选面板**：与 `PluginPackage` 权限目录完全一致，展示中文说明与「普通 / 敏感 / 高风险」风险等级，通过 `ctx.dev.syncPermissions` 授予（取 manifest 声明交集）。\n4. **实时预览 + 报错日志**：插件代码在代理 `ctx` 沙箱中执行，`ctx.ui` 调用就地渲染预览树；拦截网络/进程/外链/磁盘写入，捕获 JS 异常与权限拒绝输出到日志视图。\n5. **一键打包 + 自签本地源**：`ctx.fs.writeZip` 生成 `.itslpack`，纯 JS Ed25519 自签生成 `plugins.json`，`ctx.server.listen` 启动 `127.0.0.1` 本地 HTTP 源，自动注册进插件市场并支持从市场一键安装。\n\n## 所需权限\n- `ui.declare`：注册工作台侧边栏页面。\n- `files.fullAccess`：读写 `plugins/<id>/` 目标源码目录与使用 `ctx.dev` 开发桥。\n- `network.listen`：在本机 127.0.0.1 启动自签插件源 HTTP 服务。\n"
     }
   ]
 }

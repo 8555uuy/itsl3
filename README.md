@@ -1,12 +1,12 @@
 # itsl3
 
-itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.2.2**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
+itsl3 是一个全新自研的 Windows Minecraft: Java Edition 启动器（另提供 Linux x86_64 便携包）。当前最新版本为 **v1.3.0**（2026-12-26 发布），技术栈为 C++17、Qt 6、QML、CMake。
 
 - GitHub 仓库：<https://github.com/8555uuy/itsl3>
-- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.2.2>
-- Windows x64 便携单文件（推荐）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.2/itsl3-1.2.2-win64.exe>（双击即运行，无需解压安装；首次运行自动释放运行文件，之后秒开）
-- Windows x64 压缩包（备用）：<https://github.com/8555uuy/itsl3/releases/download/v1.2.2/itsl3-1.2.2-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
-- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.2.2/itsl3-1.2.2-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
+- 最新版本发布页：<https://github.com/8555uuy/itsl3/releases/tag/v1.3.0>
+- Windows x64 便携单文件（推荐）：<https://github.com/8555uuy/itsl3/releases/download/v1.3.0/itsl3-1.3.0-win64.exe>（双击即运行，无需解压安装；首次运行自动释放运行文件，之后秒开）
+- Windows x64 压缩包（备用）：<https://github.com/8555uuy/itsl3/releases/download/v1.3.0/itsl3-1.3.0-win64.zip>（解压后运行 `itsl3-win64/itsl3.exe`）
+- Linux x86_64 下载：<https://github.com/8555uuy/itsl3/releases/download/v1.3.0/itsl3-1.3.0-linux64.tar.gz>（解压后运行 `./itsl3/itsl3.sh`）
 - 全部历史版本：<https://github.com/8555uuy/itsl3/releases>
 - 问题反馈：<https://github.com/8555uuy/itsl3/issues>
 
@@ -133,8 +133,8 @@ bash scripts/build-core.sh
   "tag": "v1.2.2",
   "publishedAt": "2026-12-25",
   "notes": "更新说明",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.2.2",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.2.2/itsl3-1.2.2-win64.zip",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.3.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.3.0/itsl3-1.3.0-win64.zip",
   "sha256": "28f2f2f8405d9a835f58ebf7a0c4fe6f00ca37c01232b1fe9a2b4b80c3f55c14",
   "signature": "安装包文件内容的 Ed25519 detached 签名（base64，64 字节签名）",
   "size": 45727979,
@@ -190,13 +190,14 @@ module.exports = {
 };
 ```
 
-打包方式：将 `plugin.json` 与 `main.js`（及子文件）放在 ZIP 根目录，压缩后改名 `.itslpack`。官方已签名上架三款插件：
+打包方式：将 `plugin.json` 与 `main.js`（及子文件）放在 ZIP 根目录，压缩后改名 `.itslpack`。官方已签名上架四款插件（工作台最低要求 itsl3 v1.3.0）：
 
 | 插件 | 版本 | 说明 |
 |---|---|---|
 | `easy-server` | 1.0.0 | 一键下载并启动官方原版 Vanilla 服务端（Mojang 清单 + SHA-1 校验 + eula/server.properties + Java 进程托管与实时日志控制台） |
 | `jvm-tuner` | 2.1.0 | 纯后台插件：`ctx.launch.addHook` 注入 G1GC / Log4j2 参数，`ctx.storage` 本地存储，设置弹窗实时改配置 |
 | `quick-launch` | 2.0.0 | 纯 JS + 声明式 UI 插件：`ctx.ui` 页面与弹窗实现一键启动/终止、切换账号、目录打开与 Mod 速管 |
+| `plugin-workbench` | 1.0.0 | 插件开发工作台（纯 JS 插件）：一键模板生成、内嵌编辑保存热重载、20 项权限面板、代理 `ctx` 实时预览与报错日志、`.itslpack` 打包 + 纯 JS Ed25519 自签本地源 + 插件市场安装闭环 |
 
 ### 统一插件架构与仓库结构
 

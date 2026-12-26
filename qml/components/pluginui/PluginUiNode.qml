@@ -73,7 +73,7 @@ Item {
     function syncRegistration() {
         if (!viewRoot) return
         if (registeredKey !== nodeKey) {
-            if (registeredKey.length > 0) viewRoot.unregisterRef(registeredKey)
+            if (registeredKey.length > 0) viewRoot.unregisterRef(registeredKey, root)
             registeredKey = nodeKey
             if (registeredKey.length > 0) viewRoot.registerRef(registeredKey, root)
         }
@@ -83,7 +83,7 @@ Item {
     onViewRootChanged: syncRegistration()
     Component.onCompleted: syncRegistration()
     Component.onDestruction: {
-        if (viewRoot && registeredKey.length > 0) viewRoot.unregisterRef(registeredKey)
+        if (viewRoot && registeredKey.length > 0) viewRoot.unregisterRef(registeredKey, root)
     }
 
     Loader {
@@ -209,6 +209,7 @@ Item {
     Component {
         id: tabsComp
         ColumnLayout {
+            id: tabsLayout
             spacing: 10
             property int currentTab: 0
 
@@ -222,10 +223,10 @@ Item {
                         required property int index
                         palette: root.palette
                         compact: true
-                        variant: index === tabsComp.currentTab ? "primary" : "ghost"
+                        variant: index === tabsLayout.currentTab ? "primary" : "ghost"
                         text: modelData.title || ("页签 " + (index + 1))
                         onClicked: {
-                            tabsComp.currentTab = index
+                            tabsLayout.currentTab = index
                             root.fireCallback("onChange", [index])
                         }
                     }
@@ -234,7 +235,7 @@ Item {
             }
             StackLayout {
                 Layout.fillWidth: true
-                currentIndex: tabsComp.currentTab
+                currentIndex: tabsLayout.currentTab
                 Repeater {
                     model: root.nodeData.children || []
                     delegate: childLoaderComp
@@ -341,6 +342,7 @@ Item {
                 background: Item {}
                 enabled: root.nodeData.enabled === undefined || Boolean(root.nodeData.enabled)
                 onExternalValueChanged: { if (text !== externalValue) text = externalValue }
+                onTextChanged: { if (root.nodeData.live === true && text !== externalValue) root.fireCallback("onChange", [text]) }
                 onEditingFinished: root.fireCallback("onChange", [text])
             }
         }

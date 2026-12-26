@@ -132,3 +132,51 @@ bool PluginShellScope::openUrl(const QString& url) {
     if (!parsed.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) return false;
     return QDesktopServices::openUrl(parsed);
 }
+
+bool PluginDevScope::allow() {
+    if (!m_context->hasPermission(QStringLiteral("files.fullAccess"))) {
+        m_context->reportPermissionDenied(QStringLiteral("files.fullAccess"));
+        return false;
+    }
+    return true;
+}
+
+QString PluginDevScope::pluginsDir() {
+    if (!allow()) return {};
+    const QString dataDir = m_context->pluginDataDir(); // <pluginsRoot>/data/<pluginId>
+    return QDir::cleanPath(QDir(dataDir).absoluteFilePath(QStringLiteral("../..")));
+}
+
+QVariantMap PluginDevScope::syncPermissions(const QString& id, const QVariantList& permissions) {
+    if (!allow()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("缺少 files.fullAccess 权限")}};
+    if (!m_context->hostServices().syncDevPermissions)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("宿主未提供开发权限同步接口")}};
+    return m_context->hostServices().syncDevPermissions(id, permissions);
+}
+
+QVariantMap PluginDevScope::installPackage(const QString& packagePath, const QVariantList& permissions) {
+    if (!allow()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("缺少 files.fullAccess 权限")}};
+    if (!m_context->hostServices().installDevPackage)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("宿主未提供本地包安装接口")}};
+    return m_context->hostServices().installDevPackage(packagePath, permissions);
+}
+
+QVariantMap PluginDevScope::registerMarketSource(const QString& name, const QString& url, const QString& publicKey) {
+    if (!allow()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("缺少 files.fullAccess 权限")}};
+    if (!m_context->hostServices().registerMarketSource)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("宿主未提供市场源注册接口")}};
+    return m_context->hostServices().registerMarketSource(name, url, publicKey);
+}
+
+QVariantMap PluginDevScope::installFromMarket(const QString& id) {
+    if (!allow()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("缺少 files.fullAccess 权限")}};
+    if (!m_context->hostServices().installMarketPlugin)
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("宿主未提供市场安装接口")}};
+    return m_context->hostServices().installMarketPlugin(id);
+}
+
+bool PluginDevScope::openPluginsFolder() {
+    if (!allow()) return false;
+    const QString dir = pluginsDir();
+    return !dir.isEmpty() && QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}

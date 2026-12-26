@@ -19,8 +19,9 @@ Item {
         refs[key] = node
     }
 
-    function unregisterRef(key) {
-        delete refs[key]
+    function unregisterRef(key, node) {
+        if (!node || refs[key] === node)
+            delete refs[key]
     }
 
     function fireCallback(cbId, args) {

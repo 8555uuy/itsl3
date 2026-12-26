@@ -30,7 +30,7 @@ const QStringList& propsForType(const QString& type) {
         {QStringLiteral("callout"), QStringList{QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("tone")}},
         {QStringLiteral("button"), QStringList{QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("variant"), QStringLiteral("compact"), QStringLiteral("enabled")}},
         {QStringLiteral("input"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("secret"), QStringLiteral("enabled"), QStringLiteral("live")}},
-        {QStringLiteral("textarea"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("enabled"), QStringLiteral("height")}},
+        {QStringLiteral("textarea"), QStringList{QStringLiteral("value"), QStringLiteral("placeholder"), QStringLiteral("enabled"), QStringLiteral("height"), QStringLiteral("live")}},
         {QStringLiteral("number"), QStringList{QStringLiteral("value"), QStringLiteral("min"), QStringLiteral("max"), QStringLiteral("step"), QStringLiteral("enabled")}},
         {QStringLiteral("select"), QStringList{QStringLiteral("value"), QStringLiteral("options"), QStringLiteral("enabled")}},
         {QStringLiteral("switch"), QStringList{QStringLiteral("checked"), QStringLiteral("label"), QStringLiteral("enabled")}},

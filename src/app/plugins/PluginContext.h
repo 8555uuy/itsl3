@@ -24,6 +24,7 @@
 class PluginUiHub;
 class PluginAiHub;
 class PluginUiScope;
+class PluginDevScope;
 class PluginNetScope;
 class PluginProcessScope;
 class PluginFileScope;
@@ -60,6 +61,7 @@ class PluginContext : public QObject {
     Q_PROPERTY(QObject* server READ server CONSTANT)
     Q_PROPERTY(QObject* commands READ commands CONSTANT)
     Q_PROPERTY(QObject* clipboard READ clipboard CONSTANT)
+    Q_PROPERTY(QObject* dev READ dev CONSTANT)
     Q_PROPERTY(bool disposed READ isDisposed NOTIFY disposedChanged)
 
 public:
@@ -103,6 +105,7 @@ public:
     QObject* server() const;
     QObject* commands() const;
     QObject* clipboard() const;
+    QObject* dev() const;
 
     QJSEngine* engine() const { return m_engine; }
     PluginEventHub* eventHub() const { return m_eventHub; }
@@ -200,6 +203,7 @@ private:
     PluginClipboardScope* m_clipboardScope = nullptr;
     PluginInstanceScope* m_instanceScope = nullptr;
     PluginStorageScope* m_storageScope = nullptr;
+    PluginDevScope* m_devScope;
     PluginShellScope* m_shellScope = nullptr;
     PluginEventHub* m_eventHub = nullptr;
     PluginServiceHub* m_serviceHub = nullptr;

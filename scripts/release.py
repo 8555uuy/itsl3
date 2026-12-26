@@ -385,7 +385,7 @@ def main() -> int:
     }
     # 权威源（Release 固定资产源与 raw）必须全部一致；jsDelivr 分支缓存不可控，尽力刷新后告警不阻断
     authoritative = ("github-release-asset", "raw")
-    deadline = time.time() + (120 if not pending else 60)
+    pending = set(authoritative)
     deadline = time.time() + 120
     jsdelivr_ok = False
     while time.time() < deadline:

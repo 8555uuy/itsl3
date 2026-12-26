@@ -312,6 +312,19 @@ ctx.launch.removeHook(h); // 插件停用时自动移除
 
 同时提供 `ctx.hasPermission(name)` 供插件在调用前自检权限（避免无意义触发拒绝提示）。
 
+### 开发工具桥 `ctx.dev`（v1.3.0 新增）
+
+供「插件开发工作台」等开发辅助类插件使用。**所有 `ctx.dev` 方法均要求调用方自身已获得 `files.fullAccess` 权限**，否则记录权限拒绝并返回失败/空值。
+
+| 方法 | 说明 | 返回 |
+|---|---|---|
+| `pluginsDir()` | 返回宿主插件根目录（`<dataRoot>/plugins`） | 字符串路径 |
+| `syncPermissions(id, permissions[])` | 将目标插件 `grantedPermissions` 更新为「目标 `plugin.json` 声明权限 ∩ 传入权限」，持久化到 `state.json` 后**延后到事件循环异步**停止并重启目标 JS 运行时与重扫，不会在调用方自身 JS 回调栈内销毁引擎 | `{ok, deferred, error?}` |
+| `installPackage(packagePath, permissions[])` | 延后到事件循环异步调用本地包安装（解压安装到 `plugins/<id>/` 并按指定列表授予权限） | `{ok, deferred, error?}` |
+| `registerMarketSource(name, url, publicKey)` | 注册本地/自定义插件市场源（`127.0.0.1` 或 `localhost` HTTP 地址允许）；同源不同公钥先替换再添加并刷新，已存在则启用并 `refresh()` | `{ok, error?}` |
+| `installFromMarket(id)` | 触发市场按 id 下载并弹出原生安装预览确认窗（含 sha256 与 Ed25519 签名校验） | `{ok, error?}` |
+| `openPluginsFolder()` | 在系统文件管理器打开插件根目录 | `bool` |
+
 ### 其他上下文属性
 
 - `ctx.pluginId`、`ctx.pluginInfo`、`ctx.disposed`。
@@ -428,7 +441,7 @@ const handle = ctx.ui.registerPage({
 | `callout` | `text`、`icon`、`tone` | — |
 | `button` | `text`、`icon`、`variant`（`secondary/primary/danger/ghost`）、`compact`、`enabled` | `onClick()` |
 | `input` | `value`、`placeholder`、`secret`、`enabled`、`live` | `onChange(text)`（默认失焦/完成编辑时，`live: true` 时每次输入即触发）、`onSubmit(text)`（回车） |
-| `textarea` | `value`、`placeholder`、`height`、`enabled` | `onChange(text)` |
+| `textarea` | `value`、`placeholder`、`height`、`enabled`、`live` | `onChange(text)`（默认失焦触发，`live: true` 每次输入即触发） |
 | `number` | `value`、`min`、`max`、`step`、`enabled` | `onChange(value)` |
 | `select` | `options`（字符串或 `{label,value}` 数组）、`value` | `onChange(value)` |
 | `switch` | `label`、`checked`、`enabled` | `onChange(checked)` |
