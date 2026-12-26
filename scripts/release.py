@@ -397,7 +397,7 @@ def main() -> int:
                 d = json.loads(http_get(f"{url}?t={int(time.time())}").decode("utf-8"))
                 if d.get("version") == ver and d.get("sha256") == zip_meta["sha256"]:
                     print(f"[7/7] 权威源校验通过：{name} -> {d.get('version')}")
-                    del pending[name]
+                    pending.discard(name)
                 else:
                     print(f"[7/7] 权威源 {name} 当前为 {d.get('version')}，等待刷新…")
             except Exception as e:
