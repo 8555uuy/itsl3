@@ -1,12 +1,12 @@
 {
-  "version": "1.0.3",
-  "tag": "v1.0.3",
+  "version": "1.1.0",
+  "tag": "v1.1.0",
   "publishedAt": "2026-12-26",
-  "notes": "1.0.3 修复陶瓦联机无法互通的问题：\n- Terracotta v0.4.2 内置的 4 个默认公共引导节点已全部失效，导致界面虽显示「房间已就绪」但公网找不到房主\n- 联机页新增「公共节点」输入框并透传给核心，默认填入实测可用的社区节点 udp://boi.de5.net:11010（房主与好友保持一致即可互通）\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
-  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.0.3",
-  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.0.3/itsl3-1.0.3-win64.zip",
-  "sha256": "b7d24d29d4283c8ce9d787aaf1b057291f5874031f48cfe323a53b563d8a2fd1",
-  "signature": "PACeyzvr0ozhDsXOE5GCpfsEE9Q97hbCbs+MUDjwbYf8Bulj+ia8ccFEhjHDnzQWxMwaCypceAar5g0el9dXCA==",
-  "size": 45729830,
+  "notes": "1.1.0 补齐应用图标并继续增强插件系统：\n- 窗口标题栏、任务栏、Alt+Tab 与 exe 文件均显示 itsl3 品牌图标\n- 插件源码改动自动热重载（默认开启，可在插件页关闭，安装/卸载不会被误触发）\n- 新增 ctx.commands 命令系统与 Ctrl+K 命令面板，插件注册的命令可直接搜索执行\n- 新增 ctx.clipboard 剪贴板读写 API\n\nWindows x64 便携包：解压后运行 itsl3-win64/itsl3.exe。",
+  "pageUrl": "https://github.com/8555uuy/itsl3/releases/tag/v1.1.0",
+  "downloadUrl": "https://github.com/8555uuy/itsl3/releases/download/v1.1.0/itsl3-1.1.0-win64.zip",
+  "sha256": "38157e03448d480a20568d6f7bc616c79058555269d51e832d8f2305903c0d20",
+  "signature": "gZqyeoR/J8p0xOLHkY4+3mUUXKgKC+ZRdJEpV6loyciNogmEMPVB0YL8nYbevGoJkyc5eq411jfI8+YAuGFSBA==",
+  "size": 45583522,
   "mandatory": false
 }
